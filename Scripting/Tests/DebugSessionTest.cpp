@@ -13,6 +13,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 
@@ -301,6 +302,79 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckScalarConversions(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		using Type = ActorScriptComponent::VariableType;
+		constexpr Id member = 351;
+		const auto bits = [](auto value) { return std::bit_cast<uint32_t>(value); };
+		struct Conversion
+		{
+			Type source;
+			uint32_t input;
+			uint32_t expected;
+			bool accepted;
+		};
+		const Conversion cases[]{
+			{Type::I32, bits(int32_t(-16777216)), bits(-16777216.0f), true},
+			{Type::I32, bits(std::numeric_limits<int32_t>::min()), bits(-2147483648.0f), true},
+			{Type::I32, bits(int32_t(16777217)), 0, false},
+			{Type::I32, bits(std::numeric_limits<int32_t>::max()), 0, false},
+			{Type::F32, bits(2147483520.0f), bits(int32_t(2147483520)), true},
+			{Type::F32, bits(-2147483648.0f), bits(std::numeric_limits<int32_t>::min()), true},
+			{Type::F32, bits(0.0f), 0, true},
+			{Type::F32, bits(-0.0f), 0, false},
+			{Type::F32, bits(0.5f), 0, false},
+			{Type::F32, bits(2147483648.0f), 0, false},
+			{Type::F32, bits(-2147483904.0f), 0, false},
+			{Type::F32, bits(std::numeric_limits<float>::infinity()), 0, false},
+			{Type::F32, bits(std::numeric_limits<float>::quiet_NaN()), 0, false},
+		};
+		for (const auto& example : cases)
+		{
+			const bool from_integer = example.source == Type::I32;
+			const auto safe = from_integer ? bits(int32_t(-5)) : bits(-5.0f);
+			const auto destination = from_integer ? Type::F32 : Type::I32;
+			auto source = Read(samples / "Actor" / "Boost.bf");
+			source.members.emplace(member, Member{MemberKind::Variable, "value",
+				from_integer ? "i32" : "f32", "0", {}});
+			const Source* input[]{&source};
+			DebugSession session(toolchain, bindings, DebugMode::Interpreted);
+			Require(session.ManualCompile(input), "compile scalar conversion fixture");
+			wi::scene::Scene scene;
+			ObjectRuntime setup(scene, registry);
+			for (const auto payload : {safe, example.input})
+			{
+				const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Numeric actor"));
+				Require(entity != wi::ecs::INVALID_ENTITY, "create scalar conversion actor");
+				auto& attachment = scene.actor_scripts.Create(entity);
+				attachment.asset = boost.asset;
+				attachment.update = boost.graph;
+				Require(attachment.InitializeVariable(member, example.source, payload), "store conversion input");
+			}
+			ScriptWorld world(scene, registry);
+			Require(world.Start(session.Lifecycle()), "start scalar conversion fixture");
+			source.members.at(member).type = from_integer ? "f32" : "i32";
+			source.members.at(member).default_value = "42";
+			const bool accepted = session.ManualCompile(input, &world);
+			Require(accepted == example.accepted, "scalar conversion decision differs");
+			uint64_t payload = 0;
+			if (accepted)
+			{
+				Require(scene.actor_scripts[1].ReadVariable(member, destination, payload) && payload == example.expected,
+					"conversion preserves the numeric value instead of using the new default");
+			}
+			else
+			{
+				Require(!session.Running() &&
+					session.Diagnostic().message.find("no lossless conversion") != std::string::npos &&
+					scene.actor_scripts[0].ReadVariable(member, example.source, payload) && payload == safe &&
+					scene.actor_scripts[1].ReadVariable(member, example.source, payload) && payload == example.input,
+					"failed conversion leaves both actors in their original storage");
+			}
+		}
+	}
+
 	void CheckNativeOnlyMigration(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -328,10 +402,11 @@ namespace
 		};
 
 		auto& tick = source.graphs.at(boost.graph);
+		tick.nodes.at(410).metadata.at("member") = "351";
 		tick.nodes.at(420).metadata.at("member") = "352";
-		tick.nodes.at(420).pins.at(422).default_value = "4.25";
-		std::erase(tick.edges, Edge{402, 422});
 		source.members.emplace(352, Member{MemberKind::Variable, "bonus", "f32", "2.0", {}});
+		source.members.at(351).type = "f32";
+		source.members.at(351).default_value = "42";
 		Require(session.ManualCompile(input, &world) && session.WaitingForNative() &&
 			session.Target(boost) == TargetKind::Native && world.Update(1.0f / 60.0f) &&
 			attachment.variables.size() == 2 && field(350, 1.5f),
@@ -341,22 +416,21 @@ namespace
 			attachment.variables.size() == 2, "pending generation retains newer schema-only edits");
 		WaitForPatch(session, &world);
 		Require(session.Running() && session.Target(boost) == TargetKind::Native &&
-			field(350, 1.5f) && field(352, 3.5f) && world.Update(1.0f / 60.0f) &&
-			field(352, 4.25f), "new native code and scalar schema activate together");
+			field(350, 1.5f) && field(351, 12.0f) && field(352, 3.5f) && world.Update(1.0f / 60.0f) &&
+			field(352, 12.0f), "new native code and scalar schema activate together");
 
-		tick.nodes.at(420).pins.at(422).default_value = "5.0";
+		tick.nodes.at(410).metadata.at("member") = "350";
 		source.members.at(351).type = "bool";
 		source.members.at(351).default_value = "true";
 		source.members.erase(352);
 		tick.nodes.at(420).metadata.at("member") = "350";
-		Require(session.ManualCompile(input, &world) && session.WaitingForNative() && field(352, 4.25f),
+		Require(session.ManualCompile(input, &world) && session.WaitingForNative() && field(352, 12.0f),
 			"pending incompatible edit has no world side effects");
 		WaitForPatch(session, &world);
-		uint64_t counter = 0;
 		Require(!session.Running() && session.Target(boost) == TargetKind::Missing &&
 			session.Diagnostic().message.find("incompatible script field type change") != std::string::npos &&
-			field(350, 1.5f) && field(352, 4.25f) &&
-			attachment.ReadVariable(351, ActorScriptComponent::VariableType::I32, counter) && counter == 12,
+			field(350, 1.5f) && field(352, 12.0f) &&
+			field(351, 12.0f),
 			"native publication rejects unsafe migration and preserves the complete old storage");
 	}
 
@@ -506,6 +580,7 @@ int main(int argc, char** argv)
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
+		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);
 		CheckModes(samples, toolchain);

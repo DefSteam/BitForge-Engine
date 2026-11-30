@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
+#include <cmath>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -15,6 +18,43 @@ namespace bitforge::scripting
 {
 	namespace
 	{
+		// Only numeric fields with exactly representable values may change
+		// type automatically. Keep signed zero and booleans distinct.
+		bool ConvertNumericField(wi::gameplay::ActorScriptComponent& component, Id member,
+			ValueType source, ValueType destination)
+		{
+			using Type = wi::gameplay::ActorScriptComponent::VariableType;
+			const auto field = std::lower_bound(component.variables.begin(), component.variables.end(), member,
+				[](const auto& variable, Id key) { return variable.id < key; });
+
+			uint64_t payload = 0;
+			if (source == ValueType::I32 && destination == ValueType::F32 &&
+				component.ReadVariable(member, Type::I32, payload))
+			{
+				const auto integer = std::bit_cast<int32_t>(static_cast<uint32_t>(payload));
+				const float converted = static_cast<float>(integer);
+				if (static_cast<double>(converted) != static_cast<double>(integer))
+					return false;
+				field->type = Type::F32;
+				field->value = std::bit_cast<uint32_t>(converted);
+				return true;
+			}
+
+			if (source == ValueType::F32 && destination == ValueType::I32 &&
+				component.ReadVariable(member, Type::F32, payload))
+			{
+				const double value = std::bit_cast<float>(static_cast<uint32_t>(payload));
+				if (!std::isfinite(value) || value < std::numeric_limits<int32_t>::min() ||
+					value > std::numeric_limits<int32_t>::max() || std::trunc(value) != value ||
+					(value == 0.0 && std::signbit(value)))
+					return false;
+				field->type = Type::I32;
+				field->value = std::bit_cast<uint32_t>(static_cast<int32_t>(value));
+				return true;
+			}
+			return false;
+		}
+
 		struct TargetEntry
 		{
 			Signature signature;
@@ -354,9 +394,10 @@ namespace bitforge::scripting
 					while (next.variables.end() != end)
 						next.variables.pop_back();
 				}
-				else if (replacement->type != old_field.type)
+				else if (replacement->type != old_field.type &&
+					!ConvertNumericField(next, old_field.member, old_field.type, replacement->type))
 				{
-					return fail(entry.asset, old_field.member, "incompatible script field type change");
+					return fail(entry.asset, old_field.member, "incompatible script field type change (no lossless conversion for stored value)");
 				}
 			}
 			for (const auto& field : new_fields)
