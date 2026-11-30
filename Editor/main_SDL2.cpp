@@ -14,6 +14,7 @@
 #endif
 
 using namespace std;
+static std::string startup_recent_path;
 
 class EditorWithDevInfo : public Editor
 {
@@ -34,6 +35,10 @@ int sdl_loop()
 	while (editor.KeepRunning())
 	{
 		editor.Run();
+		if (!startup_recent_path.empty())
+		{
+			editor.renderComponent.RegisterRecentlyUsed(std::exchange(startup_recent_path, {}));
+		}
 		SDL_Event event;
 		while(SDL_PollEvent(&event)){
 			bool textinput_action_delete = false;
@@ -285,6 +290,7 @@ int main(int argc, char *argv[])
 		if (value.ends_with(".bf") || value.ends_with(".bfproj"))
 		{
 			editor.renderComponent.graphWorkspace.Open(value);
+			startup_recent_path = value;
 			break;
 		}
 	}

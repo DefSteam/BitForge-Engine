@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -123,7 +123,7 @@ entry = graph
 if args.mode == "dev":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
-elif args.mode == "hybrid":
+elif args.mode in ("hybrid", "browser"):
     fixture = samples / "EditorDemo" / "ConditionalBoost.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     entry = work / "EditorDemo.bfproj"
@@ -232,6 +232,15 @@ with log.open("w") as output:
             assert '"bool" "false"' in graph.read_text()
             click(724,26)
             see("Play stopped")
+        elif args.mode=="browser":
+            click(785,26)
+            time.sleep(.75)
+            capture("editor-main.png")
+            click(990,18)
+            time.sleep(.5)
+            capture("content-browser.png")
+            click(510,200)
+            wait_for(lambda: text().count("Opened Graph.bf") >= 2)
         if "AddressSanitizer" in text() or "runtime error:" in text() or "editor just crashed" in text():
             raise RuntimeError("editor reported a fault, inspect " + str(log))
     finally:

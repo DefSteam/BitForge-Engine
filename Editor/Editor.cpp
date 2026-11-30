@@ -5675,6 +5675,8 @@ void EditorComponent::Open(std::string filename)
 	if (extension == "BF" || extension == "BFPROJ")
 	{
 		graphWorkspace.Open(filename);
+		if (wi::helper::FileExists(filename))
+			RegisterRecentlyUsed(filename);
 		return;
 	}
 

@@ -308,6 +308,8 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 		{
 		case SELECTION_SCRIPTS:
 			AddItems(content_folder + "scripts/", "lua", ICON_SCRIPT);
+			AddItems(content_folder + "scripts/", "bf", ICON_SCRIPT);
+			AddItems(content_folder + "scripts/", "bfproj", ICON_SCRIPT);
 			openFolderButton.OnClick([this](wi::gui::EventArgs args) {
 				wi::helper::OpenUrl(content_folder + "scripts/");
 				});
@@ -333,6 +335,10 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 				const std::string& fileName = editor->recentFilenames[editor->recentFilenames.size() - 1 - i];
 				std::string ext = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(fileName));
 				if (!ext.compare("LUA"))
+				{
+					AddItem(fileName, ICON_SCRIPT);
+				}
+				else if (!ext.compare("BF") || !ext.compare("BFPROJ"))
 				{
 					AddItem(fileName, ICON_SCRIPT);
 				}
@@ -384,6 +390,8 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 				AddItems(folder, "obj", ICON_OBJECT);
 				AddItems(folder, "ply", ICON_OBJECT);
 				AddItems(folder, "lua", ICON_SCRIPT);
+				AddItems(folder, "bf", ICON_SCRIPT);
+				AddItems(folder, "bfproj", ICON_SCRIPT);
 				openFolderButton.OnClick([folder](wi::gui::EventArgs args) {
 					wi::helper::OpenUrl(folder);
 				});
@@ -510,9 +518,10 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			});
 		this->SetVisible(false);
 		});
-	button.OnRightClick([this, fileName](wi::gui::EventArgs args) {
-		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
-			editor->NewScene();
+	button.OnRightClick([this, fileName, extension](wi::gui::EventArgs args) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName, extension](uint64_t userdata) {
+			if (extension != "BF" && extension != "BFPROJ")
+				editor->NewScene();
 			editor->Open(fileName);
 			});
 		this->SetVisible(false);
@@ -551,5 +560,8 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			}
 		}
 	}
-	button.SetTooltip(button.GetTooltip() + "\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab");
+	if (extension == "BF" || extension == "BFPROJ")
+		button.SetTooltip(button.GetTooltip() + "\n\nLeft-click: Open graph workspace\nRight-click: Open graph workspace");
+	else
+		button.SetTooltip(button.GetTooltip() + "\n\nLeft-click: Merge into current scene\nRight-click: Open in new scene tab");
 }

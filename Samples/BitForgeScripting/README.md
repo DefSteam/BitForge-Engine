@@ -44,6 +44,8 @@ The Linux Debug test uses the configured C++ compiler and the engine worker pool
 
 Open a `.bf` or `.bfproj` from the editor's Open dialog, or press **F8** to open the scripting workspace. On Linux the editor also accepts the graph or project path as a command-line argument. Use **Open asset** to switch files within an open project. The graph list switches between event and function graphs in the selected file.
 
+Opening a graph or project through the editor records it in the existing recent-file list. The Content Browser's **All** and recent-folder views show `.bf` and `.bfproj` files with the script icon and open them in the graph workspace.
+
 - **New actor** creates an asset at the path in the workspace. Add an event or a function, then choose an operation in the node palette and click **Add node**.
 - Drag from one pin to another to connect compatible types. Drag across the same two endpoints again to disconnect a wire. Click a data input to edit its default in the inspector, then click **Apply default**.
 - Drag a node by its body to reposition it. Drag the background with the middle or right mouse button to pan, and use the wheel to zoom. Up and Down select nodes when the canvas has focus.
@@ -63,4 +65,4 @@ xvfb-run -a -s '-screen 0 1440x900x24' python Scripting/Tests/editor_workflow_li
     Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders hybrid
 ```
 
-Use `debug` to check compilation failure during play or `dev` with the Development editor to check graph editing, saving and reopening. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
+Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, or `browser` to check `.bfproj` access from the existing Recent Content Browser. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
