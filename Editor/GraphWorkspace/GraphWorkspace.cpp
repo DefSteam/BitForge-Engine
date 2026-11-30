@@ -37,6 +37,12 @@ namespace bitforge::editor
 	{
 		namespace fs = std::filesystem;
 		constexpr float rail = 254, toolbar = 50, footer = 36;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		constexpr float toolbar_end = 1100;
+		constexpr std::array debug_modes{DebugMode::Hybrid, DebugMode::Interpreted, DebugMode::NativeOnly};
+#else
+		constexpr float toolbar_end = 932;
+#endif
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set"
@@ -204,6 +210,8 @@ namespace bitforge::editor
 		std::optional<std::uint64_t> compiled_source;
 		std::string play_indicator;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		veyra::WidgetHandle debug_mode_list;
+		DebugMode debug_mode = DebugMode::Hybrid;
 		std::unique_ptr<DebugSession> debug;
 		std::unique_ptr<ScriptWorld> world;
 #endif
@@ -270,6 +278,11 @@ namespace bitforge::editor
 			Button("Stop",Action::Stop,694,9,55);
 			Button("Close",Action::Close,755,9,65);
 			Button("Scene / Graph",Action::Preview,832,9,100);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			debug_mode_list = Place(ui.create_dropdown(controls,
+				{"Debug: Hybrid", "Debug: Interpreted only", "Debug: Native only"}, 0,
+				[this] { SelectDebugMode(); }),938,9,toolbar_end-938,32);
+#endif
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -746,11 +759,26 @@ namespace bitforge::editor
 			Status(ok ? "Wire updated" : diag.message);
 		}
 
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		void SelectDebugMode()
+		{
+			const auto index = ui.selected_index(debug_mode_list);
+			if (play_scene || !index || index.value() >= debug_modes.size() || debug_mode == debug_modes[index.value()])
+				return;
+			debug_mode = debug_modes[index.value()];
+			debug.reset();
+			compiled_source.reset();
+			Status("Debug mode changed · compile before playing");
+		}
+#endif
+
 		void Stop()
 		{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			world.reset();
 			debug.reset();
+			if (built)
+				(void)ui.set_enabled(debug_mode_list,true);
 #endif
 			play_scene.reset();
 			compiled_source.reset();
@@ -863,7 +891,7 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (!debug)
 				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
-					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures);
+					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures,debug_mode);
 			if (!debug->ManualCompile(sources, world.get()))
 			{
 				const auto error = debug->Diagnostic();
@@ -871,7 +899,13 @@ namespace bitforge::editor
 				Report(error);
 				return;
 			}
-			Status(debug->WaitingForNative() ? "Bytecode active · building native patch" : "Compile succeeded");
+			if (debug_mode == DebugMode::Interpreted)
+				Status("Bytecode active · interpreted only");
+			else if (debug->WaitingForNative())
+				Status(debug_mode == DebugMode::NativeOnly ? "Building native patch · native only" :
+					"Bytecode active · building native patch");
+			else
+				Status("Compile succeeded");
 #else
 			auto signatures = engine_signatures;
 			if (!ExtendScriptVariableBindings(sources,signatures))
@@ -915,6 +949,11 @@ namespace bitforge::editor
 				Status("Compile the current graph before starting play.");
 				return;
 			}
+			if (debug_mode == DebugMode::NativeOnly && debug->WaitingForNative())
+			{
+				Status("Wait for the native patch before playing.");
+				return;
+			}
 			if (!authored.actor_scripts.GetCount())
 			{
 				Status("Place a script actor in this scene before playing.");
@@ -934,6 +973,7 @@ namespace bitforge::editor
 				Status("Play could not start · graph " + std::to_string(fault.location.function.graph));
 				return;
 			}
+			(void)ui.set_enabled(debug_mode_list,false);
 			Status("Playing isolated scene");
 #else
 			(void)authored;
@@ -1075,7 +1115,9 @@ namespace bitforge::editor
 			event.kind = veyra::InputKind::PointerMove;
 			event.x = mouse.x * view.GetDPIScaling();
 			event.y = mouse.y * view.GetDPIScaling();
-			(void)ui.dispatch(event);
+			// Repeated stationary pointer events clear a dropdown's keyboard selection.
+			if (pointer.x != last.x || pointer.y != last.y)
+				(void)ui.dispatch(event);
 			const bool left = Down(MOUSE_BUTTON_LEFT);
 			if (left != was_left)
 			{
@@ -1193,7 +1235,7 @@ namespace bitforge::editor
 			layout_height = height;
 			layout_dpi = dpi;
 			const float panel = std::min(rail,width*0.45f);
-			const bool narrow = width < 840;
+			const bool narrow = width < toolbar_end + 12;
 			top_height = narrow ? 90 : toolbar;
 			const float sidebar_scale = panel / rail;
 			(void)ui.set_scale_factor(dpi);
@@ -1218,7 +1260,7 @@ namespace bitforge::editor
 						w = width-24;
 					else
 					{
-						const float shrink = std::min(1.0f,(width-24)/508);
+						const float shrink = std::min(1.0f,(width-24)/(toolbar_end-312));
 						x = 12 + (x-312)*shrink;
 						y += 39;
 						w *= shrink;

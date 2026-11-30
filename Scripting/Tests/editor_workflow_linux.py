@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -184,7 +184,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members"):
+if args.mode in ("debug","hybrid","members","modes"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -249,6 +249,32 @@ with log.open("w") as output:
             see("Graph saved")
             wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
             capture("class-variable.png")
+        elif args.mode=="modes":
+            click(585,26)
+            see("Bytecode active · building native patch")
+            see("Native patch active")
+
+            click(1020,26)
+            keyboard("Down") # Interpreted only
+            keyboard("Return")
+            see("Debug mode changed · compile before playing")
+            click(655,26)
+            see("Compile the current graph before starting play")
+            assert text().count("Native patch active") == 1
+            click(585,26)
+            see("Bytecode active · interpreted only")
+            click(655,26)
+            see("Place a script actor in this scene before playing")
+            assert text().count("Native patch active") == 1
+
+            click(1020,26)
+            click(1020,111) # Native only
+            wait_for(lambda: text().count("Debug mode changed") == 2)
+            click(585,26)
+            see("Building native patch · native only")
+            wait_for(lambda: text().count("Native patch active") == 2)
+            assert text().count("Bytecode active") == 2
+            capture("native-mode.png")
         elif args.mode=="debug":
             click(1100,538)
             see("Event assigned to scene actor")
