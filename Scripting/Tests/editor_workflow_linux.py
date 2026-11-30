@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -151,6 +151,8 @@ def type_text(text):
             keyboard("minus",shift=True)
         elif character == ".":
             keyboard("period")
+        elif character == " ":
+            keyboard("space")
         elif character.isupper():
             keyboard(character.lower(),shift=True)
         else:
@@ -197,6 +199,8 @@ if args.mode in ("dev", "cache", "diff", "merge", "merge-wires", "merge-dangling
             incoming_wiring = base_wiring.replace("edge 103 105", "edge 103 111")
         (work / "base.bf").write_text(base_wiring)
         (work / "incoming.bf").write_text(incoming_wiring)
+elif args.mode == "rename":
+    fixture = samples / "Source" / "FloatingPoint.bf"
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -221,7 +225,7 @@ shutil.copy2(fixture, graph)
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -408,6 +412,38 @@ with log.open("w") as output:
             see("Graph saved")
             assert "edge 103" not in graph.read_text()
             assert (work / "incoming.bf").read_text() == incoming_wiring
+        elif args.mode=="rename":
+            keyboard("F2")
+            see("Rename graphs · select other graphs")
+            keyboard("a",True)
+            type_text("Sum constants")
+            click(1100,201)
+            keyboard("Down")
+            keyboard("Down")
+            keyboard("Return")
+            click(470,67)
+            keyboard("a",True)
+            keyboard("BackSpace")
+            keyboard("Return")
+            see("graph #540 needs a nonblank name")
+            type_text("Double value")
+            capture("batch-rename.png")
+            keyboard("Return")
+            see("Graphs renamed · 2")
+            assert graph.read_text() == fixture.read_text()
+            keyboard("z",True)
+            keyboard("s",True)
+            see("Graph saved")
+            restored = graph.read_text()
+            assert 'graph 501 function "Add constants"' in restored
+            assert 'graph 540 function "Scale by two"' in restored
+            keyboard("y",True)
+            keyboard("s",True)
+            wait_for(lambda: text().count("Graph saved") == 2)
+            saved = graph.read_text()
+            assert 'graph 501 function "Sum constants"' in saved
+            assert 'graph 540 function "Double value"' in saved
+            assert 'meta "graph" "540"' in saved
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

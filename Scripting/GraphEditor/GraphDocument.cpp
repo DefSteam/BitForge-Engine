@@ -272,6 +272,31 @@ namespace bitforge::scripting
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
+	bool GraphDocument::RenameGraphs(const std::map<Id, std::string>& names, Diagnostic& diagnostic)
+	{
+		const auto& graphs = Current().logic.graphs;
+		bool changed = false;
+		for (const auto& [id, name] : names)
+		{
+			const auto graph = graphs.find(id);
+			if (graph == graphs.end())
+				return Fail(diagnostic, "unknown graph #" + std::to_string(id));
+			if (std::ranges::all_of(name, [](char ch) { return ch == ' '; }) ||
+				std::ranges::any_of(name, [](unsigned char ch) { return ch < 32 || ch == 127; }))
+				return Fail(diagnostic, "graph #" + std::to_string(id) + " needs a nonblank name without control characters");
+			changed |= graph->second.name != name;
+		}
+		if (!changed)
+		{
+			diagnostic = {};
+			return true;
+		}
+		auto revision = Current();
+		for (const auto& [id, name] : names)
+			revision.logic.graphs.at(id).name = name;
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	bool GraphDocument::AddNode(Id graph, Id id, Node node, NodePosition location, Diagnostic& diagnostic)
 	{
 		auto revision = Current();

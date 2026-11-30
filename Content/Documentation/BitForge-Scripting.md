@@ -40,6 +40,10 @@ In the graph workspace, click **Find** or press **Ctrl+F**. Enter a name or node
 
 Search uses the current document, including unsaved edits, and the project’s saved source for other assets. It shows up to 100 results. Opening a result in another file requires the current document to be saved or its edits undone. Search and navigation do not compile the project.
 
+## Rename graphs
+
+Select a graph and press **F2** to edit its display name. To rename several graphs in the same asset together, switch graphs in the sidebar and enter each new name before clicking **Apply renames**. **Enter** in the name field also applies the batch. **Cancel** discards the drafts. A blank or otherwise invalid name leaves the whole batch unapplied. Renames keep graph IDs, connections, positions, and local and cross-asset calls intact. Undo and redo operate on the full batch.
+
 ## Compare graph revisions
 
 Press **Ctrl+Shift+D** in the graph workspace to compare the working asset with its last saved revision. The list shows the first 100 logic changes. Choose a row and click **Go to change** to focus the surviving graph, node, pin, or class member. Teal marks added nodes and blue marks changed nodes and surviving endpoints of changed connections. Saving, undoing, or redoing updates the comparison. Layout and formatting changes are excluded.

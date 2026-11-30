@@ -1,6 +1,7 @@
 #include "GraphDocument.h"
 #include "Compiler.h"
 #include "GraphMerge.h"
+#include "GraphSearch.h"
 
 #include <chrono>
 #include <filesystem>
@@ -70,6 +71,50 @@ namespace
 			document.Current().layout.nodes.at(101).at(102).x == 512 && document.Undo() &&
 			document.Snapshot() == merged, "position-only merge can be undone");
 	}
+
+	void CheckRenameTransaction(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path.parent_path() / "FloatingPoint.bf", diagnostic);
+		Require(loaded.has_value(), "open a multi-graph document");
+		auto& document = *loaded;
+		const auto baseline = document.Snapshot();
+		Require(!document.RenameGraphs({{501, "Sum"}, {540, "   "}}, diagnostic) &&
+			document.Snapshot() == baseline, "invalid name rejects the entire batch");
+		Require(!document.RenameGraphs({{501, "Sum"}, {999, "Missing"}}, diagnostic) &&
+			document.Snapshot() == baseline, "unknown graph rejects the entire batch");
+		Require(document.RenameGraphs({{501, "Add constants"}}, diagnostic) &&
+			document.Snapshot() == baseline, "unchanged names leave history intact");
+		Require(document.RenameGraphs({{501, "Sum"}, {540, "Double"}}, diagnostic), "rename multiple graphs");
+		const auto renamed = document.Snapshot();
+		Require(renamed->logic.graphs.at(501).name == "Sum" && renamed->logic.graphs.at(540).name == "Double" &&
+			renamed->layout.nodes == baseline->layout.nodes &&
+			renamed->logic.graphs.at(580) == baseline->logic.graphs.at(580), "rename preserves layout and caller records");
+
+		auto other = baseline->logic;
+		other.id = 1500;
+		auto caller = other.graphs.at(580);
+		other.graphs.clear();
+		caller.nodes.at(587).metadata["asset"] = "500";
+		other.graphs.emplace(580, std::move(caller));
+		const Source* assets[]{&renamed->logic, &other};
+		ProgramIR program;
+		CompileError error;
+		Require(Compile(assets, {}, program, error), "local and cross-asset calls compile after the rename");
+		for (const auto* source : assets)
+		{
+			const auto hits = FindGraphReferences(*source, {GraphSymbolKind::Graph, 500, 540});
+			Require(hits.size() == 1 && hits.front().location.node == 587, "reference lookup finds the same calls");
+		}
+		Require(document.Undo() && document.Snapshot() == baseline && document.Redo() &&
+			document.Snapshot() == renamed, "batch rename is one undoable edit");
+		TemporaryProject project;
+		const auto destination = project.path / "Renamed.bf";
+		Require(document.Save(destination, diagnostic), "save renamed graphs");
+		const auto reopened = GraphDocument::Open(destination, diagnostic);
+		Require(reopened && reopened->Current().logic.graphs.at(540).name == "Double",
+			"renamed label and stable graph ID round trip");
+	}
 }
 
 int main(int argc, char** argv)
@@ -78,6 +123,7 @@ int main(int argc, char** argv)
 	{
 		Require(argc == 2, "expected sample source");
 		CheckMergeTransaction(argv[1]);
+		CheckRenameTransaction(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");

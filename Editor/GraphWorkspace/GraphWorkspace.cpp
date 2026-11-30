@@ -189,7 +189,8 @@ namespace bitforge::editor
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
-			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge };
+			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
+			ApplyRenames, CancelRenames };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -223,6 +224,12 @@ namespace bitforge::editor
 		};
 		std::optional<StagedMerge> staged_merge;
 		bool merge_open = false;
+		veyra::WidgetHandle rename_field, rename_title;
+		std::array<veyra::WidgetHandle,4> rename_controls;
+		std::map<Id,std::string> rename_drafts;
+		std::string rename_shown;
+		Id rename_graph = 0;
+		bool rename_open = false;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -407,6 +414,12 @@ namespace bitforge::editor
 				(void)ui.set_visible(control,false);
 			for (const auto control : merge_actions)
 				(void)ui.set_visible(control,false);
+			rename_field = ui.create_editable_text(controls,"").value();
+			rename_title = ui.create_text_box(controls,"Rename graph").value();
+			rename_controls = {rename_title,rename_field,row_button("Apply renames",Action::ApplyRenames),
+				row_button("Cancel",Action::CancelRenames)};
+			for (const auto control : rename_controls)
+				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -565,6 +578,95 @@ namespace bitforge::editor
 			}
 			SetSelection({});
 			SyncCanvas();
+			RefreshRename();
+		}
+
+		void CaptureRename()
+		{
+			if (!document || rename_graph == 0)
+				return;
+			const auto& graphs = document->Current().logic.graphs;
+			const auto previous = graphs.find(rename_graph);
+			const auto text = ui.text(rename_field);
+			if (previous == graphs.end())
+				rename_drafts.erase(rename_graph);
+			else if (text && text.value() != rename_shown)
+			{
+				if (text.value() == previous->second.name)
+					rename_drafts.erase(rename_graph);
+				else
+					rename_drafts.insert_or_assign(rename_graph,text.value());
+			}
+		}
+
+		void RefreshRename()
+		{
+			if (!rename_open || rename_graph == graph)
+				return;
+			CaptureRename();
+			rename_graph = graph;
+			const auto* source = GraphSource();
+			const auto draft = rename_drafts.find(graph);
+			(void)ui.set_enabled(rename_field,source != nullptr);
+			(void)ui.set_text(rename_title,source ? "Rename graph #" + std::to_string(graph) : "No graph selected");
+			rename_shown = draft != rename_drafts.end() ? draft->second : source ? source->name : "";
+			(void)ui.set_text(rename_field,rename_shown);
+		}
+
+		void ShowRename(bool visible)
+		{
+			if (visible && !GraphSource())
+			{
+				Status("Select a graph to rename.");
+				return;
+			}
+			if (rename_open != visible)
+			{
+				if (visible)
+				{
+					ShowSearch(false);
+					ShowDiff(false);
+					ShowMerge(false);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+					CloseCondition();
+					ShowWatches(false);
+#endif
+				}
+				rename_open = visible;
+				rename_graph = 0;
+				rename_drafts.clear();
+				layout_width = -1;
+				for (const auto control : rename_controls)
+					(void)ui.set_visible(control,visible);
+				RefreshRename();
+				if (visible)
+					Status("Rename graphs · select other graphs to stage more names, then apply together.");
+			}
+			if (visible)
+				(void)ui.focus(rename_field);
+		}
+
+		void ApplyGraphRenames()
+		{
+			if (!rename_open || !document)
+				return;
+			CaptureRename();
+			const auto& graphs = document->Current().logic.graphs;
+			std::erase_if(rename_drafts,[&](const auto& item) {
+				const auto found = graphs.find(item.first);
+				return found != graphs.end() && found->second.name == item.second;
+			});
+			Diagnostic diagnostic;
+			if (!document->RenameGraphs(rename_drafts,diagnostic))
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			const auto count = rename_drafts.size();
+			ShowRename(false);
+			RefreshGraphs();
+			ResetSearchResults();
+			Status(count ? "Graphs renamed · " + std::to_string(count) : "No graph names changed");
 		}
 
 		void SyncCanvas()
@@ -671,6 +773,7 @@ namespace bitforge::editor
 #endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
+			ShowRename(false);
 			ShowDiff(false);
 			ShowMerge(false);
 			ResetSearchResults();
@@ -707,6 +810,7 @@ namespace bitforge::editor
 #endif
 			ShowDiff(false);
 			ShowMerge(false);
+			ShowRename(false);
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -731,6 +835,7 @@ namespace bitforge::editor
 			{
 				ShowDiff(false);
 				ShowMerge(false);
+				ShowRename(false);
 			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (visible)
@@ -851,6 +956,7 @@ namespace bitforge::editor
 				}
 				ShowSearch(false);
 				ShowMerge(false);
+				ShowRename(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ShowWatches(false);
 				CloseCondition();
@@ -943,6 +1049,7 @@ namespace bitforge::editor
 				}
 				ShowSearch(false);
 				ShowDiff(false);
+				ShowRename(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				CloseCondition();
 				ShowWatches(false);
@@ -1295,6 +1402,7 @@ namespace bitforge::editor
 			Stop();
 			ShowDiff(false);
 			ShowMerge(false);
+			ShowRename(false);
 			ResetSearchResults();
 			document = std::move(created);
 			if (!project_file.empty())
@@ -1530,6 +1638,7 @@ namespace bitforge::editor
 			ShowSearch(false);
 			ShowDiff(false);
 			ShowMerge(false);
+			ShowRename(false);
 			ShowWatches(false);
 			editing_breakpoint = *key;
 			layout_width = -1;
@@ -1661,6 +1770,7 @@ namespace bitforge::editor
 				ShowSearch(false);
 				ShowDiff(false);
 				ShowMerge(false);
+				ShowRename(false);
 			}
 			watches_open = visible;
 			layout_width = -1;
@@ -2225,6 +2335,8 @@ namespace bitforge::editor
 			case Action::DropConnection: ChooseMergeResolution(GraphMergePreference::DropConnection); break;
 			case Action::ApplyMerge: ApplyGraphMerge(); break;
 			case Action::CloseMerge: ShowMerge(false); break;
+			case Action::ApplyRenames: ApplyGraphRenames(); break;
+			case Action::CancelRenames: ShowRename(false); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -2274,6 +2386,7 @@ namespace bitforge::editor
 			case Action::Close:
 				if (!document || !document->IsDirty())
 				{
+					ShowRename(false);
 					Stop();
 					active = false;
 				}
@@ -2348,6 +2461,8 @@ namespace bitforge::editor
 		{
 			using namespace wi::input;
 			using Key = veyra::Key;
+			if (Press(KEYBOARD_BUTTON_F2))
+				ShowRename(true);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (Press(KEYBOARD_BUTTON_F9))
 			{
@@ -2404,6 +2519,15 @@ namespace bitforge::editor
 					event.kind = veyra::InputKind::KeyDown;
 					event.key = key;
 					event.shift = Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT);
+					if (rename_open && key == Key::Enter)
+					{
+						const auto active_field = ui.is_focused(rename_field);
+						if (active_field && active_field.value())
+						{
+							action = Action::ApplyRenames;
+							continue;
+						}
+					}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 					if (editing_breakpoint && key == Key::Escape)
 					{
@@ -2442,6 +2566,8 @@ namespace bitforge::editor
 							ShowDiff(false);
 						else if (merge_open)
 							ShowMerge(false);
+						else if (rename_open)
+							ShowRename(false);
 						else
 							action = Action::Close;
 					}
@@ -2478,7 +2604,7 @@ namespace bitforge::editor
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
-			bool show_extra_row = search_open || diff_open;
+			bool show_extra_row = search_open || diff_open || rename_open;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
@@ -2532,6 +2658,8 @@ namespace bitforge::editor
 				place_row(search_controls,std::array{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f});
 			if (diff_open)
 				place_row(diff_controls,std::array{0.80f,0.12f,0.08f});
+			if (rename_open)
+				place_row(rename_controls,std::array{0.18f,0.56f,0.16f,0.10f});
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});
