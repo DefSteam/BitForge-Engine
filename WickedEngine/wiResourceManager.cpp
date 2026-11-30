@@ -270,6 +270,8 @@ namespace wi
 			{"WAV", DataType::SOUND},
 			{"OGG", DataType::SOUND},
 			{"LUA", DataType::SCRIPT},
+			{"BF", DataType::SCRIPT},
+			{"BFPROJ", DataType::SCRIPT},
 			{"MP4", DataType::VIDEO_MP4},
 			{"H264", DataType::VIDEO_H264_RAW},
 			{"TTF", DataType::FONTSTYLE},

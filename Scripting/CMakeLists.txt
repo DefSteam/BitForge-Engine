@@ -49,6 +49,12 @@ endif()
 set(bitforge_sample_dir "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")
 set(bitforge_sample_project "${bitforge_sample_dir}/NativeDemo.bfproj")
 if(WICKED_TESTS)
+    add_executable(BitForgeScriptGraphResourceTest Tests/GraphResourceTest.cpp)
+    target_link_libraries(BitForgeScriptGraphResourceTest PRIVATE WickedEngine)
+    bitforge_enable_exceptions(BitForgeScriptGraphResourceTest)
+    add_test(NAME BitForgeScriptGraphResourceTest COMMAND BitForgeScriptGraphResourceTest
+        "${bitforge_sample_dir}")
+
     add_test(NAME BitForgeScriptCliWorkflow
         COMMAND ${CMAKE_COMMAND}
             "-DCLI=$<TARGET_FILE:bitforge>"
