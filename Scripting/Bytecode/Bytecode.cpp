@@ -308,11 +308,15 @@ namespace bitforge::scripting
 					Finish({Fault::StackLimit, 0, location}, 0);
 			}
 
-			BytecodeRun Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint);
+			BytecodeRun Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint,
+				std::span<SourceLocation> fault_callers = {});
 			std::size_t FrameCount() const noexcept { return stack.size(); }
 			std::optional<BytecodeFrameView> Inspect(std::size_t from_top) const noexcept;
 			std::size_t Remaining() const noexcept { return remaining; }
-			BytecodeRun Abort(std::size_t count) { return Finish({Fault::Runtime, 0, location}, count); }
+			BytecodeRun Abort(std::size_t count, std::span<SourceLocation> fault_callers)
+			{
+				return Finish({Fault::Runtime, 0, location}, count, fault_callers);
+			}
 
 		private:
 			struct Frame
@@ -340,11 +344,19 @@ namespace bitforge::scripting
 				return true;
 			}
 
-			BytecodeRun Finish(RunResult result, std::size_t count)
+			BytecodeRun Finish(RunResult result, std::size_t count, std::span<SourceLocation> fault_callers = {})
 			{
+				std::size_t written = 0;
+				if (result.fault != Fault::None && !stack.empty())
+				{
+					written = std::min(fault_callers.size(), stack.size() - 1);
+					const auto first = stack.size() - written;
+					for (std::size_t index = 0; index < written; ++index)
+						fault_callers[index] = stack[first + index].called_from;
+				}
 				completed = result;
 				stack.clear();
-				return {BytecodeRunState::Complete, result, count};
+				return {BytecodeRunState::Complete, result, count, written};
 			}
 
 			const Bytecode* functions;
@@ -370,17 +382,19 @@ namespace bitforge::scripting
 				std::span(frame.registers).first(frame.fn->signature.parameters.size()), frame.fn->locals, frame.locals};
 		}
 
-		BytecodeRun Machine::Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint)
+		BytecodeRun Machine::Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint,
+			std::span<SourceLocation> fault_callers)
 		{
 			if (completed)
 				return {BytecodeRunState::Complete, *completed};
 			std::size_t count = 0;
+			const auto finish = [&](RunResult result) { return Finish(result, count, fault_callers); };
 			while (true)
 			{
 				auto& frame = stack.back();
 				location = frame.fn->source[frame.ip];
 				if (remaining == 0)
-					return Finish({Fault::InstructionLimit, 0, location}, count);
+					return finish({Fault::InstructionLimit, 0, location});
 				if (count == quantum)
 					return {BytecodeRunState::SliceEnded, {}, count};
 				if (!paused_before && breakpoint.pause_before && breakpoint.pause_before(breakpoint.context, *Inspect(0)))
@@ -434,23 +448,23 @@ namespace bitforge::scripting
 					{
 						const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size(), location);
 						if (result.fault != Fault::None)
-							return Finish(result, count);
+							return finish(result);
 						if (op.x != NoSlot)
 							frame.locals[op.x] = result.value;
 					}
 					else if (!Push(functions->at(op.callee), call_arguments, op.x, location))
-						return Finish({Fault::StackLimit, 0, location}, count);
+						return finish({Fault::StackLimit, 0, location});
 					break;
 				case Opcode::Native:
 				{
 					marshal();
 					Scalar value = 0;
 					if (!host.call || !host.call(host.context, op.binding, call_arguments, value))
-						return Finish({Fault::Native, 0, location}, count);
+						return finish({Fault::Native, 0, location});
 					if (op.x != NoSlot)
 					{
 						if (!ValidScalar(frame.fn->locals[op.x].type, value))
-							return Finish({Fault::Native, 0, location}, count);
+							return finish({Fault::Native, 0, location});
 						frame.locals[op.x] = value;
 					}
 					break;
@@ -462,14 +476,14 @@ namespace bitforge::scripting
 					live_slots -= frame.registers.size() + frame.locals.size();
 					stack.pop_back();
 					if (stack.empty())
-						return Finish({Fault::None, value, location}, count);
+						return finish({Fault::None, value, location});
 					if (destination != NoSlot)
 						stack.back().locals[destination] = value;
 					break;
 				}
 				}
 				if (!success)
-					return Finish({Fault::Arithmetic, 0, location}, count);
+					return finish({Fault::Arithmetic, 0, location});
 			}
 		}
 	}
@@ -491,16 +505,16 @@ namespace bitforge::scripting
 	BytecodeExecution::~BytecodeExecution() = default;
 
 	BytecodeRun BytecodeExecution::Resume(NativeHost host, std::size_t operations, BytecodeBreakpoint breakpoint,
-		DebugOperationHooks observation)
+		DebugOperationHooks observation, std::span<SourceLocation> fault_callers)
 	{
 		const auto previous_budget = state->machine.Remaining();
 		try
 		{
-			return state->machine.Run(host, operations, {nullptr, nullptr, observation}, breakpoint);
+			return state->machine.Run(host, operations, {nullptr, nullptr, observation}, breakpoint, fault_callers);
 		}
 		catch (...)
 		{
-			return state->machine.Abort(previous_budget - state->machine.Remaining());
+			return state->machine.Abort(previous_budget - state->machine.Remaining(), fault_callers);
 		}
 	}
 

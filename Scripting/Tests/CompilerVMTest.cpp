@@ -170,6 +170,18 @@ namespace
 			Require(budget.state == BytecodeRunState::Complete && budget.result.fault == Fault::InstructionLimit &&
 				budget.operations == 1 && limited.FrameCount() == 0, "instruction budget spans the whole invocation");
 		}
+		{
+			BytecodeExecution limited(program, {200, 240}, ten, {.frames = 4});
+			const SourceLocation sentinel{{1, 2}, 3, 4};
+			std::array callers{sentinel, sentinel, sentinel};
+			const auto fault = limited.Resume({}, SIZE_MAX, {}, {}, std::span(callers).first(2));
+			Require(fault.state == BytecodeRunState::Complete && fault.result.fault == Fault::StackLimit &&
+				fault.fault_callers_written == 2 && callers[0] == fault.result.location &&
+				callers[1] == fault.result.location && callers[2] == sentinel && limited.FrameCount() == 0,
+				"stack-limit fault copies callers within capacity and releases the frames");
+			Require(limited.Resume({}, SIZE_MAX, {}, {}, callers).fault_callers_written == 0,
+				"only the resume that completes a fault writes callers");
+		}
 
 		std::weak_ptr<const VerifiedBytecode> lifetime = program;
 		{

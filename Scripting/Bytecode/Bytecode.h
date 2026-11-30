@@ -94,6 +94,7 @@ namespace bitforge::scripting
 		BytecodeRunState state;
 		RunResult result; // Only meaningful when complete.
 		std::size_t operations = 0;
+		std::size_t fault_callers_written = 0;
 	};
 
 	// The continuation retains verified code and VM frames, and borrows a host
@@ -112,8 +113,11 @@ namespace bitforge::scripting
 
 		// A breakpoint is checked before its operation. On resume, that exact
 		// operation runs once without checking the breakpoint again.
+		// On a newly completed fault, writes the nearest caller locations that
+		// fit the optional buffer, outermost first. The buffer is never retained.
 		BytecodeRun Resume(NativeHost host = {}, std::size_t operations = SIZE_MAX,
-			BytecodeBreakpoint breakpoint = {}, DebugOperationHooks observation = {});
+			BytecodeBreakpoint breakpoint = {}, DebugOperationHooks observation = {},
+			std::span<SourceLocation> fault_callers = {});
 		std::size_t FrameCount() const noexcept;
 		std::optional<BytecodeFrameView> Inspect(std::size_t from_top = 0) const noexcept;
 

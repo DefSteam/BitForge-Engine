@@ -545,6 +545,22 @@ namespace
 		for (const auto& row : session.FinishProfiling())
 			profiled_faults += row.faults;
 		Require(profiled_faults == 6, "profiling counts each failing caller and callee");
+
+		WaitForPatch(session);
+		Require(session.Target(caller) == TargetKind::Native && session.Target(answer) == TargetKind::Native,
+			"the breakpoint redirects an otherwise native event");
+		session.SetBreakpoint(answer, 110, true);
+		Require(world.Start(session.Lifecycle()) && session.UpdateWorld(world, 1.0f / 60.0f) && session.Paused() &&
+			session.LifecycleFaultTrace().fault == Fault::None, "pause before the arithmetic fault");
+		Require(!session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() && !world.Running(),
+			"resuming through the fault stops the world and releases the continuation");
+		check(world.FaultResult(), session.LifecycleFaultTrace());
+		Require(world.Start(session.Lifecycle()) && session.LifecycleFaultTrace().count == 0 &&
+			session.LifecycleFaultTrace().fault == Fault::None, "a new world starts with an empty trace");
+		session.SetBreakpoint(answer, 110, true, DebugCondition{DebugCondition::SlotKind::Local, 0, ValueType::I32, 0});
+		Require(!session.UpdateWorld(world, 1.0f / 60.0f) && !world.Running(),
+			"a nonmatching condition routes the update without pausing");
+		check(world.FaultResult(), session.LifecycleFaultTrace());
 	}
 
 	void CheckSerializedLifecycle(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,

@@ -892,8 +892,15 @@ namespace bitforge::scripting
 		if (!s.update_world && s.debug_routes.empty())
 			return world.Update(dt);
 
-		const auto fail = [&](RunResult result)
+		const auto fail = [&](RunResult result, std::size_t fault_callers_written = 0)
 		{
+			auto& trace = s.lifecycle_trace;
+			if (trace.fault == Fault::None)
+			{
+				trace.fault = result.fault;
+				trace.location = result.location;
+				trace.count = fault_callers_written;
+			}
 			world.failure = result;
 			DiscardPausedUpdate();
 			world.Stop();
@@ -933,13 +940,16 @@ namespace bitforge::scripting
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset};
 			Invocation observer;
 			observer.execution = s.execution.get();
+			auto& trace = s.lifecycle_trace;
+			const auto fault_callers = trace.fault == Fault::None ?
+				std::span<SourceLocation>(trace.callers) : std::span<SourceLocation>{};
 			const auto result = s.paused_update->Resume(binding.Host(), SIZE_MAX,
-				{&probe, StepProbe::Pause}, observer.Operations(false));
+				{&probe, StepProbe::Pause}, observer.Operations(false), fault_callers);
 			if (result.state == BytecodeRunState::Paused)
 				return true;
 			s.paused_update.reset();
 			if (result.result.fault != Fault::None)
-				return fail(result.result);
+				return fail(result.result, result.fault_callers_written);
 			action = DebugResume::Wait;
 		}
 		DiscardPausedUpdate();
