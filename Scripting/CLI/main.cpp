@@ -4,6 +4,7 @@
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "GraphSource.h"
+#include "GraphSearch.h"
 #include "Project.h"
 #include "wiScene.h"
 
@@ -182,6 +183,62 @@ namespace
 		return result.ec == std::errc{} && result.ptr == last && value != 0;
 	}
 
+	void WriteSearchField(std::ostream& output, std::string_view text)
+	{
+		for (const char value : text)
+		{
+			switch (value)
+			{
+			case '\\': output << "\\\\"; break;
+			case '\t': output << "\\t"; break;
+			case '\r': output << "\\r"; break;
+			case '\n': output << "\\n"; break;
+			default: output << value; break;
+			}
+		}
+	}
+
+	int SearchCommand(const std::filesystem::path& path, std::string_view query, GraphSymbol symbol)
+	{
+		const auto search = [&](const std::filesystem::path& file, const Source& source)
+		{
+			for (const auto& hit : query.empty() ? FindGraphReferences(source, symbol) : FindGraphText(source, query))
+			{
+				const auto& where = hit.location;
+				std::cout << GraphHitKindName(hit.kind) << '\t' << where.function.asset << '\t'
+					<< where.function.graph << '\t' << where.node << '\t' << where.pin << '\t' << hit.member << '\t';
+				WriteSearchField(std::cout, hit.label);
+				std::cout << '\t';
+				WriteSearchField(std::cout, file.generic_string());
+				std::cout << '\n';
+			}
+		};
+		Diagnostic diagnostic;
+		if (path.extension() == ".bfproj")
+		{
+			Project project;
+			std::map<Id, SourceAsset> assets;
+			std::filesystem::path problem;
+			if (!ReadProjectAssets(path, project, assets, problem, diagnostic))
+				return Report(problem, std::move(diagnostic));
+			for (const auto& [id, asset] : assets)
+				search(asset.file, asset.source);
+		}
+		else if (path.extension() == ".bf")
+		{
+			std::ifstream input(path, std::ios::binary);
+			if (!input)
+				return Report(path, {0, "could not open file"});
+			Source source;
+			if (!ReadSource(input, source, diagnostic))
+				return Report(path, std::move(diagnostic));
+			search(path, source);
+		}
+		else
+			return Report(path, {0, "search requires a .bf source or .bfproj project"});
+		return std::cout ? 0 : Report(path, {0, "could not write output"});
+	}
+
 	const char* FaultName(Fault fault)
 	{
 		switch (fault)
@@ -320,7 +377,9 @@ namespace
 			"       bitforge ir <asset.bf|project.bfproj>\n"
 			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
 			"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
-			"       bitforge fingerprint <asset.bf>\n";
+			"       bitforge fingerprint <asset.bf>\n"
+			"       bitforge search <asset.bf|project.bfproj> <text>\n"
+			"       bitforge references <asset.bf|project.bfproj> <asset-id> <graph|member> <id>\n";
 	}
 }
 
@@ -358,6 +417,29 @@ int main(int argc, char** argv)
 				arguments.push_back(value);
 			}
 			return TestCommand(argv[2], entry, expected, arguments);
+		}
+
+		if (command == "search" || command == "references")
+		{
+			const bool find_text = command == "search";
+			if (argc != (find_text ? 4 : 6))
+			{
+				Usage();
+				return 2;
+			}
+			if (find_text)
+			{
+				const std::string_view query = argv[3];
+				if (query.empty())
+					return Report(argv[2], {0, "search text must not be empty"});
+				return SearchCommand(argv[2], query, {});
+			}
+			GraphSymbol symbol{};
+			const std::string_view kind = argv[4];
+			if ((kind != "graph" && kind != "member") || !ParseId(argv[3], symbol.asset) || !ParseId(argv[5], symbol.id))
+				return Report(argv[2], {0, "references requires a graph or member kind and two nonzero IDs"});
+			symbol.kind = kind == "graph" ? GraphSymbolKind::Graph : GraphSymbolKind::Member;
+			return SearchCommand(argv[2], {}, symbol);
 		}
 
 		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";

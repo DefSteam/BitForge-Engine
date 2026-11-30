@@ -10,8 +10,13 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 200 20
 Build/Scripting/bitforge compile Samples/BitForgeScripting/NativeDemo.bfproj /tmp/bitforge-native-code
 Build/Scripting/bitforge canonicalize Samples/BitForgeScripting/Source/Answer.bf
 Build/Scripting/bitforge fingerprint Samples/BitForgeScripting/Source/Answer.bf
+Build/Scripting/bitforge search Samples/BitForgeScripting/NativeDemo.bfproj "scale by two"
+Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 500 graph 540
+Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 300 member 350
 Build/Scripting/bitforge create /tmp/NewBitForgeProject "My Game"
 ```
+
+`search` matches asset, graph, member and pin names and node operations. ASCII letters match without case. `references` finds local and cross-asset calls to a graph and accesses to a class member. Both accept a single `.bf` or a `.bfproj`, read saved source without compiling it, and exit successfully with no output when nothing matches. Output is tab-separated with one hit per line. Columns are kind, asset ID, graph ID, node ID, pin ID, member ID, label, and source path. Unused IDs are zero. In labels and paths, backslash, tab, carriage return, and newline use the escapes `\\`, `\t`, `\r`, and `\n`.
 
 The project discovers `.bf` source beneath each configured source root. Validation checks semantic compilation, source identities and (when supplied) layout references. `test` compiles the project, verifies its bytecode and executes the selected scalar function with an expected `i32` result and optional `i32` arguments. The CLI provides the standard registered actor host for native calls. `compile` writes the project-wide generated C++ translation unit and header; it does not link a game executable. `create` writes a starter project with a working function that returns 42.
 

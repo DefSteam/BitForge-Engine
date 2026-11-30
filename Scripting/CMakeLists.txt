@@ -1,5 +1,6 @@
 add_library(BitForgeScriptSource STATIC
     Source/GraphSource.cpp
+    Source/GraphSearch.cpp
     Source/Project.cpp
 )
 target_include_directories(BitForgeScriptSource PUBLIC Source Runtime)

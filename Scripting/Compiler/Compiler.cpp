@@ -1,4 +1,5 @@
 #include "Compiler.h"
+#include "GraphSearch.h"
 
 #include <charconv>
 #include <cmath>
@@ -204,16 +205,6 @@ namespace bitforge::scripting
 			std::map<std::pair<PinKind, std::string_view>, PinView> pins;
 		};
 
-		Id Reference(const Node& node, const char* key)
-		{
-			const auto found = node.metadata.find(key);
-			Id result = 0;
-			// from_chars can update its result for a valid prefix. Reject it.
-			if (found == node.metadata.end() || !ParseInteger(found->second, result))
-				return 0;
-			return result;
-		}
-
 		bool Compiler::Index(Function& fn)
 		{
 			std::map<Slot, PinView> parameters;
@@ -348,7 +339,7 @@ namespace bitforge::scripting
 				};
 				const auto local = [&](const char* key, ValueType type)
 				{
-					const auto found = fn.locals.find(Reference(node, key));
+					const auto found = fn.locals.find(ReadNodeReference(node, key));
 					if (found == fn.locals.end() || fn.initial[found->second].type != type)
 						return Fail("missing local reference or incompatible local type", id);
 					info.local = found->second;
@@ -382,7 +373,7 @@ namespace bitforge::scripting
 				else if (op == "store")
 				{
 					info.kind = Kind::Store;
-					const auto found = fn.locals.find(Reference(node, "local"));
+					const auto found = fn.locals.find(ReadNodeReference(node, "local"));
 					if (found == fn.locals.end())
 						return Fail("unknown store destination local", id);
 					info.local = found->second;
@@ -404,8 +395,7 @@ namespace bitforge::scripting
 				else if (op == "call")
 				{
 					info.kind = Kind::Call;
-					const auto asset = Reference(node, "asset");
-					info.callee = {node.metadata.contains("asset") ? asset : current.asset, Reference(node, "graph")};
+					info.callee = ReadGraphCall(node, current.asset);
 					const auto target = functions.find(info.callee);
 					if (target == functions.end() || target->second.graph->kind != GraphKind::Function)
 						return Fail("unresolved function call", id);
@@ -418,7 +408,7 @@ namespace bitforge::scripting
 					info.kind = Kind::Native;
 					if (op == "member_get" || op == "member_set")
 					{
-						const Id member_id = Reference(node, "member");
+						const Id member_id = ReadNodeReference(node, "member");
 					const auto member = fn.source->members.find(member_id);
 						if (member_id == 0 || member == fn.source->members.end() ||
 							member->second.kind != MemberKind::Variable)
@@ -432,7 +422,7 @@ namespace bitforge::scripting
 					}
 					else
 					{
-						info.binding = {Reference(node, "type"), Reference(node, "member")};
+						info.binding = {ReadNodeReference(node, "type"), ReadNodeReference(node, "member")};
 					}
 					if (op == "property_get")
 						info.binding.member = PropertyReadBindingMemberId(info.binding.member);
