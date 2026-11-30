@@ -44,6 +44,10 @@ Search uses the current document, including unsaved edits, and the project’s s
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault. The editor selects and centers the failing node when its asset is open. These diagnostics apply to faults that stop a Debug play session.
 
+## Follow execution during Debug play
+
+When the graph canvas is visible during play, a gold edge marks nodes that just executed in bytecode and a green edge marks native execution. Purple means both backends executed that node since the preceding editor update. Marks last about a quarter of a second and clear when you switch graphs, preview the scene, or stop play. The watch follows the visible graph's stable node IDs across manual compiles and native patch activation. It does not require an active profile.
+
 ## Profile a Debug play session
 
 Click **Profile** before **Play** to arm a capture, or click it during play to start immediately. Click **Profile on** again or stop play to write the summary to the engine backlog. Rows are grouped by stable graph ID and the backend that executed each call. Each row shows calls, faults, inclusive wall time, and self wall time. Self wall time excludes synchronous child script calls. Both timings include work in engine bindings, and they measure elapsed time rather than CPU usage. The backlog shows up to 20 function rows and 20 node rows, ranked separately by self wall time. A node row shows how many lowered operations ran under its stable source ID. One visual node can account for multiple operations, and a node removed by optimization may have no row. Node self time excludes synchronous child script calls.

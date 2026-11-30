@@ -162,6 +162,56 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckExecutionWatch(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto source = Read(samples / "Source" / "Answer.bf");
+		AddCaller(source);
+		const Source* input[]{&source};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(input), "compile execution watch fixture");
+		std::vector<DebugExecutedNode> marks;
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.empty(), "watch is off until a graph is selected");
+
+		session.WatchExecution(caller);
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.size() == 4 && marks[1].node == 153 && marks[2].node == 156 && marks[2].bytecode && !marks[2].native,
+			"watch reports only selected graph nodes and de-duplicates bytecode operations");
+		session.DrainExecution(marks);
+		Require(marks.empty(), "drain consumes the current execution marks");
+		CheckValue(session, caller, 42);
+		WaitForPatch(session);
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.size() == 4 && marks[2].node == 156 && marks[2].bytecode && marks[2].native,
+			"watch retains both backend marks across one patch activation");
+
+		session.WatchExecution(answer);
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.size() == 2 && marks.back().node == 104 && !marks.back().bytecode && marks.back().native,
+			"switching the watch reports the called graph in the native backend");
+		auto& leaf = source.graphs.at(answer.graph);
+		leaf.nodes.emplace(110, Node{"divide", {
+			{111, {PinKind::DataIn, "left", "i32", "42", {}}},
+			{112, {PinKind::DataIn, "right", "i32", "1", {}}},
+			{113, {PinKind::DataOut, "value", "i32", "", {}}},
+		}, {}});
+		leaf.edges.push_back({113, 106});
+		Require(session.ManualCompile(input), "compile a newly watched node");
+		session.WatchExecution(answer);
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.size() == 3 && marks.back().node == 110 && marks.back().bytecode && !marks.back().native,
+			"watch rebuilds node identities after a manual compile");
+		session.WatchExecution({});
+		CheckValue(session, caller, 42);
+		session.DrainExecution(marks);
+		Require(marks.empty(), "clearing the watch discards pending highlights");
+	}
+
 	void CheckFunctionProfile(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
 	{
 		auto source = Read(samples / "Source" / "Answer.bf");
@@ -767,6 +817,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckExecutionWatch(samples, toolchain);
 		CheckFunctionProfile(samples, toolchain);
 		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);

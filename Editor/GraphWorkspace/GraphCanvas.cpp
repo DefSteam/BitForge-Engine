@@ -58,6 +58,7 @@ namespace bitforge::editor
 		pan = {30, 40};
 		scale = 1;
 		selected = {};
+		execution_marks.clear();
 		drag = wire_start = 0;
 		boxes.clear();
 		ports.clear();
@@ -328,6 +329,53 @@ namespace bitforge::editor
 			paint_wire(Curve(origin->second.point, ToGraph(wire_pointer)), PortColor(origin->second.kind));
 	}
 
+	void GraphCanvas::SetExecution(std::span<const ExecutionMark> marks)
+	{
+		execution_marks.assign(marks.begin(), marks.end());
+	}
+
+	void GraphCanvas::PrepareExecution() const
+	{
+		execution_vertices.clear();
+		if (execution_marks.empty())
+			return;
+		const auto top = ToGraph({bounds.x,bounds.y});
+		const Bounds visible{top.x,top.y,bounds.width/scale,bounds.height/scale};
+		const auto paint = [&](const Box& box, Point p)
+		{
+			if (!Intersects(visible,{p.x,p.y,node_width,box.height}))
+				return;
+			const auto hit = std::ranges::lower_bound(execution_marks,box.id,{},&ExecutionMark::node);
+			if (hit == execution_marks.end() || hit->node != box.id)
+				return;
+			const auto screen = ToView(p);
+			const XMFLOAT4 color = hit->bytecode && hit->native ? XMFLOAT4(0.78f,0.53f,1,1) :
+				hit->native ? XMFLOAT4(0.2f,0.94f,0.59f,1) : XMFLOAT4(1,0.73f,0.27f,1);
+			const auto rect = [&](float width, float height)
+			{
+				const Point right{screen.x+width,screen.y};
+				const Point bottom{screen.x,screen.y+height};
+				const Point corner{right.x,bottom.y};
+				for (const auto pos : {screen,right,corner,screen,corner,bottom})
+					execution_vertices.push_back({{pos.x,pos.y,0,1},color});
+			};
+			const float thickness = std::clamp(4 * scale,2.0f,4.0f);
+			rect(node_width * scale,thickness);
+			rect(thickness,box.height * scale);
+		};
+		const auto start = std::lower_bound(boxes.begin(),boxes.end(),visible.x - node_width,
+			[](const Box& box, float x) { return box.point.x < x; });
+		for (auto item = start; item != boxes.end() && item->point.x <= visible.x + visible.width; ++item)
+			if (item->id != drag)
+				paint(*item,item->point);
+		if (drag)
+		{
+			const auto item = std::find_if(boxes.begin(),boxes.end(),[&](const Box& box) { return box.id == drag; });
+			if (item != boxes.end())
+				paint(*item,{item->point.x+drag_delta.x,item->point.y+drag_delta.y});
+		}
+	}
+
 	void GraphCanvas::Draw(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const
 	{
 		using namespace wi::graphics;
@@ -358,13 +406,21 @@ namespace bitforge::editor
 		XMStoreFloat4x4(&constants.g_xTransform, canvas.GetProjection());
 		constants.g_xColor = XMFLOAT4(1,1,1,1);
 		device->BindDynamicConstantBuffer(constants, CB_GETBINDSLOT(MiscCB), cmd);
-		const auto size = vertices.size() * sizeof(Vertex);
-		const auto gpu = device->AllocateGPU(size, cmd);
-		std::memcpy(gpu.data, vertices.data(), size);
-		const GPUBuffer* buffers[]{&gpu.buffer};
-		const uint32_t stride = sizeof(Vertex);
-		device->BindVertexBuffers(buffers, 0, 1, &stride, &gpu.offset, cmd);
-		device->Draw(static_cast<uint32_t>(vertices.size()), 0, cmd);
+		const auto draw = [&](const std::vector<Vertex>& batch)
+		{
+			if (batch.empty())
+				return;
+			const auto size = batch.size() * sizeof(Vertex);
+			const auto gpu = device->AllocateGPU(size, cmd);
+			std::memcpy(gpu.data, batch.data(), size);
+			const GPUBuffer* buffers[]{&gpu.buffer};
+			const uint32_t stride = sizeof(Vertex);
+			device->BindVertexBuffers(buffers, 0, 1, &stride, &gpu.offset, cmd);
+			device->Draw(static_cast<uint32_t>(batch.size()), 0, cmd);
+		};
+		draw(vertices);
+		PrepareExecution();
+		draw(execution_vertices);
 		wi::font::SetCanvas(canvas);
 		for (const auto& label : labels)
 		{

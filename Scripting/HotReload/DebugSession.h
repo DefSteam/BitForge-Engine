@@ -44,6 +44,13 @@ namespace bitforge::scripting
 		std::uint64_t self_wall_ns = 0;
 	};
 
+	struct DebugExecutedNode
+	{
+		Id node;
+		bool bytecode;
+		bool native;
+	};
+
 	// Editor-internal play-session controller. The owner calls ManualCompile,
 	// Publish and Stop between world updates. Job workers only build modules.
 	class DebugSession
@@ -65,6 +72,9 @@ namespace bitforge::scripting
 		// Owner-thread controls. In-flight calls retain the capture they started with.
 		void StartProfiling(bool include_nodes = false);
 		std::vector<DebugFunctionProfile> FinishProfiling(std::vector<DebugNodeProfile>* nodes = nullptr);
+		// Owner-thread controls for recent execution of the selected graph.
+		void WatchExecution(FunctionId graph);
+		void DrainExecution(std::vector<DebugExecutedNode>& nodes);
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
 		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.

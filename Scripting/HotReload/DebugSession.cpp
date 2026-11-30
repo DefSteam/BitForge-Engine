@@ -147,6 +147,46 @@ namespace bitforge::scripting
 			}
 		};
 
+		struct ExecutionWatch
+		{
+			const FunctionId function;
+			std::map<Id, std::atomic_uint8_t> nodes;
+
+			ExecutionWatch(FunctionId function, const FunctionIR& code) : function(function)
+			{
+				const auto add = [&](SourceLocation source)
+				{
+					if (source.node)
+						nodes.try_emplace(source.node, 0);
+				};
+				for (const auto& block : code.blocks)
+				{
+					for (const auto& operation : block.instructions)
+						add(operation.source);
+					add(block.end.source);
+				}
+			}
+
+			void Mark(SourceLocation source, bool native) noexcept
+			{
+				if (source.function != function)
+					return;
+				const auto node = nodes.find(source.node);
+				if (node != nodes.end())
+					node->second.fetch_or(native ? 2 : 1, std::memory_order_relaxed);
+			}
+
+			void Drain(std::vector<DebugExecutedNode>& result)
+			{
+				for (auto& [id, bits] : nodes)
+				{
+					const auto backends = bits.exchange(0, std::memory_order_relaxed);
+					if (backends)
+						result.push_back({id, (backends & 1) != 0, (backends & 2) != 0});
+				}
+			}
+		};
+
 		struct Invocation
 		{
 			std::shared_ptr<const Targets> snapshot;
@@ -154,6 +194,7 @@ namespace bitforge::scripting
 			std::size_t depth = 0;
 			DebugFaultTrace* trace = nullptr;
 			FunctionCapture* profile = nullptr;
+			ExecutionWatch* execution = nullptr;
 			ProfileClock::duration child_wall{};
 
 			static std::uint64_t Nanoseconds(ProfileClock::duration duration) noexcept
@@ -170,17 +211,23 @@ namespace bitforge::scripting
 			template<bool Native>
 			static void EndOperation(void* context, SourceLocation source, DebugOperationToken token) noexcept
 			{
-				const auto wall = Nanoseconds(ProfileClock::now().time_since_epoch()) - token.started_ns;
 				const auto& invocation = *static_cast<Invocation*>(context);
-				const auto children = Nanoseconds(invocation.child_wall) - token.children_ns;
-				invocation.profile->RecordNode(source, Native, wall - std::min(wall, children));
+				if (invocation.profile && invocation.profile->include_nodes)
+				{
+					const auto wall = Nanoseconds(ProfileClock::now().time_since_epoch()) - token.started_ns;
+					const auto children = Nanoseconds(invocation.child_wall) - token.children_ns;
+					invocation.profile->RecordNode(source, Native, wall - std::min(wall, children));
+				}
+				if (invocation.execution)
+					invocation.execution->Mark(source, Native);
 			}
 
 			DebugOperationHooks Operations(bool native) noexcept
 			{
-				if (!profile || !profile->include_nodes)
+				const bool timing = profile && profile->include_nodes;
+				if (!timing && !execution)
 					return {};
-				return {this, BeginOperation, native ? EndOperation<true> : EndOperation<false>};
+				return {this, timing ? BeginOperation : nullptr, native ? EndOperation<true> : EndOperation<false>};
 			}
 
 			static RunResult Call(void* context, FunctionId id, const Scalar* args, std::size_t count, SourceLocation caller) noexcept
@@ -297,6 +344,9 @@ namespace bitforge::scripting
 		std::atomic<std::shared_ptr<const Targets>> active;
 		std::mutex invocation_gate;
 		std::shared_ptr<FunctionCapture> profile;
+		std::shared_ptr<ExecutionWatch> execution;
+		FunctionId watched_graph;
+		std::uint64_t watched_generation = 0;
 		std::atomic_size_t invocation_count{0};
 		std::unique_ptr<BuildJob> latest;
 		std::vector<std::unique_ptr<BuildJob>> retired;
@@ -641,6 +691,28 @@ namespace bitforge::scripting
 		return capture ? capture->Snapshot(nodes) : std::vector<DebugFunctionProfile>{};
 	}
 
+	void DebugSession::WatchExecution(FunctionId graph)
+	{
+		auto& s = *state;
+		if (graph == s.watched_graph && s.generation == s.watched_generation)
+			return;
+		std::shared_ptr<ExecutionWatch> watch;
+		const auto found = s.last_compiled.functions.find(graph);
+		if (found != s.last_compiled.functions.end())
+			watch = std::make_shared<ExecutionWatch>(graph, found->second);
+		std::scoped_lock lock(s.invocation_gate);
+		s.watched_graph = graph;
+		s.watched_generation = s.generation;
+		s.execution = std::move(watch);
+	}
+
+	void DebugSession::DrainExecution(std::vector<DebugExecutedNode>& nodes)
+	{
+		nodes.clear();
+		if (state->execution)
+			state->execution->Drain(nodes);
+	}
+
 	TargetKind DebugSession::Target(FunctionId id) const
 	{
 		const auto snapshot = state->active.load(std::memory_order_acquire);
@@ -724,8 +796,9 @@ namespace bitforge::scripting
 			~CountInvocation() { --count; }
 		} counted(state->invocation_count);
 		const auto capture = state->profile;
+		const auto execution = state->execution;
 		gate.unlock();
-		Invocation invocation{snapshot, native, 0, trace, capture.get()};
+		Invocation invocation{snapshot, native, 0, trace, capture.get(), execution.get()};
 		return Invocation::Call(&invocation, id, parameters.data(), parameters.size(), {});
 	}
 }

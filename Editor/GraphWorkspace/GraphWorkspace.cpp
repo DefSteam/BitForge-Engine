@@ -22,6 +22,7 @@
 #include <array>
 #include <bit>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -227,6 +228,16 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		veyra::WidgetHandle debug_mode_list, profile_button;
 		bool profile_requested = false;
+		using ExecutionClock = std::chrono::steady_clock;
+		struct RecentNode
+		{
+			ExecutionClock::time_point expires;
+			bool bytecode, native;
+		};
+		FunctionId visible_execution;
+		std::map<Id,RecentNode> recent_nodes;
+		std::vector<DebugExecutedNode> completed_nodes;
+		std::vector<GraphCanvas::ExecutionMark> execution_marks;
 		DebugMode debug_mode = DebugMode::Hybrid;
 		std::unique_ptr<DebugSession> debug;
 		std::unique_ptr<ScriptWorld> world;
@@ -968,6 +979,36 @@ namespace bitforge::editor
 #endif
 
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		void WatchVisibleExecution()
+		{
+			const FunctionId current = world && document && !preview ?
+				FunctionId{document->Current().logic.id,graph} : FunctionId{};
+			if (visible_execution != current)
+			{
+				visible_execution = current;
+				recent_nodes.clear();
+				canvas.SetExecution({});
+			}
+			if (debug)
+				debug->WatchExecution(current);
+		}
+
+		void RefreshExecution()
+		{
+			if (!debug || visible_execution.graph == 0)
+				return;
+			debug->DrainExecution(completed_nodes);
+			const auto now = ExecutionClock::now();
+			for (const auto& node : completed_nodes)
+				recent_nodes.insert_or_assign(node.node,
+					RecentNode{now + std::chrono::milliseconds(275),node.bytecode,node.native});
+			std::erase_if(recent_nodes,[&](const auto& entry) { return entry.second.expires <= now; });
+			execution_marks.clear();
+			for (const auto& [id, node] : recent_nodes)
+				execution_marks.push_back({id,node.bytecode,node.native});
+			canvas.SetExecution(execution_marks);
+		}
+
 		void FinishProfile()
 		{
 			profile_requested = false;
@@ -1020,6 +1061,7 @@ namespace bitforge::editor
 		{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			world.reset();
+			WatchVisibleExecution();
 			if (profile_requested)
 				FinishProfile();
 			debug.reset();
@@ -1239,6 +1281,7 @@ namespace bitforge::editor
 			play_scene = std::make_unique<wi::scene::Scene>();
 			play_scene->Serialize(archive);
 			world = std::make_unique<ScriptWorld>(*play_scene,registry);
+			WatchVisibleExecution();
 			if (profile_requested)
 				debug->StartProfiling(true);
 			if (!world->Start(debug->Lifecycle()))
@@ -1610,12 +1653,14 @@ namespace bitforge::editor
 				else if (pending && !debug->WaitingForNative())
 					Status(debug->LastNativeBuildReusedObject() ? "Native patch active · cached object" : "Native patch active");
 			}
+			WatchVisibleExecution();
 			if (world && !world->Update(dt))
 			{
 				const auto fault = world->FaultResult();
 				ReportRuntimeFault(fault,"Play stopped · runtime fault");
 				Stop();
 			}
+			RefreshExecution();
 			if (play_scene)
 			{
 				rendered = play_scene.get();
