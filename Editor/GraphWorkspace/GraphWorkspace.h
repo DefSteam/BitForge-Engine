@@ -22,7 +22,8 @@ namespace bitforge::editor
 		GraphWorkspace();
 		~GraphWorkspace();
 		bool Open(std::string_view path = {}) noexcept;
-	std::string_view MemberName(std::uint64_t asset, std::uint64_t member) const noexcept;
+		std::string_view MemberName(std::uint64_t asset, std::uint64_t member) const noexcept;
+		std::string_view DebugInstanceValues(std::uint64_t asset) const noexcept;
 		bool Active() const noexcept;
 		bool ShowsScene() const noexcept;
 		bool UpdatesScene() const noexcept;

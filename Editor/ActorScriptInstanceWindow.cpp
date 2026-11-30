@@ -50,7 +50,7 @@ void ActorScriptInstanceWindow::RefreshValues()
 		}
 		else
 		{
-			text << "\nValues stored in this scene (not the live Debug play copy):";
+			text << "\nValues stored in this authored scene:";
 			for (const auto& variable : component->variables)
 			{
 				const auto name = editor->graphWorkspace.MemberName(component->asset, variable.id);
@@ -73,6 +73,9 @@ void ActorScriptInstanceWindow::RefreshValues()
 				}
 			}
 		}
+		const auto live_values = editor->graphWorkspace.DebugInstanceValues(component->asset);
+		if (!live_values.empty())
+			text << "\n\n" << live_values;
 	}
 	valuesLabel.SetText(text.str());
 }

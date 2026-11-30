@@ -19,10 +19,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
 
@@ -179,6 +183,7 @@ namespace bitforge::editor
 		fs::path project_file;
 		GraphAssetRegistry project_assets;
 		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
+		std::map<Id,std::string> debug_instance_values;
 		Id selected_member = 0;
 		Id graph = 0;
 		GraphCanvas::Hit selected;
@@ -750,7 +755,66 @@ namespace bitforge::editor
 			play_scene.reset();
 			compiled_source.reset();
 			play_indicator.clear();
+			debug_instance_values.clear();
 			preview = false;
+		}
+
+		std::string_view MemberName(Id asset_id, Id member_id) const noexcept
+		{
+			if (asset_id == 0 || member_id == 0)
+				return {};
+			const Source* source = nullptr;
+			if (document && document->Current().logic.id == asset_id)
+				source = &document->Current().logic;
+			else if (const auto* asset = project_assets.Find(asset_id))
+				source = &asset->source;
+			if (source == nullptr)
+				return {};
+			const auto found = source->members.find(member_id);
+			return found != source->members.end() && found->second.kind == MemberKind::Variable ?
+				std::string_view(found->second.name) : std::string_view{};
+		}
+
+		void RefreshDebugInstanceValues()
+		{
+			debug_instance_values.clear();
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (!world || !play_scene)
+				return;
+			for (std::size_t i = 0; i < play_scene->actor_scripts.GetCount(); ++i)
+			{
+				const auto& instance = play_scene->actor_scripts[i];
+				auto& description = debug_instance_values[instance.asset];
+				if (description.empty())
+					description = "Live Debug play values:";
+				std::ostringstream actor_text;
+				actor_text << "\n  Actor " << (i + 1);
+				if (instance.variables.empty())
+					actor_text << " · no instance values";
+				for (const auto& variable : instance.variables)
+				{
+					const auto name = MemberName(instance.asset, variable.id);
+					actor_text << "\n    " << (name.empty() ? "member" : name) << " (#" << variable.id << ") ";
+					switch (variable.type)
+					{
+					case wi::gameplay::ActorScriptComponent::VariableType::Bool:
+						actor_text << "bool = " << (variable.value == 0 ? "false" : variable.value == 1 ? "true" : "<invalid>");
+						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::I32:
+						actor_text << "i32 = " << std::bit_cast<int32_t>(static_cast<uint32_t>(variable.value));
+						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::F32:
+						actor_text << "f32 = " << std::setprecision(7) <<
+							std::bit_cast<float>(static_cast<uint32_t>(variable.value));
+						break;
+					default:
+						actor_text << "unknown type";
+						break;
+					}
+				}
+				description += actor_text.str();
+			}
+#endif
 		}
 
 		void Report(const CompileError& error)
@@ -1215,6 +1279,7 @@ namespace bitforge::editor
 			}
 			else
 				(void)ui.set_text(play_stats,"");
+			RefreshDebugInstanceValues();
 #else
 			(void)dt;
 #endif
@@ -1246,18 +1311,16 @@ namespace bitforge::editor
 
 	std::string_view GraphWorkspace::MemberName(std::uint64_t asset_id, std::uint64_t member_id) const noexcept
 	{
-		if (!state || asset_id == 0 || member_id == 0)
+		return state ? state->MemberName(asset_id, member_id) : std::string_view{};
+	}
+
+	std::string_view GraphWorkspace::DebugInstanceValues(std::uint64_t asset_id) const noexcept
+	{
+		if (!state)
 			return {};
-		const Source* source = nullptr;
-		if (state->document && state->document->Current().logic.id == asset_id)
-			source = &state->document->Current().logic;
-		else if (const auto* asset = state->project_assets.Find(asset_id))
-			source = &asset->source;
-		if (source == nullptr)
-			return {};
-		const auto found = source->members.find(member_id);
-		return found != source->members.end() && found->second.kind == MemberKind::Variable ?
-			std::string_view(found->second.name) : std::string_view{};
+		const auto found = state->debug_instance_values.find(asset_id);
+		return found == state->debug_instance_values.end() ? std::string_view{} :
+			std::string_view(found->second);
 	}
 
 	bool GraphWorkspace::Open(std::string_view file) noexcept
