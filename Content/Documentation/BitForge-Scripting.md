@@ -44,6 +44,12 @@ Search uses the current document, including unsaved edits, and the project’s s
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault. The editor selects and centers the failing node when its asset is open. These diagnostics apply to faults that stop a Debug play session.
 
+## Resumable bytecode invocations
+
+The VM can retain verified code and its invocation stack at an operation boundary. A host can provide a condition over the source location and typed parameters or locals, inspect callers while paused, and resume for a fixed number of operations. The instruction budget applies to the entire invocation. The stopped operation runs once on resume, with a fresh engine binding host supplied by the owner. Destroying a paused invocation releases its frames and code.
+
+This is a runtime interface. The editor currently shows execution marks and fault traces, and does not yet expose breakpoint or stepping controls. Engine bindings invoked by a continuation run synchronously. Native or mixed execution stacks cannot be suspended by this API.
+
 ## Follow execution during Debug play
 
 When the graph canvas is visible during play, a gold edge marks nodes that just executed in bytecode and a green edge marks native execution. Purple means both backends executed that node since the preceding editor update. Marks last about a quarter of a second and clear when you switch graphs, preview the scene, or stop play. The watch follows the visible graph's stable node IDs across manual compiles and native patch activation. It does not require an active profile.

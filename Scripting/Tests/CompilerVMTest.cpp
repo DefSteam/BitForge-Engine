@@ -151,6 +151,96 @@ namespace
 		Require(IntegerArithmetic(Binary::Divide, -7, 2, result) && result == -3, "division rounds toward zero");
 	}
 
+	void CheckResumableExecution(const std::filesystem::path& samples)
+	{
+		const auto flow = Load(samples / "ControlFlow" / "Flow.bf");
+		const Source* input[]{&flow};
+		CompileError error;
+		ProgramIR ir;
+		Require(Compile(input, {}, ir, error), "compile resumable fixture");
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), "verify resumable fixture");
+		auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+		const std::array<Scalar, 1> ten{10};
+		{
+			BytecodeExecution limited(program, {200, 201}, ten, {.instructions = 5});
+			Require(limited.Resume({}, 2).state == BytecodeRunState::SliceEnded &&
+				limited.Resume({}, 2).state == BytecodeRunState::SliceEnded, "loop can yield twice on a slice limit");
+			const auto budget = limited.Resume({}, 2);
+			Require(budget.state == BytecodeRunState::Complete && budget.result.fault == Fault::InstructionLimit &&
+				budget.operations == 1 && limited.FrameCount() == 0, "instruction budget spans the whole invocation");
+		}
+
+		std::weak_ptr<const VerifiedBytecode> lifetime = program;
+		{
+			BytecodeExecution factorial(std::move(program), {200, 240}, ten);
+			const BytecodeBreakpoint condition{nullptr, [](void*, const BytecodeFrameView& frame) noexcept
+			{
+				return frame.location.node == 241 && frame.parameters.size() == 1 && frame.parameters.front() == 3;
+			}};
+			const auto paused = factorial.Resume({}, SIZE_MAX, condition);
+			const auto frame = factorial.Inspect();
+			const auto caller = factorial.Inspect(1);
+			Require(paused.state == BytecodeRunState::Paused && paused.operations > 0 &&
+				frame && frame->location.node == 241 && frame->called_from.node == 263 &&
+				frame->parameter_types.front() == ValueType::I32 && frame->parameters.front() == 3 &&
+				frame->locals.size() == 1 && frame->locals.front() == 0 &&
+				caller && caller->location.node == 263 && caller->parameters.front() == 4 &&
+				factorial.FrameCount() == 8 && !lifetime.expired(),
+				"conditional pause retains recursion, caller location, values and code");
+
+			const auto step = factorial.Resume({}, 1, condition);
+			Require(step.state == BytecodeRunState::SliceEnded && step.operations == 1 &&
+				factorial.Inspect()->location.node != 241, "resume executes the stopped operation once");
+			BytecodeRun result = step;
+			for (int slice = 0; result.state == BytecodeRunState::SliceEnded && slice < 200; ++slice)
+				result = factorial.Resume({}, 5, condition);
+			Require(result.state == BytecodeRunState::Complete && result.result.fault == Fault::None &&
+				result.result.value == 3628800 && !factorial.Inspect(), "sliced recursion produces the original result");
+			Require(factorial.Resume().operations == 0 && factorial.Resume().result.value == 3628800,
+				"completed invocation never runs again");
+		}
+		Require(lifetime.expired(), "destroying the last continuation releases verified code");
+
+		const FunctionId event{900, 901};
+		const BindingId binding{30, 40};
+		BytecodeFunction body;
+		body.blocks = {0};
+		body.code = {
+			{.opcode = Opcode::Native, .binding = binding},
+			{.opcode = Opcode::Native, .binding = binding},
+			{.opcode = Opcode::Return},
+		};
+		body.source = {{event, 902, 0}, {event, 903, 0}, {event, 904, 0}};
+		auto executable = VerifiedBytecode::Verify({{event, std::move(body)}}, {{binding, {}}}, error);
+		Require(executable.has_value(), "verify two side effects around a breakpoint");
+		auto code = std::make_shared<const VerifiedBytecode>(std::move(*executable));
+		const auto record = [](void* context, BindingId, std::span<const Scalar>, Scalar&) noexcept
+		{
+			++*static_cast<int*>(context);
+			return true;
+		};
+		const BytecodeBreakpoint breakpoint{nullptr, [](void*, const BytecodeFrameView& frame) noexcept
+		{
+			return frame.location.node == 903;
+		}};
+		int first = 0, second = 0;
+		BytecodeExecution side_effects(code, event);
+		Require(side_effects.Resume({&first, record}, SIZE_MAX, breakpoint).state == BytecodeRunState::Paused &&
+			first == 1 && side_effects.Inspect()->location.node == 903, "pause happens before the second side effect");
+		Require(side_effects.Resume({&second, record}, 0, breakpoint).operations == 0 && second == 0,
+			"zero-operation slice leaves breakpoint bypass pending");
+		const auto finished = side_effects.Resume({&second, record}, SIZE_MAX, breakpoint);
+		Require(finished.state == BytecodeRunState::Complete && finished.result.fault == Fault::None &&
+			finished.operations == 2 && first == 1 && second == 1, "resume uses the fresh host and never replays work");
+		{
+			BytecodeExecution cancelled(code, event);
+			Require(cancelled.Resume({&first, record}, SIZE_MAX, breakpoint).state == BytecodeRunState::Paused,
+				"pause before discarding a continuation");
+		}
+		Require(first == 2 && second == 1, "discarding a paused continuation never invokes the host");
+	}
+
 	void CheckFloatingPoint(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "Source" / "FloatingPoint.bf");
@@ -346,6 +436,7 @@ int main(int argc, char** argv)
 		const std::filesystem::path samples = argv[1];
 		CheckCompile(samples);
 		CheckExecution(samples);
+		CheckResumableExecution(samples);
 		CheckFloatingPoint(samples);
 		CheckLegacyScriptInstanceFormat();
 		CheckEngineBinding(samples);

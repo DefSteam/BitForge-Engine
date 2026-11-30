@@ -3,6 +3,8 @@
 #include "Compiler.h"
 #include "DebugOperation.h"
 
+#include <memory>
+
 namespace bitforge::scripting
 {
 	enum class Opcode : std::uint8_t
@@ -64,6 +66,58 @@ namespace bitforge::scripting
 		void* context = nullptr;
 		RunResult (*call)(void*, FunctionId, const Scalar*, std::size_t, SourceLocation) noexcept = nullptr;
 		DebugOperationHooks operations;
+	};
+
+	// Views expose read-only parameters and locals. They expire at the
+	// next resume or destruction. Probes may inspect the current frame.
+	struct BytecodeFrameView
+	{
+		SourceLocation location;
+		SourceLocation called_from;
+		std::span<const ValueType> parameter_types;
+		std::span<const Scalar> parameters;
+		std::span<const LocalSlot> local_slots;
+		std::span<const Scalar> locals;
+	};
+
+	struct BytecodeBreakpoint
+	{
+		void* context = nullptr;
+		bool (*pause_before)(void*, const BytecodeFrameView&) noexcept = nullptr;
+	};
+
+	enum class BytecodeRunState { Complete, Paused, SliceEnded };
+	struct BytecodeRun
+	{
+		BytecodeRunState state;
+		RunResult result; // Only meaningful when complete.
+		std::size_t operations = 0;
+	};
+
+	// The continuation retains verified code and VM frames, and borrows a host
+	// only during Resume. Destroying it discards a paused invocation. Nested
+	// script calls remain in the VM. Engine bindings finish synchronously.
+	// The owner must serialize access. Probes and bindings cannot resume or
+	// destroy this same continuation while a resume is in progress.
+	class BytecodeExecution
+	{
+	public:
+		BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+			std::span<const Scalar> arguments = {}, Limits limits = {});
+		~BytecodeExecution();
+		BytecodeExecution(const BytecodeExecution&) = delete;
+		BytecodeExecution& operator=(const BytecodeExecution&) = delete;
+
+		// A breakpoint is checked before its operation. On resume, that exact
+		// operation runs once without checking the breakpoint again.
+		BytecodeRun Resume(NativeHost host = {}, std::size_t operations = SIZE_MAX,
+			BytecodeBreakpoint breakpoint = {}, DebugOperationHooks observation = {});
+		std::size_t FrameCount() const noexcept;
+		std::optional<BytecodeFrameView> Inspect(std::size_t from_top = 0) const noexcept;
+
+	private:
+		struct State;
+		std::unique_ptr<State> state;
 	};
 
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments = {},

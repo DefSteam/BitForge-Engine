@@ -3,7 +3,7 @@ execute_process(COMMAND "${NM}" -C "${ARTIFACT}"
 if(NOT status EQUAL 0 OR NOT symbols MATCHES "bitforge::scripting::generated::graph_")
     message(FATAL_ERROR "Package is missing generated native graph code: ${diagnostics}")
 endif()
-if(symbols MATCHES "bitforge::scripting::(Execute\\(|VerifiedBytecode|Compile\\(|WriteCpp\\(|Encode\\(|DebugSession|NativePatch|WritePatchCpp|GraphDocument)" OR
+if(symbols MATCHES "bitforge::scripting::(Execute\\(|VerifiedBytecode|BytecodeExecution|Compile\\(|WriteCpp\\(|Encode\\(|DebugSession|NativePatch|WritePatchCpp|GraphDocument)" OR
     symbols MATCHES "bitforge_script_patch_v[0-9]+")
     message(FATAL_ERROR "Native package contains script compiler, bytecode or patch infrastructure")
 endif()

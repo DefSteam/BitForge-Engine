@@ -276,134 +276,244 @@ namespace bitforge::scripting
 		return VerifiedBytecode(std::move(program));
 	}
 
+	namespace
+	{
+		class Machine
+		{
+		public:
+			Machine(const VerifiedBytecode* program, FunctionId entry, std::span<const Scalar> arguments, Limits limits)
+				: functions(program ? &program->Functions() : nullptr), limits(limits), location{entry, 0, 0}
+			{
+				if (!functions)
+				{
+					Finish({Fault::InvalidEntry, 0, location}, 0);
+					return;
+				}
+				const auto start = functions->find(entry);
+				if (start == functions->end())
+				{
+					Finish({Fault::InvalidEntry, 0, location}, 0);
+					return;
+				}
+				const auto& signature = start->second.signature;
+				bool valid = arguments.size() == signature.parameters.size();
+				for (std::size_t i = 0; valid && i < arguments.size(); ++i)
+					valid = ValidScalar(signature.parameters[i], arguments[i]);
+				if (!valid)
+				{
+					Finish({Fault::InvalidArguments, 0, location}, 0);
+					return;
+				}
+				if (!Push(start->second, arguments, NoSlot, {}))
+					Finish({Fault::StackLimit, 0, location}, 0);
+			}
+
+			BytecodeRun Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint);
+			std::size_t FrameCount() const noexcept { return stack.size(); }
+			std::optional<BytecodeFrameView> Inspect(std::size_t from_top) const noexcept;
+			std::size_t Remaining() const noexcept { return remaining; }
+			BytecodeRun Abort(std::size_t count) { return Finish({Fault::Runtime, 0, location}, count); }
+
+		private:
+			struct Frame
+			{
+				const BytecodeFunction* fn;
+				std::vector<Scalar> registers;
+				std::vector<Scalar> locals;
+				Slot ip;
+				Slot result_local;
+				SourceLocation called_from;
+			};
+
+			bool Push(const BytecodeFunction& fn, std::span<const Scalar> args, Slot destination, SourceLocation caller)
+			{
+				const auto slots = fn.registers.size() + fn.locals.size();
+				if (stack.size() >= limits.frames || slots > limits.live_slots - live_slots)
+					return false;
+				Frame frame{&fn, std::vector<Scalar>(fn.registers.size()), {}, 0, destination, caller};
+				std::copy(args.begin(), args.end(), frame.registers.begin());
+				frame.locals.reserve(fn.locals.size());
+				for (auto local : fn.locals)
+					frame.locals.push_back(local.initial);
+				stack.push_back(std::move(frame));
+				live_slots += slots;
+				return true;
+			}
+
+			BytecodeRun Finish(RunResult result, std::size_t count)
+			{
+				completed = result;
+				stack.clear();
+				return {BytecodeRunState::Complete, result, count};
+			}
+
+			const Bytecode* functions;
+			Limits limits;
+			SourceLocation location;
+			std::vector<Frame> stack;
+			std::vector<Scalar> call_arguments;
+			std::size_t live_slots = 0;
+			std::size_t remaining = limits.instructions;
+			std::optional<RunResult> completed;
+			bool paused_before = false;
+		};
+
+		std::optional<BytecodeFrameView> Machine::Inspect(std::size_t from_top) const noexcept
+		{
+			if (from_top >= stack.size())
+				return std::nullopt;
+			const auto index = stack.size() - 1 - from_top;
+			const auto& frame = stack[index];
+			const auto where = from_top ? stack[index + 1].called_from : frame.fn->source[frame.ip];
+			return BytecodeFrameView{where, frame.called_from, frame.fn->signature.parameters,
+				std::span(frame.registers).first(frame.fn->signature.parameters.size()), frame.fn->locals, frame.locals};
+		}
+
+		BytecodeRun Machine::Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint)
+		{
+			if (completed)
+				return {BytecodeRunState::Complete, *completed};
+			std::size_t count = 0;
+			while (true)
+			{
+				auto& frame = stack.back();
+				location = frame.fn->source[frame.ip];
+				if (remaining == 0)
+					return Finish({Fault::InstructionLimit, 0, location}, count);
+				if (count == quantum)
+					return {BytecodeRunState::SliceEnded, {}, count};
+				if (!paused_before && breakpoint.pause_before && breakpoint.pause_before(breakpoint.context, *Inspect(0)))
+				{
+					paused_before = true;
+					return {BytecodeRunState::Paused, {}, count};
+				}
+				paused_before = false;
+				const Slot pc = frame.ip++;
+				++count;
+				--remaining;
+				const auto& op = frame.fn->code[pc];
+				auto& r = frame.registers;
+				const auto binary = [&](Binary kind)
+				{
+					return IntegerArithmetic(kind, r[op.y], r[op.z], r[op.x]);
+				};
+				const auto marshal = [&]()
+				{
+					call_arguments.clear();
+					for (auto slot : op.arguments)
+						call_arguments.push_back(r[slot]);
+				};
+
+				const DebugOperationScope operation(dispatch.operations, location);
+				bool success = true;
+				switch (op.opcode)
+				{
+				case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant:
+					r[op.x] = op.immediate;
+					break;
+				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
+				case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
+				case Opcode::I32Add: success = binary(Binary::Add); break;
+				case Opcode::I32Subtract: success = binary(Binary::Subtract); break;
+				case Opcode::I32Multiply: success = binary(Binary::Multiply); break;
+				case Opcode::I32Divide: success = binary(Binary::Divide); break;
+				case Opcode::I32Equal: r[op.x] = r[op.y] == r[op.z]; break;
+				case Opcode::I32Less: r[op.x] = r[op.y] < r[op.z]; break;
+				case Opcode::F32Add: success = FloatArithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::F32Subtract: success = FloatArithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::F32Multiply: success = FloatArithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::F32Divide: success = FloatArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::F32Equal: r[op.x] = DecodeF32(r[op.y]) == DecodeF32(r[op.z]); break;
+				case Opcode::F32Less: r[op.x] = DecodeF32(r[op.y]) < DecodeF32(r[op.z]); break;
+				case Opcode::Jump: frame.ip = op.x; break;
+				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
+				case Opcode::Call:
+					marshal();
+					if (dispatch.call)
+					{
+						const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size(), location);
+						if (result.fault != Fault::None)
+							return Finish(result, count);
+						if (op.x != NoSlot)
+							frame.locals[op.x] = result.value;
+					}
+					else if (!Push(functions->at(op.callee), call_arguments, op.x, location))
+						return Finish({Fault::StackLimit, 0, location}, count);
+					break;
+				case Opcode::Native:
+				{
+					marshal();
+					Scalar value = 0;
+					if (!host.call || !host.call(host.context, op.binding, call_arguments, value))
+						return Finish({Fault::Native, 0, location}, count);
+					if (op.x != NoSlot)
+					{
+						if (!ValidScalar(frame.fn->locals[op.x].type, value))
+							return Finish({Fault::Native, 0, location}, count);
+						frame.locals[op.x] = value;
+					}
+					break;
+				}
+				case Opcode::Return:
+				{
+					const Scalar value = op.x == NoSlot ? 0 : r[op.x];
+					const Slot destination = frame.result_local;
+					live_slots -= frame.registers.size() + frame.locals.size();
+					stack.pop_back();
+					if (stack.empty())
+						return Finish({Fault::None, value, location}, count);
+					if (destination != NoSlot)
+						stack.back().locals[destination] = value;
+					break;
+				}
+				}
+				if (!success)
+					return Finish({Fault::Arithmetic, 0, location}, count);
+			}
+		}
+	}
+
+	struct BytecodeExecution::State
+	{
+		std::shared_ptr<const VerifiedBytecode> program;
+		Machine machine;
+
+		State(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+			std::span<const Scalar> arguments, Limits limits)
+			: program(std::move(program)), machine(this->program.get(), entry, arguments, limits) {}
+	};
+
+	BytecodeExecution::BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+		std::span<const Scalar> arguments, Limits limits)
+		: state(std::make_unique<State>(std::move(program), entry, arguments, limits)) {}
+
+	BytecodeExecution::~BytecodeExecution() = default;
+
+	BytecodeRun BytecodeExecution::Resume(NativeHost host, std::size_t operations, BytecodeBreakpoint breakpoint,
+		DebugOperationHooks observation)
+	{
+		const auto previous_budget = state->machine.Remaining();
+		try
+		{
+			return state->machine.Run(host, operations, {nullptr, nullptr, observation}, breakpoint);
+		}
+		catch (...)
+		{
+			return state->machine.Abort(previous_budget - state->machine.Remaining());
+		}
+	}
+
+	std::size_t BytecodeExecution::FrameCount() const noexcept { return state->machine.FrameCount(); }
+
+	std::optional<BytecodeFrameView> BytecodeExecution::Inspect(std::size_t from_top) const noexcept
+	{
+		return state->machine.Inspect(from_top);
+	}
+
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments,
 		NativeHost host, Limits limits, ScriptDispatch dispatch)
 	{
-		struct Frame
-		{
-			const BytecodeFunction* fn;
-			std::vector<Scalar> registers;
-			std::vector<Scalar> locals;
-			Slot ip = 0;
-			Slot result_local;
-		};
-		const auto& functions = program.Functions();
-		const auto start = functions.find(entry);
-		const SourceLocation entry_source{entry, 0, 0};
-		if (start == functions.end())
-			return {Fault::InvalidEntry, 0, entry_source};
-		const auto& signature = start->second.signature;
-		if (arguments.size() != signature.parameters.size())
-			return {Fault::InvalidArguments, 0, entry_source};
-		for (std::size_t i = 0; i < arguments.size(); ++i)
-			if (!ValidScalar(signature.parameters[i], arguments[i]))
-				return {Fault::InvalidArguments, 0, entry_source};
-
-		std::vector<Frame> stack;
-		std::vector<Scalar> call_arguments;
-		std::size_t live_slots = 0;
-		const auto push = [&](const BytecodeFunction& fn, std::span<const Scalar> args, Slot destination)
-		{
-			const auto slots = fn.registers.size() + fn.locals.size();
-			if (stack.size() >= limits.frames || slots > limits.live_slots - live_slots)
-				return false;
-			Frame frame{&fn, std::vector<Scalar>(fn.registers.size()), {}, 0, destination};
-			std::copy(args.begin(), args.end(), frame.registers.begin());
-			frame.locals.reserve(fn.locals.size());
-			for (auto local : fn.locals)
-				frame.locals.push_back(local.initial);
-			stack.push_back(std::move(frame));
-			live_slots += slots;
-			return true;
-		};
-		if (!push(start->second, arguments, NoSlot))
-			return {Fault::StackLimit, 0, entry_source};
-
-		for (std::size_t count = 0; count < limits.instructions; ++count)
-		{
-			auto& frame = stack.back();
-			const Slot pc = frame.ip++;
-			const auto location = frame.fn->source[pc];
-			const auto& op = frame.fn->code[pc];
-			auto& r = frame.registers;
-			const auto binary = [&](Binary kind)
-			{
-				return IntegerArithmetic(kind, r[op.y], r[op.z], r[op.x]);
-			};
-			const auto marshal = [&]()
-			{
-				call_arguments.clear();
-				for (auto slot : op.arguments)
-					call_arguments.push_back(r[slot]);
-			};
-
-			const DebugOperationScope operation(dispatch.operations, location);
-			bool success = true;
-			switch (op.opcode)
-			{
-			case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant:
-				r[op.x] = op.immediate;
-				break;
-			case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
-			case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
-			case Opcode::I32Add: success = binary(Binary::Add); break;
-			case Opcode::I32Subtract: success = binary(Binary::Subtract); break;
-			case Opcode::I32Multiply: success = binary(Binary::Multiply); break;
-			case Opcode::I32Divide: success = binary(Binary::Divide); break;
-			case Opcode::I32Equal: r[op.x] = r[op.y] == r[op.z]; break;
-			case Opcode::I32Less: r[op.x] = r[op.y] < r[op.z]; break;
-			case Opcode::F32Add: success = FloatArithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
-			case Opcode::F32Subtract: success = FloatArithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
-			case Opcode::F32Multiply: success = FloatArithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
-			case Opcode::F32Divide: success = FloatArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
-			case Opcode::F32Equal: r[op.x] = DecodeF32(r[op.y]) == DecodeF32(r[op.z]); break;
-			case Opcode::F32Less: r[op.x] = DecodeF32(r[op.y]) < DecodeF32(r[op.z]); break;
-			case Opcode::Jump: frame.ip = op.x; break;
-			case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
-			case Opcode::Call:
-				marshal();
-				if (dispatch.call)
-				{
-					const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size(), location);
-					if (result.fault != Fault::None)
-						return result;
-					if (op.x != NoSlot)
-						frame.locals[op.x] = result.value;
-				}
-				else if (!push(functions.at(op.callee), call_arguments, op.x))
-					return {Fault::StackLimit, 0, location};
-				break;
-			case Opcode::Native:
-			{
-				marshal();
-				Scalar value = 0;
-				if (!host.call || !host.call(host.context, op.binding, call_arguments, value))
-					return {Fault::Native, 0, location};
-				if (op.x != NoSlot)
-				{
-					if (!ValidScalar(frame.fn->locals[op.x].type, value))
-						return {Fault::Native, 0, location};
-					frame.locals[op.x] = value;
-				}
-				break;
-			}
-			case Opcode::Return:
-			{
-				const Scalar value = op.x == NoSlot ? 0 : r[op.x];
-				const Slot destination = frame.result_local;
-				live_slots -= frame.registers.size() + frame.locals.size();
-				stack.pop_back();
-				if (stack.empty())
-					return {Fault::None, value, location};
-				if (destination != NoSlot)
-					stack.back().locals[destination] = value;
-				break;
-			}
-			}
-			if (!success)
-				return {Fault::Arithmetic, 0, location};
-		}
-		const auto& frame = stack.back();
-		return {Fault::InstructionLimit, 0, frame.fn->source[frame.ip]};
+		Machine machine(&program, entry, arguments, limits);
+		return machine.Run(host, SIZE_MAX, dispatch, {}).result;
 	}
 }
