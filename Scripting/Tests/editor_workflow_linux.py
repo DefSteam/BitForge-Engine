@@ -296,6 +296,9 @@ with log.open("w") as output:
         elif args.mode=="watches":
             keyboard("F9",control=True,shift=True)
             see("Watches · enter")
+            click(448,67)
+            see("Pause a scripted actor to inspect it.")
+            click(170,67)
             type_text("arg")
             keyboard("Return")
             see("Invalid watch")
@@ -318,6 +321,10 @@ with log.open("w") as output:
             wait_for(lambda: text().count("Watches · enter") == 2)
             click(1103,67)
             see("Watch removed · local0")
+            click(170,67)
+            type_text("self.field.350")
+            keyboard("Return")
+            see("Watch added · self.field.350")
         elif args.mode=="search":
             def search(query):
                 keyboard("f",True)

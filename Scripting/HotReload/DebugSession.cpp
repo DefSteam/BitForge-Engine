@@ -378,7 +378,8 @@ namespace bitforge::scripting
 
 		using Breakpoints = std::map<std::pair<FunctionId, Id>, std::optional<DebugCondition>>;
 
-		bool ParseDebugIndex(std::string_view text, std::size_t& value)
+		template<typename Integer>
+		bool ParseDebugIndex(std::string_view text, Integer& value)
 		{
 			if (text.empty())
 				return false;
@@ -927,7 +928,18 @@ namespace bitforge::scripting
 
 	std::optional<DebugWatch> ParseDebugWatch(std::string_view text)
 	{
-		DebugWatch watch{};
+		for (const auto& [prefix, kind] : {std::pair{"self.field.", DebugActorWatch::Kind::ScriptField},
+			std::pair{"self.native.", DebugActorWatch::Kind::NativeProperty}})
+		{
+			if (text.starts_with(prefix))
+			{
+				Id member = 0;
+				if (!ParseDebugIndex(text.substr(std::string_view(prefix).size()), member) || member == 0)
+					return std::nullopt;
+				return DebugActorWatch{kind, member};
+			}
+		}
+		DebugFrameWatch watch{};
 		if (const auto separator = text.find('.'); separator != std::string_view::npos)
 		{
 			if (!ParseDebugIndex(text.substr(0, separator), watch.frame_from_top))
@@ -971,10 +983,82 @@ namespace bitforge::scripting
 		return state->paused_update ? state->paused_update->Inspect(from_top) : std::nullopt;
 	}
 
-	std::optional<DebugValue> DebugSession::InspectWatch(DebugWatch watch) const noexcept
+	Id DebugSession::ResolvePausedActor(const ScriptWorld& world) const
 	{
-		const auto frame = InspectPaused(watch.frame_from_top);
-		return frame ? ReadDebugSlot(*frame, watch.slot) : std::nullopt;
+		const auto& s = *state;
+		if (!Paused() || s.update_world != &world || !world.running || world.backend.context != this ||
+			s.update_actor >= world.entries.size() || world.entries[s.update_actor].actor != s.paused_actor)
+			return wi::ecs::INVALID_ENTITY;
+		const auto entity = world.objects->Resolve(s.paused_actor);
+		const auto* script = entity != wi::ecs::INVALID_ENTITY ? world.scene.actor_scripts.GetComponent(entity) : nullptr;
+		return script && script->asset == world.entries[s.update_actor].asset ? entity : wi::ecs::INVALID_ENTITY;
+	}
+
+	std::optional<DebugValue> DebugSession::ReadActorWatch(const ScriptWorld& world, Id entity, DebugActorWatch watch) const
+	{
+		const auto handle = state->paused_actor;
+		if (watch.kind == DebugActorWatch::Kind::NativeProperty)
+		{
+			float value = 0;
+			if (world.objects->ReadFloat(handle, watch.member, value))
+				return DebugValue{ValueType::F32, EncodeF32(value)};
+			return std::nullopt;
+		}
+		auto* script = world.scene.actor_scripts.GetComponent(entity);
+		if (!script || script->asset != world.entries[state->update_actor].asset)
+			return std::nullopt;
+		const auto schema = state->ActiveVariables().find(script->asset);
+		if (schema == state->ActiveVariables().end())
+			return std::nullopt;
+		const auto field = std::ranges::find(schema->second, watch.member, &ScriptVariableDefinition::member);
+		if (field == schema->second.end())
+			return std::nullopt;
+		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
+		const auto host = binding.Host();
+		const BindingId id{ScriptVariableBindingTypeId(script->asset), ScriptVariableReadBindingMemberId(field->member, field->type)};
+		Scalar value = 0;
+		if (!host.call(host.context, id, {}, value))
+			return std::nullopt;
+		return DebugValue{field->type, value};
+	}
+
+	std::optional<DebugValue> DebugSession::InspectWatch(DebugWatch watch, const ScriptWorld* world) const
+	{
+		if (const auto* slot = std::get_if<DebugFrameWatch>(&watch))
+		{
+			const auto frame = InspectPaused(slot->frame_from_top);
+			return frame ? ReadDebugSlot(*frame, slot->slot) : std::nullopt;
+		}
+		const auto entity = world ? ResolvePausedActor(*world) : wi::ecs::INVALID_ENTITY;
+		return entity != wi::ecs::INVALID_ENTITY ?
+			ReadActorWatch(*world, entity, std::get<DebugActorWatch>(watch)) : std::nullopt;
+	}
+
+	std::optional<DebugActorInspection> DebugSession::InspectActor(const ScriptWorld& world) const
+	{
+		const auto entity = ResolvePausedActor(world);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return std::nullopt;
+		const Id asset = world.entries[state->update_actor].asset;
+		DebugActorInspection result{entity, asset};
+		if (const auto* name = world.scene.names.GetComponent(entity))
+			result.name = name->name;
+		const auto append = [&](DebugActorWatch::Kind kind, Id member, std::string name = {})
+		{
+			const DebugActorWatch watch{kind, member};
+			result.properties.push_back({watch, std::move(name), ReadActorWatch(world, entity, watch)});
+		};
+		if (const auto* actor = world.scene.gameplay_actors.GetComponent(entity))
+			if (const auto* type = world.registry.FindType(actor->type_id))
+			{
+				result.native_type = type->name;
+				for (const auto& property : type->properties)
+					append(DebugActorWatch::Kind::NativeProperty, property.id, property.name);
+			}
+		if (const auto schema = state->ActiveVariables().find(asset); schema != state->ActiveVariables().end())
+			for (const auto& field : schema->second)
+				append(DebugActorWatch::Kind::ScriptField, field.member);
+		return result;
 	}
 
 	void DebugSession::DiscardPausedUpdate() noexcept

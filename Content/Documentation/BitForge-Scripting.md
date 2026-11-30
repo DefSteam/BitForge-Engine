@@ -56,6 +56,8 @@ Press **Ctrl+F9** on a selected node to edit a typed equality condition. Use `ar
 
 Press **Ctrl+Shift+F9** to open **Watches**. Enter `arg0` or `local0` for a slot in the current frame, or `1.local0` for the same slot in its caller. Press **Enter** or **Add watch**. The dropdown shows each watch value and refreshes at each break or step. A missing slot or frame shows `unavailable`. Select an entry and click **Remove** to delete it. Watches are read-only and stay in the open project across play sessions.
 
+While paused, click **Inspect actor** to list the live actor's identity, registered native properties and declared script fields in the engine backlog. The list includes the expression for each value. Enter an expression such as `self.field.350` to follow a script field or `self.native.<ID>` to follow a native property. These expressions use stable numeric property IDs and resolve against the actor whose update is paused, even while stepping through a called graph.
+
 ## Follow execution during Debug play
 
 When the graph canvas is visible during play, a gold edge marks nodes that just executed in bytecode and a green edge marks native execution. Purple means both backends executed that node since the preceding editor update. Marks last about a quarter of a second and clear when you switch graphs, preview the scene, or stop play. The watch follows the visible graph's stable node IDs across manual compiles and native patch activation. It does not require an active profile.

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <variant>
 #include <vector>
 
 namespace bitforge::scripting
@@ -66,11 +67,34 @@ namespace bitforge::scripting
 		Scalar value;
 	};
 
-	struct DebugWatch
+	struct DebugFrameWatch
 	{
 		std::size_t frame_from_top;
 		DebugSlot slot;
-		bool operator==(const DebugWatch&) const = default;
+		bool operator==(const DebugFrameWatch&) const = default;
+	};
+
+	struct DebugActorWatch
+	{
+		enum class Kind { ScriptField, NativeProperty } kind;
+		Id member;
+		bool operator==(const DebugActorWatch&) const = default;
+	};
+	using DebugWatch = std::variant<DebugFrameWatch, DebugActorWatch>;
+
+	struct DebugActorInspection
+	{
+		struct Property
+		{
+			DebugActorWatch watch;
+			std::string name;
+			std::optional<DebugValue> value;
+		};
+		Id entity;
+		Id asset;
+		std::string name;
+		std::string native_type;
+		std::vector<Property> properties;
 	};
 
 	struct DebugCondition
@@ -80,7 +104,7 @@ namespace bitforge::scripting
 		Scalar equals;
 	};
 
-	// Parse argN, localN, or a slot prefixed with the frame index and a dot.
+	// Parse argN, localN, a frame-qualified slot, or self.field.ID / self.native.ID.
 	std::optional<DebugWatch> ParseDebugWatch(std::string_view text);
 	// Parse argN:type=value or localN:type=value using compiler scalar syntax.
 	std::optional<DebugCondition> ParseBreakpointCondition(std::string_view text);
@@ -116,7 +140,10 @@ namespace bitforge::scripting
 		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);
 		bool Paused() const noexcept;
 		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
-		std::optional<DebugValue> InspectWatch(DebugWatch watch) const noexcept;
+		// Object watches require the current live world. These APIs return copies
+		// and never expose scene component addresses to the debugger UI.
+		std::optional<DebugValue> InspectWatch(DebugWatch watch, const ScriptWorld* world = nullptr) const;
+		std::optional<DebugActorInspection> InspectActor(const ScriptWorld& world) const;
 		void DiscardPausedUpdate() noexcept;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
@@ -130,6 +157,8 @@ namespace bitforge::scripting
 			DebugFaultTrace* trace = nullptr) const;
 
 	private:
+		Id ResolvePausedActor(const ScriptWorld& world) const;
+		std::optional<DebugValue> ReadActorWatch(const ScriptWorld& world, Id entity, DebugActorWatch watch) const;
 		bool MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions);
 		struct State;
 		std::unique_ptr<State> state;

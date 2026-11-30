@@ -166,18 +166,25 @@ namespace
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
 		auto source = Read(samples / "Actor" / "Boost.bf");
+		source.members.emplace(351, Member{MemberKind::Variable, "counter", "i32", "-7", {}});
+		source.members.emplace(352, Member{MemberKind::Variable, "enabled", "bool", "true", {}});
 		const Source* input[]{&source};
 		DebugSession session(toolchain, bindings, DebugMode::Interpreted);
 		Require(session.ManualCompile(input), "compile interpreted breakpoint fixture");
 		wi::scene::Scene scene;
 		ObjectRuntime setup(scene, registry);
+		std::array<wi::ecs::Entity, 2> actors{};
 		for (int i = 0; i < 2; ++i)
 		{
 			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Breakpoint actor"));
 			Require(entity != wi::ecs::INVALID_ENTITY, "create breakpoint actor");
+			actors[i] = entity;
 			auto& attachment = scene.actor_scripts.Create(entity);
 			attachment.asset = boost.asset;
 			attachment.update = boost.graph;
+			if (i == 1)
+				Require(attachment.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
+					std::bit_cast<uint32_t>(2.5f)), "give the second actor different instance storage");
 		}
 		ScriptWorld world(scene, registry);
 		Require(world.Start(session.Lifecycle()), "start interpreted breakpoint world");
@@ -194,13 +201,19 @@ namespace
 			Require(!ParseBreakpointCondition(invalid), "reject malformed debug condition");
 		const auto local = ParseDebugWatch("local0");
 		const auto caller_argument = ParseDebugWatch("1.arg2");
+		const auto script_watch = ParseDebugWatch("self.field.350");
+		const auto native_watch = ParseDebugWatch("self.native." + std::to_string(ACTOR_MOVE_SPEED_PROPERTY));
 		Require(local && ParseDebugWatch("0.local00") == local &&
-			caller_argument == DebugWatch{1, {DebugSlot::Kind::Parameter, 2}},
+			caller_argument == DebugWatch{DebugFrameWatch{1, {DebugSlot::Kind::Parameter, 2}}} &&
+			script_watch == DebugWatch{DebugActorWatch{DebugActorWatch::Kind::ScriptField, 350}} &&
+			native_watch == DebugWatch{DebugActorWatch{DebugActorWatch::Kind::NativeProperty, ACTOR_MOVE_SPEED_PROPERTY}},
 			"watch expressions resolve stable frame and slot indices");
 		for (const auto invalid : {"", "local", "arg-1", ".local0", "-1.arg0", "1..arg0", "1.local0=5",
-			"999999999999999999999999999.arg0", "local999999999999999999999999999"})
+			"999999999999999999999999999.arg0", "local999999999999999999999999999",
+			"self.field.0", "self.field", "self.native.move_speed", "self.native.18446744073709551616"})
 			Require(!ParseDebugWatch(invalid), "reject malformed watch");
-		Require(!session.InspectWatch(*local), "watch is unavailable before a pause");
+		Require(!session.InspectWatch(*local) && !session.InspectWatch(*native_watch, &world) &&
+			!session.InspectActor(world), "inspection is unavailable before a pause");
 		session.SetBreakpoint(boost, 304, true, never);
 		Require(session.UpdateWorld(world, 1.0f / 60) && !session.Paused() &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
@@ -217,13 +230,33 @@ namespace
 			"conditional breakpoint pauses before either actor's native work");
 		const auto initial = session.InspectWatch(*local);
 		Require(initial && initial->type == ValueType::F32 && DecodeF32(initial->value) == 0 &&
-			!session.InspectWatch(*caller_argument) && !session.InspectWatch({0, {DebugSlot::Kind::Local, 1}}),
+			!session.InspectWatch(*caller_argument) && !session.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 1}}),
 			"watch reads a typed live slot and rejects missing frames and slots");
+		const auto read_float = [&](const DebugWatch& watch, float expected)
+		{
+			const auto value = session.InspectWatch(watch, &world);
+			return value && value->type == ValueType::F32 && DecodeF32(value->value) == expected;
+		};
+		const auto actor = session.InspectActor(world);
+		Require(actor && actor->entity == actors[0] && actor->asset == boost.asset && actor->name == "Breakpoint actor" &&
+			actor->native_type == "bitforge.gameplay.ActorComponent" && actor->properties.size() == 4 &&
+			read_float(*script_watch, 1.5f) && read_float(*native_watch, 2), "inspect the owner of the paused invocation");
+		const auto field = [&](Id member) {
+			return session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, member}, &world);
+		};
+		const auto integer_value = field(351);
+		const auto bool_value = field(352);
+		ScriptWorld unrelated_world(scene, registry);
+		Require(integer_value && integer_value->type == ValueType::I32 && integer_value->value == -7 &&
+			bool_value && bool_value->type == ValueType::Bool && bool_value->value == 1 && !field(9999) &&
+			!session.InspectWatch(*script_watch, &unrelated_world) && !session.InspectActor(unrelated_world),
+			"actor inspection validates world ownership, declarations and stored types");
 		Require(session.UpdateWorld(world, 1.0f) && paused_at(304) && scene.gameplay_actors[0].move_speed == 2,
 			"waiting leaves the same update paused");
 		Require(session.UpdateWorld(world, 1.0f, DebugResume::StepNode) && paused_at(410) &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
 			"node step completes command and jump once and stops at the next visual node");
+		Require(read_float(*native_watch, 3), "watch reads the live reflected property after stepping");
 		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) && paused_at(400), "step to the local read");
 		const auto changed = session.InspectWatch(*local);
 		Require(changed && changed->type == ValueType::F32 && DecodeF32(changed->value) == 1.5f &&
@@ -231,9 +264,14 @@ namespace
 		Require(session.UpdateWorld(world, 1.0f, DebugResume::Continue) && paused_at(304) &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
 			"continue finishes the first actor and then pauses before the second");
+		const auto second_actor = session.InspectActor(world);
+		Require(second_actor && second_actor->entity == actors[1] && read_float(*script_watch, 2.5f) &&
+			read_float(*native_watch, 2), "object watches follow the current actor, including actors sharing the same asset");
 		Require(session.UpdateWorld(world, 1.0f, DebugResume::Continue) && !session.Paused() &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 3,
 			"continuing the second actor completes the original tick without replay");
+		Require(!session.InspectActor(world) && !session.InspectWatch(*script_watch, &world),
+			"resume clears readable actor state until the next pause");
 		Require(session.UpdateWorld(world, 1.0f / 60) && paused_at(304) &&
 			!session.ManualCompile(input, &world) && !session.Paused() &&
 			session.Diagnostic().message.find("script update is paused") != std::string::npos &&
@@ -379,6 +417,15 @@ namespace
 		session.FinishProfiling();
 		std::cout << "Routed update profile, 2000 ticks: off " << disabled << " ms, functions "
 			<< functions_only << " ms, functions and nodes " << with_nodes << " ms\n";
+
+		session.SetBreakpoint(leaf, 613, true);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "pause for actor lifetime inspection");
+		const auto actor = session.InspectActor(world);
+		Require(actor && actor->entity == scene.gameplay_actors.GetEntity(1), "nested pause inspects the update receiver");
+		scene.Entity_Remove(actor->entity);
+		Require(!session.InspectActor(world) &&
+			!session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::NativeProperty, ACTOR_MOVE_SPEED_PROPERTY}, &world),
+			"removing the receiver invalidates the paused actor inspection");
 	}
 
 	void CheckExecutionWatch(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
@@ -624,7 +671,7 @@ namespace
 		session.SetBreakpoint(answer, 110, true);
 		Require(world.Start(session.Lifecycle()) && session.UpdateWorld(world, 1.0f / 60.0f) && session.Paused() &&
 			session.LifecycleFaultTrace().fault == Fault::None, "pause before the arithmetic fault");
-		const auto caller_value = session.InspectWatch({1, {DebugSlot::Kind::Local, 0}});
+		const auto caller_value = session.InspectWatch(DebugFrameWatch{1, {DebugSlot::Kind::Local, 0}});
 		Require(caller_value && caller_value->type == ValueType::I32 && caller_value->value == 2,
 			"watch reads the suspended caller frame");
 		session.StartProfiling(true);

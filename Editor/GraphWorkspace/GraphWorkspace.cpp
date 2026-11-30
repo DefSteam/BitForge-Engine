@@ -186,7 +186,7 @@ namespace bitforge::editor
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
-			AddWatch, RemoveWatch, CloseWatches };
+			AddWatch, RemoveWatch, CloseWatches, InspectActor };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -240,7 +240,7 @@ namespace bitforge::editor
 		std::array<veyra::WidgetHandle,4> condition_controls;
 		std::optional<BreakpointKey> editing_breakpoint;
 		veyra::WidgetHandle watch_field, watch_list;
-		std::array<veyra::WidgetHandle,5> watch_controls;
+		std::array<veyra::WidgetHandle,6> watch_controls;
 		std::vector<DebugWatch> watches;
 		bool watches_open = false;
 		bool breakpoint_marks_dirty = true;
@@ -346,7 +346,8 @@ namespace bitforge::editor
 				(void)ui.set_visible(control,false);
 			watch_field = ui.create_editable_text(controls,"").value();
 			watch_list = ui.create_dropdown(controls,{"No watches"}).value();
-			watch_controls = {watch_field,row_button("Add watch",Action::AddWatch),watch_list,
+			watch_controls = {watch_field,row_button("Add watch",Action::AddWatch),
+				row_button("Inspect actor",Action::InspectActor),watch_list,
 				row_button("Remove",Action::RemoveWatch),row_button("Close",Action::CloseWatches)};
 			for (const auto control : watch_controls)
 				(void)ui.set_visible(control,false);
@@ -1150,9 +1151,15 @@ namespace bitforge::editor
 
 		static std::string WatchName(DebugWatch watch)
 		{
-			auto name = watch.frame_from_top == 0 ? std::string{} : std::to_string(watch.frame_from_top) + ".";
-			name += watch.slot.kind == DebugSlot::Kind::Parameter ? "arg" : "local";
-			return name + std::to_string(watch.slot.index);
+			if (const auto* frame = std::get_if<DebugFrameWatch>(&watch))
+			{
+				auto name = frame->frame_from_top == 0 ? std::string{} : std::to_string(frame->frame_from_top) + ".";
+				name += frame->slot.kind == DebugSlot::Kind::Parameter ? "arg" : "local";
+				return name + std::to_string(frame->slot.index);
+			}
+			const auto actor = std::get<DebugActorWatch>(watch);
+			return std::string(actor.kind == DebugActorWatch::Kind::ScriptField ? "self.field." : "self.native.") +
+				std::to_string(actor.member);
 		}
 
 		static void WriteDebugValue(std::ostream& output, ValueType type, Scalar value)
@@ -1177,7 +1184,7 @@ namespace bitforge::editor
 			{
 				std::ostringstream row;
 				row << WatchName(watch) << " = ";
-				const auto value = paused ? debug->InspectWatch(watch) : std::nullopt;
+				const auto value = paused ? debug->InspectWatch(watch,world.get()) : std::nullopt;
 				if (value)
 					WriteDebugValue(row,value->type,value->value);
 				else
@@ -1224,7 +1231,7 @@ namespace bitforge::editor
 			const auto watch = text ? ParseDebugWatch(text.value()) : std::nullopt;
 			if (!watch)
 			{
-				Status("Invalid watch. Enter local0, arg0, or 1.local0.");
+				Status("Invalid watch. Use a frame slot or an actor field from Inspect actor.");
 				return;
 			}
 			const auto found = std::ranges::find(watches,*watch);
@@ -1249,6 +1256,37 @@ namespace bitforge::editor
 			watches.erase(watches.begin() + choice.value());
 			RefreshWatches(choice.value());
 			Status("Watch removed · " + name);
+		}
+
+		void InspectActor()
+		{
+			const auto actor = debug && world ? debug->InspectActor(*world) : std::nullopt;
+			if (!actor)
+			{
+				Status("Pause a scripted actor to inspect it.");
+				return;
+			}
+			std::ostringstream report;
+			report << "[BitForge Scripting] Paused actor " << actor->entity << " · asset " << actor->asset;
+			if (!actor->name.empty())
+				report << " · " << actor->name;
+			if (!actor->native_type.empty())
+				report << " · " << actor->native_type;
+			for (const auto& property : actor->properties)
+			{
+				const auto name = property.name.empty() ? MemberName(actor->asset,property.watch.member) :
+					std::string_view(property.name);
+				report << "\n  " << WatchName(property.watch);
+				if (!name.empty())
+					report << " (" << name << ')';
+				report << " = ";
+				if (property.value)
+					WriteDebugValue(report,property.value->type,property.value->value);
+				else
+					report << "unavailable";
+			}
+			wi::backlog::post(report.str());
+			Status("Actor inspected · see engine backlog");
 		}
 
 		void ReportPause()
@@ -1759,6 +1797,11 @@ namespace bitforge::editor
 				ShowWatches(false);
 #endif
 				break;
+			case Action::InspectActor:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				InspectActor();
+#endif
+				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
@@ -2025,7 +2068,7 @@ namespace bitforge::editor
 			if (editing_breakpoint)
 				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});
 			if (watches_open)
-				place_row(watch_controls,std::array{0.24f,0.10f,0.48f,0.10f,0.08f});
+				place_row(watch_controls,std::array{0.20f,0.10f,0.13f,0.39f,0.10f,0.08f});
 #endif
 			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}
