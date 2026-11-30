@@ -987,9 +987,9 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		void ToggleBreakpoint()
 		{
-			if (debug_mode != DebugMode::Interpreted)
+			if (debug_mode == DebugMode::NativeOnly)
 			{
-				Status("Select Interpreted only to use breakpoints.");
+				Status("Select Hybrid or Interpreted only to use breakpoints.");
 				return;
 			}
 			const auto* source = GraphSource();
@@ -1775,7 +1775,8 @@ namespace bitforge::editor
 				if (play_scene->gameplay_actors.GetCount())
 				{
 					const auto speed = play_scene->gameplay_actors[0].move_speed;
-					const std::string target = document && debug && debug->Target({document->Current().logic.id,graph}) == TargetKind::Native ?
+					const std::string target = debug->Paused() ? "Paused in bytecode" :
+						document && debug->Target({document->Current().logic.id,graph}) == TargetKind::Native ?
 						"Native" : "Bytecode";
 					const auto next = target + " · speed " + std::to_string(speed);
 					if (next != play_indicator)

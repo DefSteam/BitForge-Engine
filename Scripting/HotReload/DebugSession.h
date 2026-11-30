@@ -85,7 +85,7 @@ namespace bitforge::scripting
 		// Owner-thread controls for recent execution of the selected graph.
 		void WatchExecution(FunctionId graph);
 		void DrainExecution(std::vector<DebugExecutedNode>& nodes);
-		// Owner-thread interpreted play controls. A paused update retains only
+		// Owner-thread play controls for interpreted and hybrid updates. A paused update retains only
 		// VM state. The actor binding is reacquired on every resume.
 		void SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition = {});
 		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);

@@ -392,7 +392,9 @@ namespace bitforge::scripting
 		CompileError error;
 		DebugFaultTrace lifecycle_trace;
 		Breakpoints breakpoints;
-		std::shared_ptr<const VerifiedBytecode> interpreted_code;
+		std::shared_ptr<const VerifiedBytecode> debugger_code;
+		std::set<FunctionId> debug_routes;
+		bool debug_routes_dirty = true;
 		ScriptWorld* update_world = nullptr;
 		std::size_t update_actor = 0;
 		std::unique_ptr<BytecodeExecution> paused_update;
@@ -409,6 +411,42 @@ namespace bitforge::scripting
 
 		State(NativePatch::Toolchain tools, BindingSignatures signatures, DebugMode execution_mode)
 			: toolchain(std::move(tools)), bindings(std::move(signatures)), mode(execution_mode) {}
+
+		void RefreshDebugRoutes()
+		{
+			if (!debug_routes_dirty)
+				return;
+			debug_routes.clear();
+			if (!breakpoints.empty() && debugger_code)
+			{
+				std::map<FunctionId, std::vector<FunctionId>> callers;
+				std::vector<FunctionId> pending;
+				for (const auto& [id, fn] : debugger_code->Functions())
+				{
+					const bool has_breakpoint = std::ranges::any_of(fn.source, [&](SourceLocation source) {
+						return breakpoints.contains({id, source.node});
+					});
+					if (has_breakpoint && debug_routes.insert(id).second)
+						pending.push_back(id);
+					for (const auto& op : fn.code)
+						if (op.opcode == Opcode::Call)
+							callers[op.callee].push_back(id);
+				}
+				// Walk the reverse call graph once. The visited set also handles recursion.
+				while (!pending.empty())
+				{
+					const auto callee = pending.back();
+					pending.pop_back();
+					const auto upstream = callers.find(callee);
+					if (upstream == callers.end())
+						continue;
+					for (const auto caller : upstream->second)
+						if (debug_routes.insert(caller).second)
+							pending.push_back(caller);
+				}
+			}
+			debug_routes_dirty = false;
+		}
 
 		void Retire()
 		{
@@ -578,8 +616,11 @@ namespace bitforge::scripting
 		if (!migrate_fields())
 			return false;
 		s.last_compiled = std::move(ir);
-		if (s.mode == DebugMode::Interpreted)
-			s.interpreted_code = bytecode;
+		if (s.mode != DebugMode::NativeOnly)
+		{
+			s.debugger_code = bytecode;
+			s.debug_routes_dirty = true;
+		}
 		if (s.mode != DebugMode::NativeOnly)
 			s.active.store(std::move(candidate), std::memory_order_release);
 		if (!next_job)
@@ -784,6 +825,7 @@ namespace bitforge::scripting
 			state->breakpoints.erase({graph, node});
 		else if (graph.asset && graph.graph && node)
 			state->breakpoints.insert_or_assign({graph, node}, condition);
+		state->debug_routes_dirty = true;
 	}
 
 	bool DebugSession::Paused() const noexcept { return bool(state->paused_update); }
@@ -811,10 +853,13 @@ namespace bitforge::scripting
 		}
 		if (s.update_world && s.update_world != &world)
 			DiscardPausedUpdate();
-		if (s.mode != DebugMode::Interpreted || (!Paused() && s.breakpoints.empty()))
+		if (s.mode == DebugMode::NativeOnly)
 			return world.Update(dt);
 		if (Paused() && action == DebugResume::Wait)
 			return true;
+		s.RefreshDebugRoutes();
+		if (!s.update_world && s.debug_routes.empty())
+			return world.Update(dt);
 
 		const auto fail = [&](RunResult result)
 		{
@@ -831,8 +876,14 @@ namespace bitforge::scripting
 		for (; s.update_actor < world.entries.size(); ++s.update_actor)
 		{
 			const auto& entry = world.entries[s.update_actor];
-			const auto entity = world.objects->Resolve(entry.actor);
 			const FunctionId id{entry.asset, entry.update};
+			if (!Paused() && !s.debug_routes.contains(id))
+			{
+				if (!world.Run(entry.actor, entry.asset, entry.update))
+					return fail(world.failure);
+				continue;
+			}
+			const auto entity = world.objects->Resolve(entry.actor);
 			if (!Paused() && (!entry.update || entity == wi::ecs::INVALID_ENTITY))
 				continue;
 			auto* attachment = entity == wi::ecs::INVALID_ENTITY ? nullptr : world.scene.actor_scripts.GetComponent(entity);
@@ -844,7 +895,7 @@ namespace bitforge::scripting
 				probe.skip = NodeVisit{resume->location, resume->instruction, resume->depth};
 			else
 			{
-				s.paused_update = std::make_unique<BytecodeExecution>(s.interpreted_code, id);
+				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id);
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}

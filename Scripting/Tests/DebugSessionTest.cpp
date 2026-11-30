@@ -217,6 +217,91 @@ namespace
 			"unsafe compile discards the paused invocation without running it");
 	}
 
+	void CheckHybridBreakpoints(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto source = Read(samples / "Actor" / "Boost.bf");
+		const FunctionId root{boost.asset, 600};
+		const FunctionId leaf{boost.asset, 610};
+		const FunctionId middle{boost.asset, 620};
+		const auto chain = [](Id node, GraphKind kind, const char* operation)
+		{
+			Graph graph;
+			graph.kind = kind;
+			graph.nodes = {
+				{node, {"entry", {{node+1, {PinKind::ExecOut, "then", "", "", {}}}}, {}}},
+				{node+2, {operation, {
+					{node+3, {PinKind::ExecIn, "in", "", "", {}}},
+					{node+4, {PinKind::ExecOut, "then", "", "", {}}},
+				}, {}}},
+				{node+5, {"return", {{node+6, {PinKind::ExecIn, "in", "", "", {}}}}, {}}},
+			};
+			graph.edges = {{node+1, node+3}, {node+4, node+6}};
+			return graph;
+		};
+		auto entry = chain(601, GraphKind::Event, "call");
+		entry.nodes.at(603).metadata["graph"] = "620";
+		auto intermediate = chain(621, GraphKind::Function, "call");
+		intermediate.nodes.at(623).metadata["graph"] = "610";
+		auto command = chain(611, GraphKind::Function, "native");
+		command.nodes.at(613).metadata = source.graphs.at(boost.graph).nodes.at(304).metadata;
+		source.graphs.emplace(root.graph, std::move(entry));
+		source.graphs.emplace(leaf.graph, std::move(command));
+		source.graphs.emplace(middle.graph, std::move(intermediate));
+		const Source* input[]{&source};
+		DebugSession session(toolchain, bindings);
+		Require(session.ManualCompile(input), "compile hybrid breakpoint fixture");
+		WaitForPatch(session);
+		Require(session.Target(boost) == TargetKind::Native && session.Target(root) == TargetKind::Native &&
+			session.Target(leaf) == TargetKind::Native, "all actor updates start native");
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		for (const auto event : {boost, root})
+		{
+			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Hybrid breakpoint actor"));
+			Require(entity != wi::ecs::INVALID_ENTITY, "create hybrid breakpoint actor");
+			auto& attachment = scene.actor_scripts.Create(entity);
+			attachment.asset = event.asset;
+			attachment.update = event.graph;
+		}
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start hybrid breakpoint world");
+		session.SetBreakpoint(leaf, 613, true);
+		session.WatchExecution(boost);
+		std::vector<DebugExecutedNode> marks;
+		Require(session.UpdateWorld(world, 1.0f / 60) && session.Paused(), "route transitive breakpoint before dispatch");
+		const auto frame = session.InspectPaused();
+		const auto caller = session.InspectPaused(1);
+		const auto actor_entry = session.InspectPaused(2);
+		Require(frame && frame->location == SourceLocation{leaf, 613, 0} &&
+			caller && caller->location == SourceLocation{middle, 623, 0} &&
+			actor_entry && actor_entry->location == SourceLocation{root, 603, 0} &&
+			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 1,
+			"nested break retains the actor and its caller with no replay");
+		session.DrainExecution(marks);
+		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.native && !mark.bytecode; }),
+			"unrelated event kept running native");
+		session.WatchExecution(leaf);
+		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) &&
+			session.InspectPaused()->location.node == 616 && scene.gameplay_actors[1].move_speed == 2,
+			"step reaches the callee return after running its command once");
+		session.DrainExecution(marks);
+		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.bytecode && !mark.native; }),
+			"stepped operations run in the resumable interpreter");
+		session.SetBreakpoint(leaf, 613, false);
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() &&
+			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
+			"clearing the last breakpoint during pause keeps the current update cursor");
+		session.DrainExecution(marks);
+		Require(session.UpdateWorld(world, 1.0f / 60) && !session.Paused() &&
+			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 3,
+			"next update returns to the original native targets");
+		session.DrainExecution(marks);
+		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.native && !mark.bytecode; }),
+			"original callee patch is still available after clearing a breakpoint");
+	}
+
 	void CheckExecutionWatch(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
 	{
 		auto source = Read(samples / "Source" / "Answer.bf");
@@ -873,6 +958,7 @@ int main(int argc, char** argv)
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
 		CheckWorldBreakpoints(samples, toolchain, registry, bindings);
+		CheckHybridBreakpoints(samples, toolchain, registry, bindings);
 		CheckExecutionWatch(samples, toolchain);
 		CheckFunctionProfile(samples, toolchain);
 		CheckNativeObjectCache(samples, toolchain);
