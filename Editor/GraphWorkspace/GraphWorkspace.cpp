@@ -34,7 +34,7 @@ namespace bitforge::editor
 		constexpr float rail = 254, toolbar = 50, footer = 36;
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
-			"multiply", "divide", "equal", "less", "native"
+			"multiply", "divide", "equal", "less", "native", "member_get", "member_set"
 		};
 
 		void Require(bool valid)
@@ -533,7 +533,20 @@ namespace bitforge::editor
 			}
 			else if (op == "local")
 			{
-				add(DataIn,"initial","i32","0"); add(DataOut,"value","i32");
+				std::string type = "i32", initial = "0";
+				const auto& members = document->Current().logic.members;
+				if (!members.empty())
+				{
+					const auto& member = members.begin()->second;
+					if (member.kind == MemberKind::Variable &&
+						(member.type == "i32" || member.type == "bool" || member.type == "f32"))
+					{
+						type = member.type;
+						initial = member.default_value;
+					}
+				}
+				add(DataIn,"initial",type.c_str(),initial.c_str());
+				add(DataOut,"value",type.c_str());
 			}
 			else if (op == "store")
 			{
@@ -554,6 +567,43 @@ namespace bitforge::editor
 				exec();
 				node.metadata["type"] = std::to_string(wi::gameplay::ACTOR_COMPONENT_TYPE);
 				node.metadata["member"] = std::to_string(wi::gameplay::ACTOR_BOOST_SPEED_FUNCTION);
+			}
+			else if (op == "member_get" || op == "member_set")
+			{
+				const auto& members = document->Current().logic.members;
+				const auto member = std::find_if(members.begin(),members.end(),
+					[](const auto& entry) { return entry.second.kind == MemberKind::Variable; });
+				if (member == members.end())
+				{
+					Status("Declare a class variable in the source asset before adding member access.");
+					return;
+				}
+				const auto& value = member->second;
+				if (op == "member_get")
+				{
+					const auto result = std::find_if(current->nodes.begin(),current->nodes.end(),
+						[&](const auto& entry)
+						{
+							if (entry.second.operation != "local") return false;
+						return std::any_of(entry.second.pins.begin(),entry.second.pins.end(),
+							[&](const auto& pin) { return pin.second.kind == DataOut && pin.second.type == value.type; });
+						});
+					if (result == current->nodes.end())
+					{
+						Status("Add a local matching the class variable type before adding a read node.");
+						return;
+					}
+					node.metadata["result"] = std::to_string(result->first);
+				}
+				else
+				{
+					add(ExecIn,"in");
+					add(DataIn,"arg0",value.type.c_str(),value.default_value.c_str());
+					add(ExecOut,"then");
+				}
+				if (op == "member_get")
+					exec();
+				node.metadata["member"] = std::to_string(member->first);
 			}
 			else
 			{
@@ -647,11 +697,11 @@ namespace bitforge::editor
 				if (id != source.id)
 					sources.push_back(&asset.source);
 			const wi::gameplay::TypeId types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
-			const auto signatures = ExportActorCommands(registry,types);
+			const auto engine_signatures = ExportActorCommands(registry,types);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (!debug)
 				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
-					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},signatures);
+					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures);
 			if (!debug->ManualCompile(sources))
 			{
 				const auto error = debug->Diagnostic();
@@ -661,6 +711,12 @@ namespace bitforge::editor
 			}
 			Status(debug->WaitingForNative() ? "Bytecode active · building native patch" : "Compile succeeded");
 #else
+			auto signatures = engine_signatures;
+			if (!ExtendScriptVariableBindings(sources,signatures))
+			{
+				Report({{}, "script variable binding IDs collide or use unsupported declarations"});
+				return;
+			}
 			ProgramIR program;
 			CompileError error;
 			if (!Compile(sources,signatures,program,error))

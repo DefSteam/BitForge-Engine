@@ -12,6 +12,8 @@ namespace bitforge::scripting
 		wi::gameplay::ObjectRuntime& runtime;
 		wi::gameplay::ObjectHandle actor;
 		const wi::gameplay::TypeRegistry& registry;
+		wi::gameplay::ActorScriptComponent* script_instance = nullptr;
+		Id script_asset = 0;
 
 		NativeHost Host() noexcept;
 	};
@@ -23,6 +25,41 @@ namespace bitforge::scripting
 			auto& binding = *static_cast<ActorBinding*>(context);
 			if (!id.type || !id.member)
 				return false;
+			if (binding.script_instance && binding.script_asset != 0 &&
+				id.type == ScriptVariableBindingTypeId(binding.script_asset))
+			{
+				if (binding.runtime.Resolve(binding.actor) == wi::ecs::INVALID_ENTITY)
+					return false;
+				for (const auto& variable : binding.script_instance->variables)
+				{
+					ValueType type;
+					switch (variable.type)
+					{
+					case wi::gameplay::ActorScriptComponent::VariableType::Bool: type = ValueType::Bool; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::I32: type = ValueType::I32; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::F32: type = ValueType::F32; break;
+					default: return false;
+					}
+					if (id.member == ScriptVariableReadBindingMemberId(variable.id, type))
+					{
+						uint64_t payload = 0;
+						if (!arguments.empty() || !binding.script_instance->ReadVariable(variable.id, variable.type, payload))
+							return false;
+						result = type == ValueType::Bool ? static_cast<Scalar>(payload) :
+							std::bit_cast<Scalar>(static_cast<uint32_t>(payload));
+						return true;
+					}
+					if (id.member == ScriptVariableWriteBindingMemberId(variable.id, type))
+					{
+						if (arguments.size() != 1 || (type == ValueType::Bool && arguments.front() != 0 && arguments.front() != 1))
+							return false;
+						const uint64_t payload = type == ValueType::Bool ? static_cast<uint64_t>(arguments.front()) :
+							static_cast<uint64_t>(std::bit_cast<uint32_t>(arguments.front()));
+						return binding.script_instance->WriteVariable(variable.id, variable.type, payload);
+					}
+				}
+				return false;
+			}
 			const auto* type = binding.registry.FindType(id.type);
 			if (!type)
 				return false;

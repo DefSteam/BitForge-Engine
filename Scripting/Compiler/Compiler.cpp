@@ -135,6 +135,7 @@ namespace bitforge::scripting
 		struct Function
 		{
 			const Graph* graph = nullptr;
+			const Source* source = nullptr;
 			Id entry = 0;
 			Signature signature;
 			std::map<Id, Slot> parameters;
@@ -411,10 +412,28 @@ namespace bitforge::scripting
 					if (!incoming() || !arguments(target->second.signature) || !next("then"))
 						return false;
 				}
-				else if (op == "native" || op == "property_get" || op == "property_set")
+				else if (op == "native" || op == "property_get" || op == "property_set" ||
+					op == "member_get" || op == "member_set")
 				{
 					info.kind = Kind::Native;
-					info.binding = {Reference(node, "type"), Reference(node, "member")};
+					if (op == "member_get" || op == "member_set")
+					{
+						const Id member_id = Reference(node, "member");
+					const auto member = fn.source->members.find(member_id);
+						if (member_id == 0 || member == fn.source->members.end() ||
+							member->second.kind != MemberKind::Variable)
+							return Fail("unknown script variable member", id);
+						const auto value_type = ParseType(member->second.type);
+						if (!value_type || *value_type == ValueType::Void)
+							return Fail("unsupported script variable type", id);
+						info.binding = {ScriptVariableBindingTypeId(current.asset),
+							op == "member_get" ? ScriptVariableReadBindingMemberId(member_id, *value_type) :
+							ScriptVariableWriteBindingMemberId(member_id, *value_type)};
+					}
+					else
+					{
+						info.binding = {Reference(node, "type"), Reference(node, "member")};
+					}
 					if (op == "property_get")
 						info.binding.member = PropertyReadBindingMemberId(info.binding.member);
 					else if (op == "property_set")
@@ -698,9 +717,21 @@ namespace bitforge::scripting
 				current = {asset ? asset->id : 0, 0};
 				if (!asset || !asset->id || !asset_ids.insert(asset->id).second)
 					return Fail("invalid or duplicate source asset");
-				if (!asset->members.empty())
-					return Fail("class and library members are not supported by this compiler slice");
+				if (!asset->members.empty() && asset->kind != AssetKind::Class)
+					return Fail("only class assets can declare instance variables");
 				std::set<Id> ids{asset->id};
+				for (const auto& [member_id, member] : asset->members)
+				{
+					current.graph = 0;
+					if (!member_id || !ids.insert(member_id).second)
+						return Fail("invalid or duplicate source member ID");
+					if (member.kind != MemberKind::Variable)
+						return Fail("only instance variable members are supported by this compiler slice");
+					const auto type = ParseType(member.type);
+					Scalar initial = 0;
+					if (!type || *type == ValueType::Void || !Literal(*type, member.default_value, initial))
+						return Fail("unsupported or invalid script variable type/default");
+				}
 				for (const auto& [id, graph] : asset->graphs)
 				{
 					current.graph = id;
@@ -717,6 +748,7 @@ namespace bitforge::scripting
 					}
 					auto& fn = functions[current];
 					fn.graph = &graph;
+					fn.source = asset;
 					if (!Index(fn))
 						return false;
 					if (graph.kind == GraphKind::Event &&

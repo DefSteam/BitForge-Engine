@@ -2,12 +2,25 @@
 
 #include "wiScene.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <limits>
 
 namespace wi::gameplay
 {
+	namespace
+	{
+		bool ValidScriptVariableValue(ActorScriptComponent::VariableType type, uint64_t value)
+		{
+			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::F32))
+				return false;
+			if (type == ActorScriptComponent::VariableType::Bool)
+				return value <= 1;
+			return value <= std::numeric_limits<uint32_t>::max();
+		}
+	}
+
 	void ActorComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
 	{
 		if (archive.IsReadMode())
@@ -22,12 +35,80 @@ namespace wi::gameplay
 		}
 	}
 
-	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
+	bool ActorScriptComponent::InitializeVariable(uint64_t id, VariableType type, uint64_t value)
+	{
+		if (id == 0 || !ValidScriptVariableValue(type, value))
+			return false;
+		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
+			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		if (it != variables.end() && it->id == id)
+			return it->type == type && ValidScriptVariableValue(it->type, it->value) &&
+				(it + 1 == variables.end() || (it + 1)->id != id);
+		variables.insert(it, {id, type, value});
+		return true;
+	}
+
+	bool ActorScriptComponent::ReadVariable(uint64_t id, VariableType type, uint64_t& value) const
+	{
+		if (id == 0 || static_cast<uint8_t>(type) > static_cast<uint8_t>(VariableType::F32))
+			return false;
+		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
+			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		if (it == variables.end() || it->id != id || it->type != type ||
+			!ValidScriptVariableValue(it->type, it->value) ||
+			(it + 1 != variables.end() && (it + 1)->id == id))
+			return false;
+		value = it->value;
+		return true;
+	}
+
+	bool ActorScriptComponent::WriteVariable(uint64_t id, VariableType type, uint64_t value)
+	{
+		if (id == 0 || !ValidScriptVariableValue(type, value))
+			return false;
+		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
+			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		if (it == variables.end() || it->id != id || it->type != type ||
+			!ValidScriptVariableValue(it->type, it->value) ||
+			(it + 1 != variables.end() && (it + 1)->id == id))
+			return false;
+		it->value = value;
+		return true;
+	}
+
+	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer)
 	{
 		if (archive.IsReadMode())
+		{
 			archive >> asset >> start >> update >> stop;
+			variables.clear();
+			if (serializer.GetVersion() >= 2)
+			{
+				size_t count = 0;
+				archive >> count;
+				variables.resize(count);
+				for (auto& variable : variables)
+				{
+					uint8_t type = 0;
+					archive >> variable.id >> type >> variable.value;
+					variable.type = static_cast<VariableType>(type);
+				}
+				std::sort(variables.begin(), variables.end(),
+					[](const Variable& left, const Variable& right) { return left.id < right.id; });
+			}
+		}
 		else
+		{
 			archive << asset << start << update << stop;
+			if (serializer.GetVersion() >= 2)
+			{
+				archive << variables.size();
+				for (const auto& variable : variables)
+				{
+					archive << variable.id << static_cast<uint8_t>(variable.type) << variable.value;
+				}
+			}
+		}
 	}
 
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)

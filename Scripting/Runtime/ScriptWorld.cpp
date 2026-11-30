@@ -3,6 +3,9 @@
 #include "EngineBinding.h"
 #include "wiScene.h"
 
+#include <utility>
+#include <vector>
+
 namespace bitforge::scripting
 {
 	ScriptWorld::ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry)
@@ -50,7 +53,32 @@ namespace bitforge::scripting
 				failure = {Fault::Native, 0, {{script.asset, 0}, 0, 0}};
 				return false;
 			}
-			entries.push_back({actor, script});
+			entries.push_back({actor, script.asset, script.start, script.update, script.stop});
+		}
+
+		if (implementation.initialize)
+		{
+			std::vector<std::pair<wi::ecs::Entity, wi::gameplay::ActorScriptComponent>> prepared;
+			prepared.reserve(entries.size());
+			for (const auto& entry : entries)
+			{
+				const auto entity = runtime->Resolve(entry.actor);
+				auto* current = scene.actor_scripts.GetComponent(entity);
+				if (entity == wi::ecs::INVALID_ENTITY || current == nullptr || current->asset != entry.asset)
+				{
+					failure = {Fault::Runtime, 0, {{entry.asset, 0}, 0, 0}};
+					return false;
+				}
+				auto initialized = *current;
+				if (!implementation.initialize(implementation.context, entry.asset, &initialized))
+				{
+					failure = {Fault::Runtime, 0, {{entry.asset, 0}, 0, 0}};
+					return false;
+				}
+				prepared.emplace_back(entity, std::move(initialized));
+			}
+			for (auto& [entity, initialized] : prepared)
+				*scene.actor_scripts.GetComponent(entity) = std::move(initialized);
 		}
 
 		objects = std::move(runtime);
@@ -59,7 +87,7 @@ namespace bitforge::scripting
 		objects->Start();
 		for (const auto& entry : entries)
 		{
-			if (!Run(entry.actor, entry.script.asset, entry.script.start))
+			if (!Run(entry.actor, entry.asset, entry.start))
 			{
 				Stop();
 				return false;
@@ -76,7 +104,7 @@ namespace bitforge::scripting
 		objects->Update(delta_seconds);
 		for (const auto& entry : entries)
 		{
-			if (!Run(entry.actor, entry.script.asset, entry.script.update))
+			if (!Run(entry.actor, entry.asset, entry.update))
 			{
 				Stop();
 				return false;
@@ -93,7 +121,7 @@ namespace bitforge::scripting
 		while (started)
 		{
 			const auto& entry = entries[--started];
-			Run(entry.actor, entry.script.asset, entry.script.stop);
+			Run(entry.actor, entry.asset, entry.stop);
 		}
 		objects->Stop();
 		objects.reset();
@@ -105,7 +133,14 @@ namespace bitforge::scripting
 	{
 		if (!graph || objects->Resolve(actor) == wi::ecs::INVALID_ENTITY)
 			return true;
-		ActorBinding receiver{*objects, actor, registry};
+		auto* script = scene.actor_scripts.GetComponent(objects->Resolve(actor));
+		if (script == nullptr || script->asset != asset)
+		{
+			if (failure.fault == Fault::None)
+				failure = {Fault::Native, 0, {{asset, graph}, 0, 0}};
+			return false;
+		}
+		ActorBinding receiver{*objects, actor, registry, script, asset};
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;

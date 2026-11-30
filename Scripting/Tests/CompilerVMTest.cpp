@@ -211,15 +211,36 @@ namespace
 			"reject non-finite f32 source literals");
 	}
 
+	void CheckLegacyScriptInstanceFormat()
+	{
+		wi::gameplay::ActorScriptComponent legacy;
+		legacy.asset = 300;
+		legacy.start = 301;
+		legacy.update = 320;
+		legacy.stop = 301;
+		wi::ecs::EntitySerializer serializer;
+		serializer.version = 1;
+		wi::Archive archive;
+		archive.SetReadModeAndResetPos(false);
+		legacy.Serialize(archive, serializer);
+		archive.SetReadModeAndResetPos(true);
+		wi::gameplay::ActorScriptComponent migrated;
+		migrated.Serialize(archive, serializer);
+		Require(migrated.asset == legacy.asset && migrated.start == legacy.start &&
+			migrated.update == legacy.update && migrated.stop == legacy.stop && migrated.variables.empty(),
+			"version-one actor script components load without instance variables");
+	}
+
 	void CheckEngineBinding(const std::filesystem::path& samples)
 	{
 		using namespace wi::gameplay;
 		TypeRegistry registry;
 		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register real actor binding");
 		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
-		const auto signatures = ExportActorBindings(registry, actor_types);
+		auto signatures = ExportActorBindings(registry, actor_types);
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		const Source* inputs[]{&boost};
+		Require(ExtendScriptVariableBindings(inputs, signatures), "export stable script member accessors");
 		ProgramIR ir;
 		CompileError error;
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 304, "reject missing native registration");
@@ -232,7 +253,11 @@ namespace
 		ObjectRuntime runtime(scene, registry);
 		auto original = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Scripting test actor");
 		Require(original.IsValid(), "create actor");
-		ActorBinding context{runtime, original, registry};
+		wi::gameplay::ActorScriptComponent instance;
+		instance.asset = boost.id;
+		Require(instance.InitializeVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32,
+			static_cast<uint32_t>(EncodeF32(1.5f))), "initialize stable script variable");
+		ActorBinding context{runtime, original, registry, &instance, boost.id};
 		const auto executed = Execute(*verified, {300, 301}, {}, context.Host());
 		float speed;
 		Require(executed.fault == Fault::None && runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) &&
@@ -251,6 +276,33 @@ namespace
 		Require(written.fault == Fault::None && written_native.fault == Fault::None &&
 			runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 5.25f,
 			"registered property setter accepts typed f32 values in both backends");
+		const auto member_read = Execute(*verified, {300, 360}, {}, context.Host());
+		const auto member_read_native = generated::graph_300_360(context.Host());
+		Require(member_read.fault == Fault::None && DecodeF32(member_read.value) == 1.5f &&
+			member_read_native.fault == member_read.fault && member_read_native.value == member_read.value,
+			"script member read matches generated native execution");
+		wi::gameplay::ActorScriptComponent wrong_type_instance;
+		wrong_type_instance.asset = boost.id;
+		Require(wrong_type_instance.InitializeVariable(350,
+			wi::gameplay::ActorScriptComponent::VariableType::I32, 1), "initialize mismatched persisted member");
+		ActorBinding wrong_type_context{runtime, original, registry, &wrong_type_instance, boost.id};
+		Require(Execute(*verified, {300, 360}, {}, wrong_type_context.Host()).fault == Fault::Native &&
+			generated::graph_300_360(wrong_type_context.Host()).fault == Fault::Native,
+			"member access rejects persisted values with an incompatible declared type");
+		const std::array<Scalar, 1> member_value{EncodeF32(3.25f)};
+		const auto member_write = Execute(*verified, {300, 380}, member_value, context.Host());
+		const auto member_write_native = generated::graph_300_380(context.Host(), 3.25f);
+		uint64_t stored_member = 0;
+		Require(member_write.fault == Fault::None && member_write_native.fault == Fault::None &&
+			instance.ReadVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32, stored_member) &&
+			std::bit_cast<float>(static_cast<uint32_t>(stored_member)) == 3.25f,
+			"script member write updates serialized instance storage in both backends");
+		auto invalid_member = boost;
+		invalid_member.members.at(350).default_value = "nan";
+		const Source* invalid_member_inputs[]{&invalid_member};
+		Require(!Compile(invalid_member_inputs, signatures, ir, error) &&
+			error.message == "unsupported or invalid script variable type/default",
+			"script variable defaults use the same finite typed literal rules as graph pins");
 		const std::array<Scalar, 1> infinite_speed{EncodeF32(std::numeric_limits<float>::infinity())};
 		Require(Execute(*verified, {300, 340}, infinite_speed, context.Host()).fault == Fault::Native &&
 			generated::graph_300_340(context.Host(), std::numeric_limits<float>::infinity()).fault == Fault::Native &&
@@ -261,11 +313,12 @@ namespace
 		const auto stale = Execute(*verified, {300, 301}, {}, context.Host());
 		const auto stale_read = Execute(*verified, {300, 320}, {}, context.Host());
 		const auto stale_read_native = generated::graph_300_320(context.Host());
+		const auto stale_member_read = Execute(*verified, {300, 360}, {}, context.Host());
 		const auto stale_write = Execute(*verified, {300, 340}, new_speed, context.Host());
 		const auto stale_write_native = generated::graph_300_340(context.Host(), 5.25f);
 		Require(stale.fault == Fault::Native && stale.location.node == 304 &&
 			stale_read.fault == Fault::Native && stale_read_native.fault == Fault::Native &&
-			stale_write.fault == Fault::Native &&
+			stale_member_read.fault == Fault::Native && stale_write.fault == Fault::Native &&
 			stale_write_native.fault == Fault::Native &&
 			runtime.ReadFloat(replacement, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 1.0f,
 			"stale receiver cannot invoke bindings or mutate replacement");
@@ -286,6 +339,7 @@ int main(int argc, char** argv)
 		CheckCompile(samples);
 		CheckExecution(samples);
 		CheckFloatingPoint(samples);
+		CheckLegacyScriptInstanceFormat();
 		CheckEngineBinding(samples);
 	}
 	catch (const std::exception& error)

@@ -60,6 +60,11 @@ namespace
 			diagnostic = {0, "could not initialize engine bindings"};
 			return false;
 		}
+		if (!ExtendScriptVariableBindings(sources, bindings))
+		{
+			diagnostic = {0, "script variable binding IDs collide or use unsupported declarations"};
+			return false;
+		}
 		CompileError error;
 		if (!Compile(sources, bindings, program, error))
 		{

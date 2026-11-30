@@ -1,9 +1,11 @@
 #include "DebugSession.h"
 #include "CppBackend.h"
+#include "EngineBindingSignatures.h"
 #include "wiJobSystem.h"
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <sstream>
 #include <utility>
 
@@ -98,6 +100,7 @@ namespace bitforge::scripting
 	{
 		NativePatch::Toolchain toolchain;
 		BindingSignatures bindings;
+		ScriptVariableDefinitions variable_definitions;
 		DebugMode mode;
 		ProgramIR last_compiled;
 		std::uint64_t generation = 0;
@@ -147,7 +150,14 @@ namespace bitforge::scripting
 			return false;
 
 		ProgramIR ir;
-		if (!Compile(assets, s.bindings, ir, s.error))
+		auto bindings = s.bindings;
+		if (!ExtendScriptVariableBindings(assets, bindings))
+		{
+			s.error.message = "script variable binding IDs collide or use unsupported declarations";
+			Stop();
+			return false;
+		}
+		if (!Compile(assets, bindings, ir, s.error))
 		{
 			Stop();
 			return false;
@@ -159,6 +169,19 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
+		ScriptVariableDefinitions variable_definitions;
+		if (!CollectScriptVariableDefinitions(assets, variable_definitions))
+		{
+			s.error.message = "could not collect validated script variable defaults";
+			Stop();
+			return false;
+		}
+		if (s.generation && variable_definitions != s.variable_definitions)
+		{
+			s.error = {{{}, 0, 0}, "script variable IDs, types, or defaults changed during play"};
+			Stop();
+			return false;
+		}
 		std::set<FunctionId> changed;
 		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
 			return structural_failure({});
@@ -190,7 +213,7 @@ namespace bitforge::scripting
 		}
 		const auto generation = ++s.generation;
 
-		auto verified = VerifiedBytecode::Verify(Encode(ir), s.bindings, s.error);
+		auto verified = VerifiedBytecode::Verify(Encode(ir), bindings, s.error);
 		if (!verified)
 		{
 			Stop();
@@ -213,6 +236,7 @@ namespace bitforge::scripting
 
 		s.Retire();
 		s.last_compiled = std::move(ir);
+		s.variable_definitions = std::move(variable_definitions);
 		if (s.mode != DebugMode::NativeOnly)
 			s.active.store(candidate, std::memory_order_release);
 		if (s.mode == DebugMode::Interpreted)
@@ -318,6 +342,40 @@ namespace bitforge::scripting
 			[](void* context, FunctionId id, NativeHost host) noexcept
 			{
 				return static_cast<DebugSession*>(context)->RunLifecycle(id, {}, host);
+			},
+			[](void* context, Id asset, void* instance) noexcept
+			{
+				auto& session = *static_cast<DebugSession*>(context);
+				if (instance == nullptr)
+					return false;
+				const auto found = session.state->variable_definitions.find(asset);
+				if (found == session.state->variable_definitions.end())
+					return false;
+				auto& component = *static_cast<wi::gameplay::ActorScriptComponent*>(instance);
+				for (const auto& definition : found->second)
+				{
+					wi::gameplay::ActorScriptComponent::VariableType type;
+					switch (definition.type)
+					{
+					case ValueType::Bool:
+						type = wi::gameplay::ActorScriptComponent::VariableType::Bool;
+						break;
+					case ValueType::I32:
+						type = wi::gameplay::ActorScriptComponent::VariableType::I32;
+						break;
+					case ValueType::F32:
+						type = wi::gameplay::ActorScriptComponent::VariableType::F32;
+						break;
+					default:
+						return false;
+					}
+					const uint64_t payload = definition.type == ValueType::Bool ?
+						static_cast<uint64_t>(definition.initial) :
+						static_cast<uint64_t>(std::bit_cast<uint32_t>(definition.initial));
+					if (!component.InitializeVariable(definition.member, type, payload))
+						return false;
+				}
+				return true;
 			}
 		};
 	}

@@ -28,7 +28,10 @@ namespace bitforge::scripting
 		struct Entry
 		{
 			wi::gameplay::ObjectHandle actor;
-			wi::gameplay::ActorScriptComponent script;
+			Id asset = 0;
+			Id start = 0;
+			Id update = 0;
+			Id stop = 0;
 		};
 
 		bool Run(wi::gameplay::ObjectHandle actor, Id asset, Id graph);

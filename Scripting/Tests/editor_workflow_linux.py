@@ -191,7 +191,8 @@ with log.open("w") as output:
             click(657,26)
             see("Playing isolated scene")
             capture("playing.png")
-            drag((520,153),(600,153))
+            # Disconnect the final member_set -> return edge in Boost.bf.
+            drag((486,312),(599,153))
             see("Wire updated")
             click(582,26)
             see("Compile error")

@@ -6,6 +6,7 @@
 #include "wiScene.h"
 
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -102,7 +103,11 @@ namespace
 		const auto actor = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Live scripting actor");
 		Require(actor.IsValid(), "create live actor");
 		runtime.Start();
-		ActorBinding binding{runtime, actor, registry};
+		auto& script_instance = scene.actor_scripts.Create(runtime.Resolve(actor));
+		script_instance.asset = boost.asset;
+		Require(script_instance.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
+			static_cast<uint32_t>(EncodeF32(1.5f))), "initialize live script variables");
+		ActorBinding binding{runtime, actor, registry, &script_instance, boost.asset};
 		const auto interpreted_speed = session.RunLifecycle(read_speed, {}, binding.Host());
 		Require(interpreted_speed.fault == Fault::None && DecodeF32(interpreted_speed.value) == 1.0f,
 			"registered property getter executes in bytecode");
@@ -170,7 +175,13 @@ namespace
 		Require(actor.IsValid(), "create serialized actor");
 		const auto entity = setup.Resolve(actor);
 		Require(setup.TrackActor(entity) == actor, "tracking the same actor reuses its handle");
-		authored.actor_scripts.Create(entity) = {boost.asset, boost.graph, boost.graph, boost.graph};
+		auto& authored_script = authored.actor_scripts.Create(entity);
+		authored_script.asset = boost.asset;
+		authored_script.start = boost.graph;
+		authored_script.update = boost.graph;
+		authored_script.stop = boost.graph;
+		Require(authored_script.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
+			static_cast<uint32_t>(EncodeF32(1.75f))), "initialize serialized script variable");
 		struct TemporaryScene
 		{
 			std::filesystem::path directory;
@@ -193,9 +204,13 @@ namespace
 		Require(reopened.IsOpen(), "reopen actor scene from disk");
 		wi::scene::Scene play;
 		play.Serialize(reopened);
+		uint64_t serialized_value = 0;
 		Require(play.actor_scripts.GetCount() == 1 && play.actor_scripts[0].asset == boost.asset &&
 			play.actor_scripts.GetEntity(0) == play.gameplay_actors.GetEntity(0) &&
-			play.actor_scripts.GetEntity(0) != entity, "archives preserve graph and remap entity references");
+			play.actor_scripts.GetEntity(0) != entity &&
+			play.actor_scripts[0].ReadVariable(350, ActorScriptComponent::VariableType::F32, serialized_value) &&
+			std::bit_cast<float>(static_cast<uint32_t>(serialized_value)) == 1.75f,
+			"archives preserve graph references, stable script variables, and remap entity references");
 		ScriptWorld world(play, registry);
 		play.actor_scripts[0].update = 9999;
 		Require(!world.Start(session.Lifecycle()) && !world.Running() &&
@@ -212,8 +227,12 @@ namespace
 		Require(play.gameplay_actors[0].move_speed == 4.0f && authored.gameplay_actors[0].move_speed == 1.0f,
 			"stop runs once and authored scene is unchanged by play");
 
-		Require(world.Start(session.Lifecycle()) && play.gameplay_actors[0].move_speed == 5.0f,
-			"restart creates a fresh runtime in the play scene");
+		play.actor_scripts[0].variables.clear();
+		uint64_t default_value = 0;
+		Require(world.Start(session.Lifecycle()) && play.gameplay_actors[0].move_speed == 5.0f &&
+			play.actor_scripts[0].ReadVariable(350, ActorScriptComponent::VariableType::F32, default_value) &&
+			std::bit_cast<float>(static_cast<uint32_t>(default_value)) == 1.5f,
+			"restart initializes missing instance values from stable class defaults");
 		actor_source.graphs.at(boost.graph).nodes.at(304).operation = "invalid";
 		Require(!session.ManualCompile(input) && !world.Update(1.0f / 60.0f) && !world.Running() &&
 			play.gameplay_actors[0].move_speed == 5.0f, "compile failure prevents further events in the play scene");
@@ -237,13 +256,18 @@ namespace
 		{
 			std::promise<void> entered;
 			std::shared_future<void> released;
+			bool notified = false;
 		};
 		std::promise<void> release;
-		Gate gate{{}, release.get_future().share()};
+		Gate gate{{}, release.get_future().share(), false};
 		NativeHost host{&gate, [](void* context, BindingId, std::span<const Scalar>, Scalar&) noexcept
 		{
 			auto& gate = *static_cast<Gate*>(context);
-			gate.entered.set_value();
+			if (!gate.notified)
+			{
+				gate.notified = true;
+				gate.entered.set_value();
+			}
 			gate.released.wait();
 			return true;
 		}};

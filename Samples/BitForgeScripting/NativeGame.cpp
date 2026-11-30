@@ -22,7 +22,14 @@ int main()
 	if (!actor)
 		return 1;
 	constexpr FunctionId boost{300, 301};
-	source.actor_scripts.Create(setup.Resolve(actor)) = {boost.asset, boost.graph, boost.graph, boost.graph};
+	auto& attachment = source.actor_scripts.Create(setup.Resolve(actor));
+	attachment.asset = boost.asset;
+	attachment.start = boost.graph;
+	attachment.update = boost.graph;
+	attachment.stop = boost.graph;
+	if (!attachment.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
+		static_cast<uint32_t>(EncodeF32(1.5f))))
+		return 1;
 	wi::Archive archive;
 	archive.SetReadModeAndResetPos(false);
 	source.Serialize(archive);
@@ -38,8 +45,12 @@ int main()
 	const auto play_actor = inspect.TrackActor(play.gameplay_actors.GetEntity(0));
 	if (!play_actor)
 		return 1;
-	ActorBinding actor_binding{inspect, play_actor, registry};
+	auto* instance = play.actor_scripts.GetComponent(play.gameplay_actors.GetEntity(0));
+	ActorBinding actor_binding{inspect, play_actor, registry, instance, boost.asset};
 	const auto script_speed = generated::graph_300_320(actor_binding.Host());
+	const auto member_initial = generated::graph_300_360(actor_binding.Host());
+	const auto member_write = generated::graph_300_380(actor_binding.Host(), 3.25f);
+	const auto member_updated = generated::graph_300_360(actor_binding.Host());
 
 	const auto answer = generated::graph_100_101({});
 	const auto sum = generated::graph_200_201({}, 10);
@@ -58,6 +69,9 @@ int main()
 		float_divide.fault != Fault::None || !std::isinf(DecodeF32(float_divide.value)) ||
 		float_call.fault != Fault::None || DecodeF32(float_call.value) != 2.5f ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
+		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
+		member_write.fault != Fault::None || member_updated.fault != Fault::None ||
+		DecodeF32(member_updated.value) != 3.25f ||
 		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 1 ||
 		play.gameplay_actors[0].move_speed != 4.0f || source.gameplay_actors[0].move_speed != 1.0f)
 		return 1;

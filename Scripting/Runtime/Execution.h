@@ -63,6 +63,49 @@ namespace bitforge::scripting
 		return PropertyAccessorBindingMemberId(property, 2);
 	}
 
+	constexpr Id ScriptVariableBindingTypeId(Id asset) noexcept
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const char character : std::string_view("bitforge.script.variable.type"))
+		{
+			hash ^= static_cast<std::uint8_t>(character);
+			hash *= 1099511628211ull;
+		}
+		for (unsigned shift = 0; shift < 64; shift += 8)
+		{
+			hash ^= static_cast<std::uint8_t>(asset >> shift);
+			hash *= 1099511628211ull;
+		}
+		return hash ? hash : 1;
+	}
+	constexpr Id ScriptVariableAccessorBindingMemberId(Id member, std::uint8_t access, ValueType type) noexcept
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const char character : std::string_view("bitforge.script.variable.accessor"))
+		{
+			hash ^= static_cast<std::uint8_t>(character);
+			hash *= 1099511628211ull;
+		}
+		for (unsigned shift = 0; shift < 64; shift += 8)
+		{
+			hash ^= static_cast<std::uint8_t>(member >> shift);
+			hash *= 1099511628211ull;
+		}
+		hash ^= access;
+		hash *= 1099511628211ull;
+		hash ^= static_cast<std::uint8_t>(type);
+		hash *= 1099511628211ull;
+		return hash ? hash : 1;
+	}
+	constexpr Id ScriptVariableReadBindingMemberId(Id member, ValueType type) noexcept
+	{
+		return ScriptVariableAccessorBindingMemberId(member, 1, type);
+	}
+	constexpr Id ScriptVariableWriteBindingMemberId(Id member, ValueType type) noexcept
+	{
+		return ScriptVariableAccessorBindingMemberId(member, 2, type);
+	}
+
 	enum class Fault
 	{
 		None, InvalidEntry, InvalidArguments, InstructionLimit, StackLimit, Arithmetic, Native, Runtime
@@ -88,5 +131,7 @@ namespace bitforge::scripting
 		void* context = nullptr;
 		bool (*contains)(void*, FunctionId) noexcept = nullptr;
 		RunResult (*invoke)(void*, FunctionId, NativeHost) noexcept = nullptr;
+		// Optional class-default initializer for a scene-owned actor-script instance.
+		bool (*initialize)(void*, Id, void*) noexcept = nullptr;
 	};
 }

@@ -60,6 +60,19 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
+		enum class VariableType : uint8_t { Bool, I32, F32 };
+		struct Variable
+		{
+			uint64_t id = 0;
+			VariableType type = VariableType::I32;
+			uint64_t value = 0; // canonical bool or the low 32 bits of i32/f32 payloads
+		};
+		wi::vector<Variable> variables;
+
+		// Values are keyed by stable source-member ID. Mutations are scene-thread-only.
+		bool InitializeVariable(uint64_t id, VariableType type, uint64_t value);
+		bool ReadVariable(uint64_t id, VariableType type, uint64_t& value) const;
+		bool WriteVariable(uint64_t id, VariableType type, uint64_t value);
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
 	};
