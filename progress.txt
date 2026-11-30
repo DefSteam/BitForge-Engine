@@ -5,8 +5,8 @@ Updated: 2026-11-29. Active objective: complete `instructions.txt`; preserve all
 ## Repository state
 
 - Branch `master` tracks `origin/master`; `origin` is `git@github.com:DefSteam/BitForge-Engine.git` (BitForge fork) and `upstream` is Wicked Engine. No remote changes made.
-- Prior foundation commit: `873d960 Prepare BitForge Engine foundation`. Final task checkpoint: `4d6203f Finalize Linux foundation validation and build options`, pushed successfully to verified `origin/master` (full hash `4d6203f9ae152b0be4235afa199eaa1a191a0b8e`). The committed work covers branding, C++20/CMake, gameplay handles/registration, tests, README/architecture notes, final validation record and this tracker.
-- At resume, preserved worktree changes: `CMakeLists.txt`, `Samples/Tests/CMakeLists.txt`, and `Content/Documentation/BitForge-Foundation.md`; untracked `AGENTS.md`, `instructions.txt`, and ignored build/log artifacts are also present. Do not discard or sweep these into commits without review.
+- Prior foundation commit: `873d960 Prepare BitForge Engine foundation`. Final checkpoints: `4d6203f Finalize Linux foundation validation and build options` and `61f69a2 Record completed foundation audit`; both pushed successfully to verified `origin/master` (latest full hash `61f69a2`). The committed work covers branding, C++20/CMake, gameplay handles/registration, tests, README/architecture notes, final validation record and this tracker.
+- At resume, preserved worktree changes: `CMakeLists.txt`, `Samples/Tests/CMakeLists.txt`, and `Content/Documentation/BitForge-Foundation.md`; untracked `instructions.txt` and ignored build/log artifacts are also present. Do not discard or sweep these into commits without review.
 - This progress file is newly created per the task instructions. No earlier progress file existed.
 
 ## Milestones
@@ -17,9 +17,9 @@ Updated: 2026-11-29. Active objective: complete `instructions.txt`; preserve all
 | BitForge rebranding, upstream attribution, license preservation | completed | README/application/editor/build branding and neutral icon assets are in HEAD; upstream MIT license and third-party notices remain. |
 | Linux C++20 build foundation and SDL3/SDL2 options | completed, current diff reviewed | CMake sets C++20 and SDL3 default with SDL2 fallback. Existing records show SDL3/SDL2, Debug, Release, IPO and shared builds. Reviewed PIC default and sanitizer option changes; `git diff --check` passed. |
 | Gameplay object handles, lifecycle, native registration | completed | `wiGameplay.h/.cpp`, Scene component integration and `GameplayFoundationTest`; direct test executables passed in RelWithDebInfo, Debug ASan+UBSan, Release and SDL2 build directories. |
-| Architecture, coordinate/precision, scripting boundary docs | completed, current diff pending review | `Content/Documentation/BitForge-Foundation.md`; reports current RH/Z-up/cm/double target mismatch and defers conversion. |
+| Architecture, coordinate/precision, scripting boundary docs | completed | `Content/Documentation/BitForge-Foundation.md`; reports current RH/Z-up/cm/double target mismatch and defers conversion. |
 | Final test/build/regression evidence | completed with limitation | Foundation document records Linux builds and editor/Vulkan scene/input/Lua, physics Lua and OBJ importer smoke checks. Re-ran all four available configuration pairs of focused test binaries; all passed. A fresh incremental CMake build could not be started because `cmake` is absent from this turn's PATH; no new build claim is made. No matched frame-time/memory benchmark; non-Linux targets untested. |
-| Meaningful commits and push | pending | Review diffs, commit only task changes (not unrelated/pre-existing user files), push only to verified BitForge origin if safe. |
+| Meaningful commits and push | completed | Checkpoints `4d6203f` and `61f69a2` pushed to verified `origin/master`; no push to upstream. |
 | Final completion audit and clean state | completed with preserved input | All task changes are committed and pushed. Worktree is clean except for untracked user-provided `instructions.txt` (preserved) and ignored pre-existing `Build/` and `log.txt`. |
 
 ## Recorded verification and limits
