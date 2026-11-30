@@ -36,7 +36,7 @@ namespace
 
 	void TestSource(const std::filesystem::path& samples)
 	{
-		const auto expected = ReadFile(samples / "Answer.bf");
+		const auto expected = ReadFile(samples / "Source" / "Answer.bf");
 		std::istringstream input(expected);
 		Diagnostic diagnostic;
 		Source source;
@@ -59,7 +59,7 @@ namespace
 		Require(Canonical(source) == expected, "record order normalizes");
 		Require(SemanticFingerprint(source) == first_hash, "formatting does not alter fingerprint");
 
-		std::istringstream positions(ReadFile(samples / "Answer.bflayout"));
+		std::istringstream positions(ReadFile(samples / "Source" / "Answer.bflayout"));
 		Layout layout;
 		Require(ReadLayout(positions, layout, diagnostic) && CheckLayout(source, layout, diagnostic), "layout");
 		layout.nodes.at(101).at(102).x = -1280;
@@ -128,7 +128,7 @@ namespace
 		WriteProject(output, project);
 		Require(output.str() == text, "project golden output");
 
-		project.source_roots.emplace_back("./.");
+		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
 		std::filesystem::path problem;
 		Require(LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 1 &&

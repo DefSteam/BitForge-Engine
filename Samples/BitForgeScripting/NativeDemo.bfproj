@@ -1,0 +1,5 @@
+bitforge-project 1
+name "BitForge native scripting example"
+source-root "Source"
+source-root "ControlFlow"
+source-root "Actor"

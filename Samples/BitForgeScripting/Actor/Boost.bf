@@ -1,0 +1,22 @@
+bitforge-source 2
+asset 300 class "Speed Boost"
+graph 301 function "BoostActor"
+  node 302 "entry"
+    pin 303 exec-out "then" "" ""
+    endpin
+  endnode
+  node 304 "native"
+    meta "member" "1159628644098354033"
+    meta "type" "15242933076416261847"
+    pin 305 exec-in "in" "" ""
+    endpin
+    pin 306 exec-out "then" "" ""
+    endpin
+  endnode
+  node 307 "return"
+    pin 308 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 303 305
+  edge 306 308
+endgraph

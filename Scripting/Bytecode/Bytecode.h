@@ -1,0 +1,61 @@
+#pragma once
+
+#include "Compiler.h"
+
+namespace bitforge::scripting
+{
+	enum class Opcode : std::uint8_t
+	{
+		I32Constant, BoolConstant, LoadLocal, StoreLocal,
+		I32Add, I32Subtract, I32Multiply, I32Divide, I32Equal, I32Less,
+		Call, Native, Jump, Branch, Return
+	};
+
+	struct BytecodeOp
+	{
+		Opcode opcode;
+		Slot x = NoSlot;
+		Slot y = NoSlot;
+		Slot z = NoSlot;
+		Scalar immediate = 0;
+		FunctionId callee;
+		BindingId binding;
+		std::vector<Slot> arguments;
+	};
+
+	struct BytecodeFunction
+	{
+		Signature signature;
+		std::vector<ValueType> registers;
+		std::vector<LocalSlot> locals;
+		std::vector<Slot> blocks;
+		std::vector<BytecodeOp> code;
+		std::vector<SourceLocation> source;
+	};
+
+	using Bytecode = std::map<FunctionId, BytecodeFunction>;
+
+	Bytecode Encode(const ProgramIR& program);
+
+	class VerifiedBytecode
+	{
+	public:
+		static std::optional<VerifiedBytecode> Verify(Bytecode program, const BindingSignatures& bindings,
+			CompileError& error);
+		const Bytecode& Functions() const { return program; }
+
+	private:
+		explicit VerifiedBytecode(Bytecode program) : program(std::move(program)) {}
+		Bytecode program;
+	};
+
+	struct Limits
+	{
+		std::size_t instructions = 1000000;
+		std::size_t frames = 256;
+		std::size_t live_slots = 1024 * 1024;
+	};
+
+	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments = {},
+		NativeHost host = {}, Limits limits = {});
+}

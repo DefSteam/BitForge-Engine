@@ -1,0 +1,82 @@
+#pragma once
+
+#include "GraphSource.h"
+#include "Execution.h"
+
+#include <iosfwd>
+#include <optional>
+#include <span>
+
+namespace bitforge::scripting
+{
+	struct CompileError
+	{
+		SourceLocation location;
+		std::string message;
+	};
+
+	struct Signature
+	{
+		std::vector<ValueType> parameters;
+		ValueType result = ValueType::Void;
+		bool operator==(const Signature&) const = default;
+	};
+
+	// Signatures come from the host registration snapshot. The VM's adapter
+	// must match this snapshot before calls can reach engine code.
+	using BindingSignatures = std::map<BindingId, Signature>;
+
+	struct Instruction
+	{
+		enum class Kind { Constant, LoadLocal, StoreLocal, Binary, Call, Native } kind;
+		SourceLocation source;
+		Slot destination = NoSlot;
+		Slot a = NoSlot;
+		Slot b = NoSlot;
+		Scalar constant = 0;
+		Binary binary = Binary::Add;
+		FunctionId callee;
+		BindingId binding;
+		std::vector<Slot> arguments;
+	};
+
+	struct Terminator
+	{
+		enum class Kind { Jump, Branch, Return } kind;
+		SourceLocation source;
+		Slot value = NoSlot;
+		Slot first = NoSlot;
+		Slot second = NoSlot;
+	};
+
+	struct BasicBlock
+	{
+		std::vector<Instruction> instructions;
+		Terminator end{};
+	};
+
+	struct LocalSlot
+	{
+		ValueType type;
+		Scalar initial;
+	};
+
+	struct FunctionIR
+	{
+		Signature signature;
+		std::vector<ValueType> registers;
+		std::vector<LocalSlot> locals;
+		std::vector<BasicBlock> blocks; // block 0 is entry
+	};
+
+	struct ProgramIR
+	{
+		std::map<FunctionId, FunctionIR> functions;
+	};
+
+	// Source models can also come from unsaved editor transactions. Validation
+	// therefore checks referenced pins and types independently of the reader.
+	bool Compile(std::span<const Source* const> assets, const BindingSignatures& bindings,
+		ProgramIR& output, CompileError& error);
+	void WriteIR(std::ostream& output, const ProgramIR& program);
+}

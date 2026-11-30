@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SourceId.h"
+
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -10,7 +12,6 @@
 
 namespace bitforge::scripting
 {
-	using Id = std::uint64_t;
 	inline constexpr std::size_t MaxSourceBytes = 32 * 1024 * 1024;
 
 	enum class AssetKind { Class, Library };

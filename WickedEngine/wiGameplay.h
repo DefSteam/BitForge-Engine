@@ -127,6 +127,8 @@ namespace wi::gameplay
 		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
 		bool WriteFloat(ObjectHandle handle, MemberId property, float value);
 		bool Invoke(ObjectHandle handle, MemberId function);
+		// A binding resolves against its registered receiver type before dispatch.
+		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);
 
 		void Start();
 		void Update(float dt);

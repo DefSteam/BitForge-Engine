@@ -253,10 +253,17 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, MemberId function)
 	{
+		return Invoke(handle, 0, function);
+	}
+
+	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function)
+	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		if (expected_type != 0 && actor->type_id != expected_type)
+			return false;
 		const FunctionDescriptor* descriptor = registry->FindFunction(actor->type_id, function);
 		const TypeDescriptor* type = registry->FindType(actor->type_id);
 		return descriptor != nullptr && type != nullptr && type->get_component(*scene, entity) != nullptr

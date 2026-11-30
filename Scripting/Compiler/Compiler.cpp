@@ -1,0 +1,737 @@
+#include "Compiler.h"
+
+#include <charconv>
+#include <ostream>
+#include <set>
+#include <string_view>
+#include <utility>
+
+namespace bitforge::scripting
+{
+	namespace
+	{
+		// Explicit compile budgets bound both stack depth and expansion when
+		// lowering pure expressions into multiple execution blocks.
+		constexpr std::size_t max_expression_depth = 256;
+		constexpr std::size_t max_registers = 65536;
+
+		template<class T>
+		bool ParseInteger(std::string_view text, T& value)
+		{
+			if (text.empty())
+				return false;
+			const auto end = text.data() + text.size();
+			const auto result = std::from_chars(text.data(), end, value);
+			return result.ec == std::errc{} && result.ptr == end;
+		}
+
+		std::optional<ValueType> ParseType(std::string_view type)
+		{
+			if (type == "i32")
+				return ValueType::I32;
+			if (type == "bool")
+				return ValueType::Bool;
+			return std::nullopt;
+		}
+
+		bool Literal(ValueType type, std::string_view text, Scalar& value)
+		{
+			if (type == ValueType::I32)
+				return ParseInteger(text, value);
+			if (type != ValueType::Bool || (text != "true" && text != "false"))
+				return false;
+			value = text == "true" ? 1 : 0;
+			return true;
+		}
+
+		std::string_view TypeName(ValueType type)
+		{
+			switch (type)
+			{
+			case ValueType::I32: return "i32";
+			case ValueType::Bool: return "bool";
+			case ValueType::Void: return "void";
+			}
+			return "?";
+		}
+
+		std::string_view BinaryName(Binary op)
+		{
+			switch (op)
+			{
+			case Binary::Add: return "add";
+			case Binary::Subtract: return "subtract";
+			case Binary::Multiply: return "multiply";
+			case Binary::Divide: return "divide";
+			case Binary::Equal: return "equal";
+			case Binary::Less: return "less";
+			}
+			return "?";
+		}
+
+		std::optional<Binary> ParseBinary(std::string_view op)
+		{
+			for (auto value : {Binary::Add, Binary::Subtract, Binary::Multiply, Binary::Divide, Binary::Equal, Binary::Less})
+			{
+				if (op == BinaryName(value))
+					return value;
+			}
+			return std::nullopt;
+		}
+
+		bool IsExecution(PinKind kind) { return kind == PinKind::ExecIn || kind == PinKind::ExecOut; }
+		bool IsOutput(PinKind kind) { return kind == PinKind::ExecOut || kind == PinKind::DataOut; }
+
+		struct PinView
+		{
+			Id id = 0;
+			Id node = 0;
+			const Pin* pin = nullptr;
+			ValueType type = ValueType::Void;
+		};
+
+		struct SemanticNode
+		{
+			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native } kind;
+			std::vector<PinView> inputs;
+			std::vector<PinView> branches;
+			Binary binary = Binary::Add;
+			Slot local = NoSlot;
+			FunctionId callee;
+			BindingId binding;
+		};
+
+		struct Function
+		{
+			const Graph* graph = nullptr;
+			Id entry = 0;
+			Signature signature;
+			std::map<Id, Slot> parameters;
+			std::map<Id, PinView> pins;
+			std::map<Id, SemanticNode> nodes;
+			std::map<Id, Slot> locals;
+			std::vector<LocalSlot> initial;
+			std::map<Id, PinView> links; // data input -> source, exec output -> destination
+		};
+
+		class Compiler
+		{
+		public:
+			explicit Compiler(const BindingSignatures& bindings, CompileError& error)
+				: bindings(bindings), error(error) {}
+			bool Build(std::span<const Source* const> assets, ProgramIR& output);
+
+		private:
+			bool Fail(std::string message, Id node = 0, Id pin = 0)
+			{
+				error = {{current, node, pin}, std::move(message)};
+				return false;
+			}
+
+			bool Index(Function& fn);
+			bool Resolve(Function& fn);
+			bool Lower(const Function& fn, FunctionIR& output);
+			bool Expression(const Function& fn, FunctionIR& output, BasicBlock& block,
+				const PinView& input, Slot& value, std::map<Id, Slot>& reuse, std::set<Id>& active);
+			bool ValidateData(const Function& fn);
+			const BindingSignatures& bindings;
+			CompileError& error;
+			FunctionId current;
+			std::map<FunctionId, Function> functions;
+		};
+
+		// Input and output pins have independent name spaces. Using pin IDs for
+		// graph edges keeps these names free to encode the builtin port contract.
+		class Ports
+		{
+		public:
+			Ports(Id node, const Node& record, const std::map<Id, PinView>& views) : node(node)
+			{
+				for (const auto& [id, pin] : record.pins)
+					pins.emplace(std::make_pair(pin.kind, std::string_view(pin.name)), views.at(id));
+				total = record.pins.size();
+			}
+
+			PinView Take(PinKind kind, std::string_view name)
+			{
+				const auto found = pins.find({kind, name});
+				if (found == pins.end())
+					return {0, node, nullptr, ValueType::Void};
+				const auto result = found->second;
+				pins.erase(found);
+				++consumed;
+				return result;
+			}
+
+			bool Done() const { return total == consumed; }
+
+		private:
+			Id node;
+			std::size_t total = 0;
+			std::size_t consumed = 0;
+			std::map<std::pair<PinKind, std::string_view>, PinView> pins;
+		};
+
+		Id Reference(const Node& node, const char* key)
+		{
+			const auto found = node.metadata.find(key);
+			Id result = 0;
+			// from_chars can update its result for a valid prefix. Reject it.
+			if (found == node.metadata.end() || !ParseInteger(found->second, result))
+				return 0;
+			return result;
+		}
+
+		bool Compiler::Index(Function& fn)
+		{
+			std::map<Slot, PinView> parameters;
+			bool has_return = false;
+			for (const auto& [node_id, node] : fn.graph->nodes)
+			{
+				if (node_id == 0)
+					return Fail("invalid node ID");
+				if (node.operation == "entry")
+				{
+					if (fn.entry)
+						return Fail("function contains multiple entry nodes", node_id);
+					fn.entry = node_id;
+				}
+
+				for (const auto& [pin_id, pin] : node.pins)
+				{
+					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParseType(pin.type);
+					if (!type)
+						return Fail("unsupported pin type: " + pin.type, node_id, pin_id);
+					if ((IsExecution(pin.kind) && !pin.type.empty()) ||
+						(pin.kind != PinKind::DataIn && !pin.default_value.empty()))
+						return Fail("invalid type or default on pin", node_id, pin_id);
+					const PinView view{pin_id, node_id, &pin, *type};
+					if (!pin_id || !fn.pins.emplace(pin_id, view).second)
+						return Fail("invalid or duplicate pin ID", node_id, pin_id);
+					if (node.operation == "entry" && pin.kind == PinKind::DataOut)
+					{
+						Slot index;
+						const auto position = pin.metadata.find("index");
+						if (position == pin.metadata.end() || !ParseInteger(position->second, index) ||
+							!parameters.emplace(index, view).second)
+							return Fail("parameter requires a unique zero-based index", node_id, pin_id);
+					}
+				}
+				if (node.operation == "return")
+				{
+					Ports ports(node_id, node, fn.pins);
+					const auto value = ports.Take(PinKind::DataIn, "value");
+					if (has_return && value.type != fn.signature.result)
+						return Fail("all return nodes must agree on the return type", node_id, value.id);
+					fn.signature.result = value.type;
+					has_return = true;
+				}
+				else if (node.operation == "local")
+				{
+					Ports ports(node_id, node, fn.pins);
+					const auto initial = ports.Take(PinKind::DataIn, "initial");
+					const auto value = ports.Take(PinKind::DataOut, "value");
+					Scalar literal = 0;
+					if (!initial.pin || !value.pin || initial.type != value.type ||
+						!Literal(initial.type, initial.pin->default_value, literal) || !ports.Done())
+						return Fail("local requires a typed initial literal and matching value output", node_id);
+					if (fn.initial.size() >= max_registers)
+						return Fail("local slot budget exceeded", node_id);
+					fn.locals.emplace(node_id, static_cast<Slot>(fn.initial.size()));
+					fn.initial.push_back({value.type, literal});
+				}
+			}
+			if (!fn.entry || !has_return)
+				return Fail("function requires entry and return nodes");
+
+			if (parameters.size() > max_registers)
+				return Fail("parameter register budget exceeded", fn.entry);
+			for (const auto& [position, pin] : parameters)
+			{
+				if (position != fn.signature.parameters.size())
+					return Fail("parameter indices must be contiguous", pin.node, pin.id);
+				fn.signature.parameters.push_back(pin.type);
+				fn.parameters.emplace(pin.id, position);
+			}
+			for (const auto& edge : fn.graph->edges)
+			{
+				const auto from = fn.pins.find(edge.source);
+				const auto to = fn.pins.find(edge.destination);
+				if (from == fn.pins.end() || to == fn.pins.end() || !IsOutput(from->second.pin->kind) ||
+					IsOutput(to->second.pin->kind) ||
+					IsExecution(from->second.pin->kind) != IsExecution(to->second.pin->kind))
+					return Fail("invalid edge endpoints", to == fn.pins.end() ? 0 : to->second.node, edge.destination);
+				const auto& source = from->second;
+				const auto& destination = to->second;
+				if (source.type != destination.type)
+					return Fail("incompatible data edge types", destination.node, destination.id);
+				if (destination.type != ValueType::Void && fn.locals.contains(destination.node))
+					return Fail("a local initializer requires a literal", destination.node, destination.id);
+				const bool exec = source.type == ValueType::Void;
+				if (!fn.links.emplace(exec ? source.id : destination.id, exec ? destination : source).second)
+					return Fail("multiple links on a single-link pin", destination.node, destination.id);
+			}
+			return true;
+		}
+
+		bool Compiler::Resolve(Function& fn)
+		{
+			using Kind = SemanticNode::Kind;
+			for (const auto& [id, node] : fn.graph->nodes)
+			{
+				Ports ports(id, node, fn.pins);
+				SemanticNode info{};
+				const auto data = [&](std::string_view name, ValueType type)
+				{
+					const auto pin = ports.Take(PinKind::DataIn, name);
+					if (!pin.pin || pin.type != type)
+						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
+					if (!fn.links.contains(pin.id))
+					{
+						Scalar literal;
+						if (!Literal(pin.type, pin.pin->default_value, literal))
+							return Fail("missing input or invalid default literal", id, pin.id);
+					}
+					info.inputs.push_back(pin);
+					return true;
+				};
+				const auto output = [&](std::string_view name, ValueType type)
+				{
+					const auto pin = ports.Take(PinKind::DataOut, name);
+					return (pin.pin && pin.type == type) || Fail("invalid data output " + std::string(name), id, pin.id);
+				};
+				const auto next = [&](std::string_view name)
+				{
+					const auto pin = ports.Take(PinKind::ExecOut, name);
+					if (!pin.pin || !fn.links.contains(pin.id))
+						return Fail("missing execution successor " + std::string(name), id, pin.id);
+					info.branches.push_back(fn.links.at(pin.id));
+					return true;
+				};
+				const auto incoming = [&]()
+				{
+					if (!ports.Take(PinKind::ExecIn, "in").pin)
+						return Fail("expected execution input in", id);
+					return true;
+				};
+				const auto local = [&](const char* key, ValueType type)
+				{
+					const auto found = fn.locals.find(Reference(node, key));
+					if (found == fn.locals.end() || fn.initial[found->second].type != type)
+						return Fail("missing local reference or incompatible local type", id);
+					info.local = found->second;
+					return true;
+				};
+				const auto arguments = [&](const Signature& signature)
+				{
+					for (std::size_t i = 0; i < signature.parameters.size(); ++i)
+						if (!data("arg" + std::to_string(i), signature.parameters[i]))
+							return false;
+					return signature.result == ValueType::Void || local("result", signature.result);
+				};
+
+				const auto& op = node.operation;
+				if (op == "entry")
+				{
+					info.kind = Kind::Entry;
+					for (const auto& [pin_id, pin] : node.pins)
+						if (pin.kind == PinKind::DataOut)
+							ports.Take(pin.kind, pin.name);
+					if (!next("then"))
+						return false;
+				}
+				else if (op == "local")
+				{
+					info.kind = Kind::Local;
+					info.local = fn.locals.at(id);
+					ports.Take(PinKind::DataIn, "initial");
+					ports.Take(PinKind::DataOut, "value");
+				}
+				else if (op == "store")
+				{
+					info.kind = Kind::Store;
+					const auto found = fn.locals.find(Reference(node, "local"));
+					if (found == fn.locals.end())
+						return Fail("unknown store destination local", id);
+					info.local = found->second;
+					if (!incoming() || !data("value", fn.initial[info.local].type) || !next("then"))
+						return false;
+				}
+				else if (op == "branch")
+				{
+					info.kind = Kind::Branch;
+					if (!incoming() || !data("condition", ValueType::Bool) || !next("true") || !next("false"))
+						return false;
+				}
+				else if (op == "return")
+				{
+					info.kind = Kind::Return;
+					if (!incoming() || (fn.signature.result != ValueType::Void && !data("value", fn.signature.result)))
+						return false;
+				}
+				else if (op == "call")
+				{
+					info.kind = Kind::Call;
+					const auto asset = Reference(node, "asset");
+					info.callee = {node.metadata.contains("asset") ? asset : current.asset, Reference(node, "graph")};
+					const auto target = functions.find(info.callee);
+					if (target == functions.end())
+						return Fail("unresolved function call", id);
+					if (!incoming() || !arguments(target->second.signature) || !next("then"))
+						return false;
+				}
+				else if (op == "native")
+				{
+					info.kind = Kind::Native;
+					info.binding = {Reference(node, "type"), Reference(node, "member")};
+					const auto target = bindings.find(info.binding);
+					if (target == bindings.end())
+						return Fail("unregistered native binding", id);
+					if (!incoming() || !arguments(target->second) || !next("then"))
+						return false;
+				}
+				else if (const auto binary = ParseBinary(op))
+				{
+					info.kind = Kind::Binary;
+					info.binary = *binary;
+					const auto type = *binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : ValueType::I32;
+					if (!data("left", ValueType::I32) || !data("right", ValueType::I32) || !output("value", type))
+						return false;
+				}
+				else
+					return Fail("unsupported node operation: " + op, id);
+
+				if (!ports.Done())
+					return Fail("unexpected or duplicate pin name", id);
+				fn.nodes.emplace(id, std::move(info));
+			}
+			return ValidateData(fn);
+		}
+
+		bool Compiler::ValidateData(const Function& fn)
+		{
+			// Iterative depth-first traversal also checks disconnected pure
+			// nodes, so dead graph fragments cannot conceal cycles.
+			struct Visit { Id node; std::size_t next; };
+			std::set<Id> done;
+			std::set<Id> active;
+			std::vector<Visit> pending;
+			for (const auto& [id, node] : fn.nodes)
+			{
+				if (node.kind != SemanticNode::Kind::Binary || done.contains(id))
+					continue;
+				pending.push_back({id, 0});
+				active.insert(id);
+				while (!pending.empty())
+				{
+					auto& visit = pending.back();
+					const auto& inputs = fn.nodes.at(visit.node).inputs;
+					if (visit.next == inputs.size())
+					{
+						active.erase(visit.node);
+						done.insert(visit.node);
+						pending.pop_back();
+						continue;
+					}
+					const auto& port = inputs[visit.next++];
+					const auto edge = fn.links.find(port.id);
+					if (edge == fn.links.end())
+						continue;
+					const Id dependency = edge->second.node;
+					if (active.contains(dependency))
+						return Fail("data dependency cycle", port.node, port.id);
+					if (fn.nodes.at(dependency).kind == SemanticNode::Kind::Binary && !done.contains(dependency))
+					{
+						active.insert(dependency);
+						pending.push_back({dependency, 0});
+					}
+				}
+			}
+			return true;
+		}
+
+		bool Compiler::Expression(const Function& fn, FunctionIR& output, BasicBlock& block,
+			const PinView& input, Slot& value, std::map<Id, Slot>& reuse, std::set<Id>& active)
+		{
+			using Kind = SemanticNode::Kind;
+			const auto edge = fn.links.find(input.id);
+			const auto origin = edge == fn.links.end() ? input : edge->second;
+			if (const auto cached = reuse.find(origin.id); cached != reuse.end())
+			{
+				value = cached->second;
+				return true;
+			}
+			Instruction step{};
+			step.source = {current, origin.node, origin.id};
+			if (edge == fn.links.end())
+			{
+				step.kind = Instruction::Kind::Constant;
+				if (!Literal(input.type, input.pin->default_value, step.constant))
+					return Fail("invalid default value", input.node, input.id);
+			}
+			else
+			{
+				const auto& node = fn.nodes.at(origin.node);
+				if (node.kind == Kind::Entry)
+				{
+					value = fn.parameters.at(origin.id);
+					return true;
+				}
+				if (node.kind == Kind::Local)
+				{
+					step.kind = Instruction::Kind::LoadLocal;
+					step.a = node.local;
+				}
+				else if (node.kind == Kind::Binary)
+				{
+					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
+						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
+					step.kind = Instruction::Kind::Binary;
+					step.binary = node.binary;
+					if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
+						!Expression(fn, output, block, node.inputs[1], step.b, reuse, active))
+						return false;
+					active.erase(origin.id);
+				}
+				else
+					return Fail("invalid data producer", origin.node, origin.id);
+			}
+			if (step.kind == Instruction::Kind::Binary)
+			{
+				// Fold only known values and retain operations that can fail.
+				// Fault timing and source location remain observable.
+				const auto defining_constant = [&](Slot slot) -> std::optional<Scalar>
+				{
+					const auto base = output.registers.size() - block.instructions.size();
+					if (slot < base)
+						return std::nullopt;
+					const auto& definition = block.instructions[slot - base];
+					return definition.kind == Instruction::Kind::Constant ?
+						std::optional<Scalar>{definition.constant} : std::nullopt;
+				};
+				const auto left = defining_constant(step.a);
+				const auto right = defining_constant(step.b);
+				if (left && right)
+				{
+					Scalar folded = 0;
+					bool valid = true;
+					switch (step.binary)
+					{
+					case Binary::Equal: folded = *left == *right; break;
+					case Binary::Less: folded = *left < *right; break;
+					default: valid = IntegerArithmetic(step.binary, *left, *right, folded); break;
+					}
+					if (valid)
+					{
+						step.kind = Instruction::Kind::Constant;
+						step.constant = folded;
+						step.a = step.b = NoSlot;
+					}
+				}
+			}
+			if (output.registers.size() >= max_registers)
+				return Fail("register budget exceeded", origin.node, origin.id);
+			value = static_cast<Slot>(output.registers.size());
+			step.destination = value;
+			output.registers.push_back(input.type);
+			reuse.emplace(origin.id, value);
+			block.instructions.push_back(std::move(step));
+			return true;
+		}
+
+		bool Compiler::Lower(const Function& fn, FunctionIR& output)
+		{
+			using Kind = SemanticNode::Kind;
+			output.signature = fn.signature;
+			output.registers = fn.signature.parameters;
+			output.locals = fn.initial;
+			std::vector<Id> worklist{fn.entry};
+			std::map<Id, Slot> ids{{fn.entry, 0}};
+			for (std::size_t i = 0; i < worklist.size(); ++i)
+			{
+				const auto id = worklist[i];
+				const auto& node = fn.nodes.at(id);
+				BasicBlock block;
+				block.end.source = {current, id, 0};
+				std::map<Id, Slot> reuse;
+				std::set<Id> active;
+				std::vector<Slot> values;
+				for (const auto& input : node.inputs)
+				{
+					Slot value;
+					if (!Expression(fn, output, block, input, value, reuse, active))
+						return false;
+					values.push_back(value);
+				}
+				const auto successor = [&](std::size_t port)
+				{
+					const auto target = node.branches[port].node;
+					const auto [item, inserted] = ids.try_emplace(target, static_cast<Slot>(ids.size()));
+					if (inserted)
+						worklist.push_back(target);
+					return item->second;
+				};
+
+				if (node.kind == Kind::Store)
+				{
+					Instruction store{};
+					store.kind = Instruction::Kind::StoreLocal;
+					store.source = {current, id, node.inputs.front().id};
+					store.destination = node.local;
+					store.a = values.front();
+					block.instructions.push_back(std::move(store));
+				}
+				else if (node.kind == Kind::Call || node.kind == Kind::Native)
+				{
+					Instruction call{};
+					call.kind = node.kind == Kind::Call ? Instruction::Kind::Call : Instruction::Kind::Native;
+					call.source = {current, id, 0};
+					call.destination = node.local; // Calls commit the result to a local on success.
+					call.callee = node.callee;
+					call.binding = node.binding;
+					call.arguments = std::move(values);
+					block.instructions.push_back(std::move(call));
+				}
+
+				if (node.kind == Kind::Return)
+				{
+					block.end.kind = Terminator::Kind::Return;
+					block.end.value = values.empty() ? NoSlot : values.front();
+				}
+				else if (node.kind == Kind::Branch)
+				{
+					block.end.kind = Terminator::Kind::Branch;
+					block.end.value = values.front();
+					block.end.first = successor(0);
+					block.end.second = successor(1);
+				}
+				else
+				{
+					block.end.kind = Terminator::Kind::Jump;
+					block.end.first = successor(0);
+				}
+				output.blocks.push_back(std::move(block));
+			}
+			bool reachable_return = false;
+			for (const auto& [id, node] : fn.nodes)
+			{
+				if (node.kind == Kind::Binary || node.kind == Kind::Local)
+					continue;
+				if (!ids.contains(id))
+					return Fail("unreachable execution node", id);
+				reachable_return |= node.kind == Kind::Return;
+			}
+			return reachable_return || Fail("no reachable return");
+		}
+
+		bool Compiler::Build(std::span<const Source* const> assets, ProgramIR& output)
+		{
+			std::set<Id> asset_ids;
+			for (const auto* asset : assets)
+			{
+				current = {asset ? asset->id : 0, 0};
+				if (!asset || !asset->id || !asset_ids.insert(asset->id).second)
+					return Fail("invalid or duplicate source asset");
+				if (!asset->members.empty())
+					return Fail("class and library members are not supported by this compiler slice");
+				std::set<Id> ids{asset->id};
+				for (const auto& [id, graph] : asset->graphs)
+				{
+					current.graph = id;
+					if (id == 0 || !ids.insert(id).second || graph.kind != GraphKind::Function)
+						return Fail("expected a function graph with a unique ID");
+					for (const auto& [node_id, node] : graph.nodes)
+					{
+						if (node_id == 0 || !ids.insert(node_id).second)
+							return Fail("invalid or duplicate node ID", node_id);
+						for (const auto& [pin_id, pin] : node.pins)
+							if (pin_id == 0 || !ids.insert(pin_id).second)
+								return Fail("invalid or duplicate pin ID", node_id, pin_id);
+					}
+					auto& fn = functions[current];
+					fn.graph = &graph;
+					if (!Index(fn))
+						return false;
+				}
+			}
+			ProgramIR program;
+			for (auto& [id, function] : functions)
+			{
+				current = id;
+				if (!Resolve(function) || !Lower(function, program.functions[id]))
+					return false;
+			}
+			output = std::move(program);
+			return true;
+		}
+	}
+
+	bool Compile(std::span<const Source* const> assets, const BindingSignatures& bindings,
+		ProgramIR& output, CompileError& error)
+	{
+		error = {};
+		return Compiler(bindings, error).Build(assets, output);
+	}
+
+	void WriteIR(std::ostream& output, const ProgramIR& program)
+	{
+		for (const auto& [id, fn] : program.functions)
+		{
+			output << "function " << id.asset << '/' << id.graph << '(';
+			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
+				output << (i == 0 ? "" : ", ") << TypeName(fn.signature.parameters[i]);
+			output << ") -> " << TypeName(fn.signature.result) << '\n';
+			for (std::size_t i = 0; i < fn.locals.size(); ++i)
+				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = " << fn.locals[i].initial << '\n';
+			for (std::size_t i = 0; i < fn.blocks.size(); ++i)
+			{
+				const auto& block = fn.blocks[i];
+				output << "  block " << i << '\n';
+				for (const auto& step : block.instructions)
+				{
+					output << "    ";
+					switch (step.kind)
+					{
+					case Instruction::Kind::Constant:
+						output << '%' << step.destination << " = const " << TypeName(fn.registers[step.destination]) << ' ' << step.constant;
+						break;
+					case Instruction::Kind::LoadLocal:
+						output << '%' << step.destination << " = load local " << step.a;
+						break;
+					case Instruction::Kind::StoreLocal:
+						output << "store %" << step.a << " -> local " << step.destination;
+						break;
+					case Instruction::Kind::Binary:
+						output << '%' << step.destination << " = " << BinaryName(step.binary) << " %" << step.a << " %" << step.b;
+						break;
+					case Instruction::Kind::Call:
+					case Instruction::Kind::Native:
+						if (step.kind == Instruction::Kind::Call)
+							output << "call " << step.callee.asset << '/' << step.callee.graph;
+						else
+							output << "native " << step.binding.type << '/' << step.binding.member;
+						for (const auto arg : step.arguments)
+							output << " %" << arg;
+						if (step.destination != NoSlot)
+							output << " -> local " << step.destination;
+						break;
+					}
+					output << " @" << step.source.node << '/' << step.source.pin << '\n';
+				}
+				output << "    ";
+				const auto& end = block.end;
+				switch (end.kind)
+				{
+				case Terminator::Kind::Jump: output << "jump " << end.first; break;
+				case Terminator::Kind::Branch: output << "branch %" << end.value << ' ' << end.first << ' ' << end.second; break;
+				case Terminator::Kind::Return:
+					output << "return";
+					if (end.value != NoSlot)
+						output << " %" << end.value;
+					break;
+				}
+				output << " @" << end.source.node << '\n';
+			}
+		}
+	}
+}

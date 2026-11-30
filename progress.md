@@ -46,9 +46,9 @@ The Phase 3 instructions supersede the earlier foundation-only scope after commi
 | # | Package | Status and evidence |
 | --- | --- | --- |
 | 1 | Graph source and assets | In progress. Versioned source, project and independent layout files, canonical writer, v1 migration, project asset indexing and CLI are implemented and tested. Engine asset references and scene serialization are pending. |
-| 2 | Compiler core | Pending. Define primitive operation semantics, semantic IR, CFG IR and source mapping. |
-| 3 | Debug VM | Pending. Include verified bytecode and typed bindings to real engine operations. |
-| 4 | Native backend | Pending. Generate C++20, build with external toolchain and link a native-only package. |
+| 2 | Compiler core | In progress. The i32/bool slice resolves typed function signatures, branches, loops, locals and calls into semantic and control-flow IR with source IDs. Other primitive types and broader language semantics are pending. |
+| 3 | Debug VM | In progress. Typed, verified register bytecode executes the first language slice, including recursion and the registered actor command. Frame cleanup currently covers scalar storage. |
+| 4 | Native backend | In progress. The same IR builds a C++20 headless sample package with direct script calls. General project cooking and graphical game packaging are pending. |
 | 5 | Hybrid execution | Pending. Integrate manual compile and bytecode-to-native activation with play sessions. |
 | 6 | Patch lifecycle | Pending. Verify generation and ABI, track module lifetime, stop play on failure and clean patches. |
 | 7 | Graph editor | Pending. Integrate VeyraUI chrome and engine-rendered canvas with real graph assets and undo/redo. |
@@ -71,3 +71,12 @@ The Phase 3 instructions supersede the earlier foundation-only scope after commi
 - `git ls-remote origin refs/heads/master` verified `3806f8a` at the BitForge fork using SSH with the system proxy configuration bypassed via `ssh -F /dev/null -o BatchMode=yes`. The default SSH configuration reported bad ownership or permissions on `/etc/ssh/ssh_config.d/20-systemd-ssh-proxy.conf`. The known Wicked Engine upstream remote remains configured.
 
 Next, lower the sample function into semantic and typed control-flow IR, with source mapping and explicit integer semantics. Introduce typed engine binding descriptors while developing the first executable VM example so the pipeline exercises the actual gameplay registry.
+
+## Typed compiler, bytecode and first native package
+
+- Added source-to-semantic resolution and block-based control-flow IR. Supported operations include entry parameters, initialized locals, assignment, checked i32 arithmetic, boolean comparison, branch, return, recursive calls and registered actor commands. Pure expressions evaluate left to right, may reuse a result within one block and reread locals across execution blocks. Safe literal expressions can be folded. Faulting arithmetic retains its execution point and source IDs. The compiler rejects unsupported features at compile time.
+- The register VM checks block starts, source maps, signatures, native bindings, register assignment and types before execution. Calls allocate independent frames with bounded live slots and surface faults with source IDs. The Development and Release native samples use generated C++20 and link the engine without the scripting compiler or VM.
+- The initial engine binding adapter exports explicit receiver types from a frozen `wi::gameplay::TypeRegistry`. It resolves the actual scene handle and checks the expected receiver type before calling through `ObjectRuntime`. Legacy boolean callback results represent success/failure. Registered actor callbacks must not unwind through the legacy engine boundary.
+- `ctest --test-dir Build --output-on-failure` and the equivalent Release command under `Build/Release` passed 7/7 each. Debug with ASan and UBSan passed 7/7 under `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`. The tests check golden IR, invalid types, data cycles, missing execution links, malformed bytecode, recursion and limits, checked arithmetic, scene actor mutation and stale receivers. The differential test compares value, failure and source position over 250 seeded inputs to two fixed graphs.
+- Built `BitForgePackageNativeDemo` in the Development and Release trees. Both installed executables ran from `/tmp` and reported answer 42, sum 45, factorial 3628800 and actor speed 2. Each package contained the executable and the two upstream notices. The Linux audit found generated actor code in the executable and no compiler or VM symbols or scripting tooling dependencies. These headless packages use the installed SDL3 runtime.
+- Build and usage commands are in `Samples/BitForgeScripting/README.md`. The sample package currently uses the CMake compiler and a fixed sample entry point. Project-selected toolchains, build settings, asset registration and scene persistence still need integration. Random graph generation, performance comparisons and final production closure remain future verification.

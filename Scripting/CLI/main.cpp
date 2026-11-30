@@ -1,3 +1,6 @@
+#include "Compiler.h"
+#include "CppBackend.h"
+#include "EngineBindingSignatures.h"
 #include "GraphSource.h"
 #include "Project.h"
 
@@ -19,6 +22,38 @@ namespace
 		std::cerr << ": error: " << diagnostic.message << '\n';
 		return 1;
 	}
+	int CompileCommand(const std::filesystem::path& path, std::span<const Source* const> sources,
+		std::string_view command, const std::filesystem::path& destination)
+	{
+		using namespace wi::gameplay;
+		TypeRegistry registry;
+		if (!RegisterExampleActorType(registry) || !registry.Freeze())
+			return Report(path, {0, "could not initialize engine bindings"});
+		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
+		const auto bindings = ExportActorCommands(registry, actor_types);
+		ProgramIR program;
+		CompileError error;
+		if (!Compile(sources, bindings, program, error))
+		{
+			const auto& where = error.location;
+			return Report(path, {0, "[" + std::to_string(where.function.asset) + "/" +
+				std::to_string(where.function.graph) + "/" + std::to_string(where.node) + "/" +
+				std::to_string(where.pin) + "] " + error.message});
+		}
+		if (command == "ir")
+		{
+			WriteIR(std::cout, program);
+			return std::cout ? 0 : Report(path, {0, "could not write output"});
+		}
+
+		std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+		if (!output)
+			return Report(destination, {0, "could not open generated output"});
+		WriteCpp(output, program, command == "emit-header");
+		output.close();
+		return output ? 0 : Report(destination, {0, "could not write generated output"});
+	}
+
 }
 
 int main(int argc, char** argv)
@@ -31,15 +66,24 @@ int main(int argc, char** argv)
 			std::cerr << "Usage: bitforge validate <asset.bf> [layout.bflayout]\n"
 				"       bitforge validate <project.bfproj>\n"
 				"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
+				"       bitforge ir <asset.bf|project.bfproj>\n"
+				"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
+				"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
 				"       bitforge fingerprint <asset.bf>\n";
 			return 2;
 		}
 		const auto path = std::filesystem::path(argv[2]);
 		const auto extension = path.extension();
-		if ((command != "validate" && command != "canonicalize" && command != "fingerprint") ||
-			(argc == 4 && (command != "validate" || extension != ".bf")) ||
+		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";
+		const bool compile = emit_cpp || command == "ir";
+		const bool with_layout = command == "validate" && extension == ".bf" && argc == 4;
+		if ((command != "validate" && command != "canonicalize" && command != "fingerprint" && !compile) ||
+			(emit_cpp && argc != 4) || (argc == 4 && !with_layout && !emit_cpp) ||
 			(command == "fingerprint" && extension != ".bf"))
 			return Report(path, {0, "invalid command or arguments"});
+		const auto destination = emit_cpp ? std::filesystem::path(argv[3]) : std::filesystem::path();
+		if (emit_cpp && destination.extension() != (command == "emit-header" ? ".h" : ".cpp"))
+			return Report(destination, {0, "incorrect extension for generated output"});
 
 		std::ifstream input(path, std::ios::binary);
 		if (!input)
@@ -58,6 +102,13 @@ int main(int argc, char** argv)
 				std::filesystem::path problem;
 				if (!LoadProjectAssets(path, project, assets, problem, diagnostic))
 					return Report(problem, diagnostic);
+				if (compile)
+				{
+					std::vector<const Source*> sources;
+					for (const auto& [id, asset] : assets)
+						sources.push_back(&asset.source);
+					return CompileCommand(path, sources, command, destination);
+				}
 				std::cout << assets.size() << " graph asset(s) validated\n";
 			}
 		}
@@ -73,6 +124,11 @@ int main(int argc, char** argv)
 			Source source;
 			if (!ReadSource(input, source, diagnostic))
 				return Report(path, diagnostic);
+			if (compile)
+			{
+				const Source* sources[]{&source};
+				return CompileCommand(path, sources, command, destination);
+			}
 			if (command == "canonicalize")
 				WriteSource(std::cout, source);
 			else if (command == "fingerprint")
