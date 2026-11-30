@@ -217,7 +217,7 @@ namespace
 		TypeRegistry registry;
 		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register real actor binding");
 		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
-		const auto signatures = ExportActorCommands(registry, actor_types);
+		const auto signatures = ExportActorBindings(registry, actor_types);
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		const Source* inputs[]{&boost};
 		ProgramIR ir;
@@ -232,17 +232,43 @@ namespace
 		ObjectRuntime runtime(scene, registry);
 		auto original = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Scripting test actor");
 		Require(original.IsValid(), "create actor");
-		ActorBinding context{runtime, original};
+		ActorBinding context{runtime, original, registry};
 		const auto executed = Execute(*verified, {300, 301}, {}, context.Host());
 		float speed;
 		Require(executed.fault == Fault::None && runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) &&
 			speed == 2.0f, "native call mutates actual scene actor");
+		const auto read = Execute(*verified, {300, 320}, {}, context.Host());
+		const auto read_native = generated::graph_300_320(context.Host());
+		Require(read.fault == Fault::None && read.value == EncodeF32(speed) &&
+			read_native.fault == read.fault && read_native.value == read.value,
+			"registered property getter matches VM and generated native execution");
+		Require(!runtime.ReadFloat(original, ACTOR_COMPONENT_TYPE + 1, ACTOR_MOVE_SPEED_PROPERTY, speed) &&
+			!runtime.WriteFloat(original, ACTOR_COMPONENT_TYPE + 1, ACTOR_MOVE_SPEED_PROPERTY, 9.0f),
+			"reflected property access checks the expected receiver type");
+		const std::array<Scalar, 1> new_speed{EncodeF32(5.25f)};
+		const auto written = Execute(*verified, {300, 340}, new_speed, context.Host());
+		const auto written_native = generated::graph_300_340(context.Host(), 5.25f);
+		Require(written.fault == Fault::None && written_native.fault == Fault::None &&
+			runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 5.25f,
+			"registered property setter accepts typed f32 values in both backends");
+		const std::array<Scalar, 1> infinite_speed{EncodeF32(std::numeric_limits<float>::infinity())};
+		Require(Execute(*verified, {300, 340}, infinite_speed, context.Host()).fault == Fault::Native &&
+			generated::graph_300_340(context.Host(), std::numeric_limits<float>::infinity()).fault == Fault::Native &&
+			runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 5.25f,
+			"property validation rejects non-finite writes without changing actor state");
 		Require(runtime.DestroyActor(original), "destroy actor");
 		const auto replacement = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Replacement actor");
 		const auto stale = Execute(*verified, {300, 301}, {}, context.Host());
+		const auto stale_read = Execute(*verified, {300, 320}, {}, context.Host());
+		const auto stale_read_native = generated::graph_300_320(context.Host());
+		const auto stale_write = Execute(*verified, {300, 340}, new_speed, context.Host());
+		const auto stale_write_native = generated::graph_300_340(context.Host(), 5.25f);
 		Require(stale.fault == Fault::Native && stale.location.node == 304 &&
+			stale_read.fault == Fault::Native && stale_read_native.fault == Fault::Native &&
+			stale_write.fault == Fault::Native &&
+			stale_write_native.fault == Fault::Native &&
 			runtime.ReadFloat(replacement, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 1.0f,
-			"stale receiver cannot mutate replacement");
+			"stale receiver cannot invoke bindings or mutate replacement");
 
 		boost.graphs.at(301).nodes.at(307).pins[309] = {PinKind::DataIn, "value", "i32", "1", {}};
 		Require(!Compile(inputs, signatures, ir, error) && error.location.node == 302 &&

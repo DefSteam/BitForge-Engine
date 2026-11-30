@@ -140,7 +140,9 @@ namespace wi::gameplay
 		bool DestroyActor(ObjectHandle handle);
 		wi::ecs::Entity Resolve(ObjectHandle handle) const;
 		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
+		bool ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const;
 		bool WriteFloat(ObjectHandle handle, MemberId property, float value);
+		bool WriteFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float value);
 		bool Invoke(ObjectHandle handle, MemberId function);
 		// A binding resolves against its registered receiver type before dispatch.
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);

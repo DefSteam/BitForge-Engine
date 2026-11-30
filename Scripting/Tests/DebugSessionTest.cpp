@@ -89,25 +89,45 @@ namespace
 		auto actor_source = Read(samples / "Actor" / "Boost.bf");
 		const Source* input[]{&number, &actor_source};
 		DebugSession session(toolchain, bindings);
+		constexpr FunctionId read_speed{300, 320};
+		constexpr FunctionId write_speed{300, 340};
 		Require(session.ManualCompile(input), "initial manual compile");
 		Require(session.Target(answer) == TargetKind::Bytecode, "initial bytecode activation");
+		Require(session.Target(read_speed) == TargetKind::Bytecode &&
+			session.Target(write_speed) == TargetKind::Bytecode, "property access starts in bytecode");
 		CheckValue(session, caller, 42);
-		WaitForPatch(session);
-		if (!session.Running())
-			throw std::runtime_error(session.Diagnostic().message);
-		Require(session.Target(answer) == TargetKind::Native &&
-			session.Target(caller) == TargetKind::Native && session.Target(boost) == TargetKind::Native,
-			"initial native activation");
 
 		wi::scene::Scene scene;
 		ObjectRuntime runtime(scene, registry);
 		const auto actor = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Live scripting actor");
 		Require(actor.IsValid(), "create live actor");
 		runtime.Start();
-		ActorBinding binding{runtime, actor};
+		ActorBinding binding{runtime, actor, registry};
+		const auto interpreted_speed = session.RunLifecycle(read_speed, {}, binding.Host());
+		Require(interpreted_speed.fault == Fault::None && DecodeF32(interpreted_speed.value) == 1.0f,
+			"registered property getter executes in bytecode");
+		const std::array<Scalar, 1> initial_speed{EncodeF32(1.0f)};
+		Require(session.RunLifecycle(write_speed, initial_speed, binding.Host()).fault == Fault::None,
+			"registered property setter executes in bytecode");
+		WaitForPatch(session);
+		if (!session.Running())
+			throw std::runtime_error(session.Diagnostic().message);
+		Require(session.Target(answer) == TargetKind::Native &&
+			session.Target(caller) == TargetKind::Native && session.Target(boost) == TargetKind::Native &&
+			session.Target(read_speed) == TargetKind::Native && session.Target(write_speed) == TargetKind::Native,
+			"initial native activation");
+
+		const auto native_speed = session.RunLifecycle(read_speed, {}, binding.Host());
+		Require(native_speed.fault == Fault::None && native_speed.value == interpreted_speed.value,
+			"registered property getter matches native patch execution");
+		Require(session.RunLifecycle(write_speed, initial_speed, binding.Host()).fault == Fault::None,
+			"registered property setter executes in native patch");
 		Require(session.RunLifecycle(boost, {}, binding.Host()).fault == Fault::None, "native engine command");
 		float speed = 0;
-		Require(runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 2, "native engine side effect");
+		const auto boosted_speed = session.RunLifecycle(read_speed, {}, binding.Host());
+		Require(runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 2 &&
+			boosted_speed.fault == Fault::None && DecodeF32(boosted_speed.value) == speed,
+			"native command and property binding observe the same actor state");
 
 		SetAnswer(number, "7");
 		CheckValue(session, caller, 42);
@@ -332,7 +352,7 @@ int main(int argc, char** argv)
 		TypeRegistry registry;
 		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register actor type");
 		const TypeId types[]{ACTOR_COMPONENT_TYPE};
-		const auto bindings = ExportActorCommands(registry, types);
+		const auto bindings = ExportActorBindings(registry, types);
 		struct JobScope
 		{
 			JobScope() { wi::jobsystem::Initialize(4); }

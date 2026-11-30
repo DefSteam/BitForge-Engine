@@ -261,10 +261,17 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::ReadFloat(ObjectHandle handle, MemberId property, float& value) const
 	{
+		return ReadFloat(handle, 0, property, value);
+	}
+
+	bool ObjectRuntime::ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const
+	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		if (expected_type != 0 && actor->type_id != expected_type)
+			return false;
 		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
 		const TypeDescriptor* type = registry->FindType(actor->type_id);
 		if (descriptor == nullptr || type == nullptr)
@@ -275,10 +282,17 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::WriteFloat(ObjectHandle handle, MemberId property, float value)
 	{
+		return WriteFloat(handle, 0, property, value);
+	}
+
+	bool ObjectRuntime::WriteFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float value)
+	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		if (expected_type != 0 && actor->type_id != expected_type)
+			return false;
 		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
 		const TypeDescriptor* type = registry->FindType(actor->type_id);
 		if (descriptor == nullptr || type == nullptr)

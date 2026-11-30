@@ -411,13 +411,17 @@ namespace bitforge::scripting
 					if (!incoming() || !arguments(target->second.signature) || !next("then"))
 						return false;
 				}
-				else if (op == "native")
+				else if (op == "native" || op == "property_get" || op == "property_set")
 				{
 					info.kind = Kind::Native;
 					info.binding = {Reference(node, "type"), Reference(node, "member")};
+					if (op == "property_get")
+						info.binding.member = PropertyReadBindingMemberId(info.binding.member);
+					else if (op == "property_set")
+						info.binding.member = PropertyWriteBindingMemberId(info.binding.member);
 					const auto target = bindings.find(info.binding);
 					if (target == bindings.end())
-						return Fail("unregistered native binding", id);
+						return Fail("unregistered native or property binding", id);
 					if (!incoming() || !arguments(target->second) || !next("then"))
 						return false;
 				}

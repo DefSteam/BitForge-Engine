@@ -6,6 +6,7 @@
 #include <compare>
 #include <cstddef>
 #include <span>
+#include <string_view>
 
 namespace bitforge::scripting
 {
@@ -33,6 +34,34 @@ namespace bitforge::scripting
 		Id member = 0;
 		auto operator<=>(const BindingId&) const = default;
 	};
+
+	// Property accessors need distinct callable IDs while source graphs continue
+	// to refer to the stable property ID. Exported IDs are checked for collisions.
+	constexpr Id PropertyAccessorBindingMemberId(Id property, std::uint8_t access) noexcept
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const char character : std::string_view("bitforge.property.accessor"))
+		{
+			hash ^= static_cast<std::uint8_t>(character);
+			hash *= 1099511628211ull;
+		}
+		for (unsigned shift = 0; shift < 64; shift += 8)
+		{
+			hash ^= static_cast<std::uint8_t>(property >> shift);
+			hash *= 1099511628211ull;
+		}
+		hash ^= access;
+		hash *= 1099511628211ull;
+		return hash ? hash : 1;
+	}
+	constexpr Id PropertyReadBindingMemberId(Id property) noexcept
+	{
+		return PropertyAccessorBindingMemberId(property, 1);
+	}
+	constexpr Id PropertyWriteBindingMemberId(Id property) noexcept
+	{
+		return PropertyAccessorBindingMemberId(property, 2);
+	}
 
 	enum class Fault
 	{

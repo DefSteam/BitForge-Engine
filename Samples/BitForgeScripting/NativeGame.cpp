@@ -1,4 +1,5 @@
 #include "BitForgeGraphs.h"
+#include "EngineBinding.h"
 #include "ScriptWorld.h"
 #include "wiScene.h"
 
@@ -33,6 +34,12 @@ int main()
 	if (!world.Start(generated::ActorLifecycle()) || !world.Update(1.0f / 60.0f))
 		return 1;
 	world.Stop();
+	ObjectRuntime inspect(play, registry);
+	const auto play_actor = inspect.TrackActor(play.gameplay_actors.GetEntity(0));
+	if (!play_actor)
+		return 1;
+	ActorBinding actor_binding{inspect, play_actor, registry};
+	const auto script_speed = generated::graph_300_320(actor_binding.Host());
 
 	const auto answer = generated::graph_100_101({});
 	const auto sum = generated::graph_200_201({}, 10);
@@ -50,6 +57,7 @@ int main()
 		float_scale.fault != Fault::None || DecodeF32(float_scale.value) != 2.5f ||
 		float_divide.fault != Fault::None || !std::isinf(DecodeF32(float_divide.value)) ||
 		float_call.fault != Fault::None || DecodeF32(float_call.value) != 2.5f ||
+		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 1 ||
 		play.gameplay_actors[0].move_speed != 4.0f || source.gameplay_actors[0].move_speed != 1.0f)
 		return 1;

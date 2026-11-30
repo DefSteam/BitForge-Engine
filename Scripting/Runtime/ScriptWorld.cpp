@@ -105,7 +105,7 @@ namespace bitforge::scripting
 	{
 		if (!graph || objects->Resolve(actor) == wi::ecs::INVALID_ENTITY)
 			return true;
-		ActorBinding receiver{*objects, actor};
+		ActorBinding receiver{*objects, actor, registry};
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;

@@ -47,7 +47,7 @@ namespace
 		if (!wi::gameplay::RegisterExampleActorType(registry) || !registry.Freeze())
 			return false;
 		const wi::gameplay::TypeId actor_types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
-		bindings = ExportActorCommands(registry, actor_types);
+		bindings = ExportActorBindings(registry, actor_types);
 		return true;
 	}
 
@@ -222,7 +222,7 @@ namespace
 		const auto actor = objects.CreateActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "BitForge CLI test actor");
 		if (!actor)
 			return Report(path, {0, "could not create a native test actor"});
-		ActorBinding native_host{objects, actor};
+		ActorBinding native_host{objects, actor, registry};
 		const auto result = Execute(*verified, entry, arguments, native_host.Host());
 		if (result.fault != Fault::None)
 			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
