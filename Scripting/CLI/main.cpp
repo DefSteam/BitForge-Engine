@@ -1,13 +1,21 @@
+#include "Bytecode.h"
 #include "Compiler.h"
 #include "CppBackend.h"
+#include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "GraphSource.h"
 #include "Project.h"
+#include "wiScene.h"
 
+#include <algorithm>
+#include <charconv>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
+#include <random>
 #include <string_view>
 
 using namespace bitforge::scripting;
@@ -16,44 +24,299 @@ namespace
 {
 	int Report(const std::filesystem::path& path, Diagnostic diagnostic)
 	{
-		std::cerr << path.string();
+		if (!path.empty())
+			std::cerr << path.string();
 		if (diagnostic.line)
 			std::cerr << ':' << diagnostic.line;
-		std::cerr << ": error: " << diagnostic.message << '\n';
+		if (!path.empty())
+			std::cerr << ": ";
+		std::cerr << "error: " << diagnostic.message << '\n';
 		return 1;
 	}
-	int CompileCommand(const std::filesystem::path& path, std::span<const Source* const> sources,
-		std::string_view command, const std::filesystem::path& destination)
+
+	std::string CompileMessage(const CompileError& error)
 	{
-		using namespace wi::gameplay;
-		TypeRegistry registry;
-		if (!RegisterExampleActorType(registry) || !registry.Freeze())
-			return Report(path, {0, "could not initialize engine bindings"});
-		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
-		const auto bindings = ExportActorCommands(registry, actor_types);
-		ProgramIR program;
+		const auto& where = error.location;
+		return "[" + std::to_string(where.function.asset) + "/" +
+			std::to_string(where.function.graph) + "/" + std::to_string(where.node) + "/" +
+			std::to_string(where.pin) + "] " + error.message;
+	}
+
+	bool InitializeBindings(wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings)
+	{
+		if (!wi::gameplay::RegisterExampleActorType(registry) || !registry.Freeze())
+			return false;
+		const wi::gameplay::TypeId actor_types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
+		bindings = ExportActorCommands(registry, actor_types);
+		return true;
+	}
+
+	bool CompileSources(const std::filesystem::path& path, std::span<const Source* const> sources,
+		wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings, ProgramIR& program,
+		Diagnostic& diagnostic)
+	{
+		if (!InitializeBindings(registry, bindings))
+		{
+			diagnostic = {0, "could not initialize engine bindings"};
+			return false;
+		}
 		CompileError error;
 		if (!Compile(sources, bindings, program, error))
 		{
-			const auto& where = error.location;
-			return Report(path, {0, "[" + std::to_string(where.function.asset) + "/" +
-				std::to_string(where.function.graph) + "/" + std::to_string(where.node) + "/" +
-				std::to_string(where.pin) + "] " + error.message});
+			diagnostic = {0, CompileMessage(error)};
+			return false;
+		}
+		if (program.functions.empty())
+		{
+			diagnostic = {0, "project contains no compilable graphs"};
+			return false;
+		}
+		return true;
+	}
+
+	bool ReadProjectAssets(const std::filesystem::path& path, Project& project,
+		std::map<Id, SourceAsset>& assets, std::filesystem::path& problem, Diagnostic& diagnostic)
+	{
+		std::ifstream input(path, std::ios::binary);
+		if (!input)
+		{
+			diagnostic = {0, "could not open file"};
+			problem = path;
+			return false;
+		}
+		if (!ReadProject(input, project, diagnostic))
+		{
+			problem = path;
+			return false;
+		}
+		return LoadProjectAssets(path, project, assets, problem, diagnostic);
+	}
+
+	std::vector<const Source*> SourcePointers(const std::map<Id, SourceAsset>& assets)
+	{
+		std::vector<const Source*> sources;
+		sources.reserve(assets.size());
+		for (const auto& [id, asset] : assets)
+			sources.push_back(&asset.source);
+		return sources;
+	}
+
+	bool WriteCppFile(const std::filesystem::path& destination, const ProgramIR& program, bool declarations,
+		Diagnostic& diagnostic)
+	{
+		std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+		if (!output)
+		{
+			diagnostic = {0, "could not open generated output"};
+			return false;
+		}
+		WriteCpp(output, program, declarations);
+		output.close();
+		if (!output)
+		{
+			diagnostic = {0, "could not write generated output"};
+			return false;
+		}
+		return true;
+	}
+
+	int CompileCommand(const std::filesystem::path& path, std::span<const Source* const> sources,
+		std::string_view command, const std::filesystem::path& destination)
+	{
+		wi::gameplay::TypeRegistry registry;
+		BindingSignatures bindings;
+		ProgramIR program;
+		Diagnostic diagnostic;
+		if (!CompileSources(path, sources, registry, bindings, program, diagnostic))
+			return Report(path, std::move(diagnostic));
+		if (command == "validate")
+		{
+			std::cout << program.functions.size() << " graph(s) semantically validated\n";
+			return 0;
 		}
 		if (command == "ir")
 		{
 			WriteIR(std::cout, program);
 			return std::cout ? 0 : Report(path, {0, "could not write output"});
 		}
-
-		std::ofstream output(destination, std::ios::binary | std::ios::trunc);
-		if (!output)
-			return Report(destination, {0, "could not open generated output"});
-		WriteCpp(output, program, command == "emit-header");
-		output.close();
-		return output ? 0 : Report(destination, {0, "could not write generated output"});
+		if (command == "compile")
+		{
+			std::error_code error;
+			std::filesystem::create_directories(destination, error);
+			if (error)
+				return Report(destination, {0, "could not create generated output directory: " + error.message()});
+			const auto cpp = destination / "BitForgeGraphs.cpp";
+			const auto header = destination / "BitForgeGraphs.h";
+			if (!WriteCppFile(cpp, program, false, diagnostic))
+				return Report(cpp, std::move(diagnostic));
+			if (!WriteCppFile(header, program, true, diagnostic))
+				return Report(header, std::move(diagnostic));
+			std::cout << "Compiled " << program.functions.size() << " graph(s) to " << destination.string() << '\n';
+			return 0;
+		}
+		if (destination.extension() != (command == "emit-header" ? ".h" : ".cpp"))
+			return Report(destination, {0, "incorrect extension for generated output"});
+		if (!WriteCppFile(destination, program, command == "emit-header", diagnostic))
+			return Report(destination, std::move(diagnostic));
+		return 0;
 	}
 
+	bool ParseInteger(std::string_view text, std::int32_t& value)
+	{
+		const auto* first = text.data();
+		const auto* last = first + text.size();
+		const auto result = std::from_chars(first, last, value);
+		return result.ec == std::errc{} && result.ptr == last;
+	}
+
+	bool ParseId(std::string_view text, Id& value)
+	{
+		const auto* first = text.data();
+		const auto* last = first + text.size();
+		const auto result = std::from_chars(first, last, value);
+		return result.ec == std::errc{} && result.ptr == last && value != 0;
+	}
+
+	const char* FaultName(Fault fault)
+	{
+		switch (fault)
+		{
+		case Fault::None: return "none";
+		case Fault::InvalidEntry: return "invalid entry";
+		case Fault::InvalidArguments: return "invalid arguments";
+		case Fault::InstructionLimit: return "instruction limit";
+		case Fault::StackLimit: return "stack limit";
+		case Fault::Arithmetic: return "arithmetic";
+		case Fault::Native: return "native binding";
+		case Fault::Runtime: return "runtime";
+		}
+		return "unknown";
+	}
+
+	int TestCommand(const std::filesystem::path& path, FunctionId entry,
+		std::int32_t expected, std::span<const Scalar> arguments)
+	{
+		Project project;
+		std::map<Id, SourceAsset> assets;
+		std::filesystem::path problem;
+		Diagnostic diagnostic;
+		if (!ReadProjectAssets(path, project, assets, problem, diagnostic))
+			return Report(problem, std::move(diagnostic));
+
+		auto sources = SourcePointers(assets);
+		wi::gameplay::TypeRegistry registry;
+		BindingSignatures bindings;
+		ProgramIR program;
+		if (!CompileSources(path, sources, registry, bindings, program, diagnostic))
+			return Report(path, std::move(diagnostic));
+		const auto function = program.functions.find(entry);
+		if (function == program.functions.end() || function->second.kind != GraphKind::Function)
+			return Report(path, {0, "test target is not a compiled function graph"});
+
+		CompileError verification_error;
+		auto verified = VerifiedBytecode::Verify(Encode(program), bindings, verification_error);
+		if (!verified)
+			return Report(path, {0, "bytecode verification failed: " + CompileMessage(verification_error)});
+		wi::scene::Scene scene;
+		wi::gameplay::ObjectRuntime objects(scene, registry);
+		const auto actor = objects.CreateActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "BitForge CLI test actor");
+		if (!actor)
+			return Report(path, {0, "could not create a native test actor"});
+		ActorBinding native_host{objects, actor};
+		const auto result = Execute(*verified, entry, arguments, native_host.Host());
+		if (result.fault != Fault::None)
+			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
+				" fault at node " + std::to_string(result.location.node)});
+		if (result.value != expected)
+			return Report(path, {0, "expected " + std::to_string(expected) + ", received " + std::to_string(result.value)});
+		std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << result.value << '\n';
+		return 0;
+	}
+
+	int CreateCommand(const std::filesystem::path& directory, std::string name)
+	{
+		if (name.empty())
+			name = directory.filename().string();
+		if (name.empty() || std::any_of(name.begin(), name.end(), [](unsigned char value) { return value < 0x20; }))
+			return Report(directory, {0, "project name must be non-empty and contain no control characters"});
+
+		std::error_code error;
+		if (!std::filesystem::create_directories(directory, error) || error)
+			return Report(directory, {0, "project directory must not already exist"});
+
+		try
+		{
+			std::random_device entropy;
+			std::seed_seq seed{entropy(), entropy(), entropy(), entropy(),
+				static_cast<unsigned>(std::chrono::steady_clock::now().time_since_epoch().count())};
+			std::mt19937_64 random(seed);
+			const Id asset_id = random() % (std::numeric_limits<Id>::max() - 8) + 1;
+			Source source;
+			source.id = asset_id;
+			source.kind = AssetKind::Library;
+			source.name = name;
+			Graph graph;
+			graph.kind = GraphKind::Function;
+			graph.name = "Answer";
+			Node entry;
+			entry.operation = "entry";
+			entry.pins.emplace(asset_id + 2, Pin{PinKind::ExecOut, "then", "", "", {}});
+			Node result;
+			result.operation = "return";
+			result.pins.emplace(asset_id + 3, Pin{PinKind::ExecIn, "in", "", "", {}});
+			result.pins.emplace(asset_id + 4, Pin{PinKind::DataIn, "value", "i32", "42", {}});
+			graph.nodes.emplace(asset_id + 1, std::move(entry));
+			graph.nodes.emplace(asset_id + 5, std::move(result));
+			graph.edges.push_back({asset_id + 2, asset_id + 3});
+			source.graphs.emplace(asset_id + 6, std::move(graph));
+			Layout layout;
+			layout.source = asset_id;
+			layout.nodes[asset_id + 6][asset_id + 1] = {-180 * 1024, 0};
+			layout.nodes[asset_id + 6][asset_id + 5] = {180 * 1024, 0};
+			Project project;
+			project.name = std::move(name);
+			project.source_roots.emplace_back("Source");
+
+			std::filesystem::create_directories(directory / "Source");
+			const auto write = [](const std::filesystem::path& file, auto writer)
+			{
+				std::ofstream output(file, std::ios::binary | std::ios::trunc);
+				if (!output)
+					return false;
+				writer(output);
+				output.close();
+				return static_cast<bool>(output);
+			};
+			if (!write(directory / "Project.bfproj", [&](auto& output) { WriteProject(output, project); }) ||
+				!write(directory / "Source" / "Main.bf", [&](auto& output) { WriteSource(output, source); }) ||
+				!write(directory / "Source" / "Main.bflayout", [&](auto& output) { WriteLayout(output, layout); }))
+			{
+				std::filesystem::remove_all(directory, error);
+				return Report(directory, {0, "could not write starter project files"});
+			}
+		}
+		catch (const std::exception& exception)
+		{
+			std::filesystem::remove_all(directory, error);
+			return Report(directory, {0, exception.what()});
+		}
+		std::cout << "Created " << (directory / "Project.bfproj").string() << '\n';
+		return 0;
+	}
+
+	void Usage()
+	{
+		std::cerr << "Usage: bitforge create <new-directory> [name]\n"
+			"       bitforge validate <asset.bf> [layout.bflayout]\n"
+			"       bitforge validate <project.bfproj>\n"
+			"       bitforge compile <asset.bf|project.bfproj> <output-directory>\n"
+			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-i32> [argument-i32 ...]\n"
+			"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
+			"       bitforge ir <asset.bf|project.bfproj>\n"
+			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
+			"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
+			"       bitforge fingerprint <asset.bf>\n";
+	}
 }
 
 int main(int argc, char** argv)
@@ -61,87 +324,116 @@ int main(int argc, char** argv)
 	try
 	{
 		const std::string_view command = argc > 1 ? argv[1] : "";
-		if (argc != 3 && argc != 4)
+		if (command == "create")
 		{
-			std::cerr << "Usage: bitforge validate <asset.bf> [layout.bflayout]\n"
-				"       bitforge validate <project.bfproj>\n"
-				"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
-				"       bitforge ir <asset.bf|project.bfproj>\n"
-				"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
-				"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
-				"       bitforge fingerprint <asset.bf>\n";
+			if (argc != 3 && argc != 4)
+			{
+				Usage();
+				return 2;
+			}
+			return CreateCommand(argv[2], argc == 4 ? argv[3] : "");
+		}
+		if (command == "test")
+		{
+			if (argc < 6)
+			{
+				Usage();
+				return 2;
+			}
+			FunctionId entry;
+			std::int32_t expected = 0;
+			if (!ParseId(argv[3], entry.asset) || !ParseId(argv[4], entry.graph) || !ParseInteger(argv[5], expected))
+				return Report(argv[2], {0, "asset ID, graph ID and expected result must be valid integers"});
+			std::vector<Scalar> arguments;
+			for (int i = 6; i < argc; ++i)
+			{
+				std::int32_t value = 0;
+				if (!ParseInteger(argv[i], value))
+					return Report(argv[2], {0, "function arguments must be 32-bit integers"});
+				arguments.push_back(value);
+			}
+			return TestCommand(argv[2], entry, expected, arguments);
+		}
+
+		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";
+		const bool emit_all = command == "compile";
+		const bool compile = emit_all || command == "ir" || emit_cpp;
+		const bool valid_arguments =
+			(command == "validate" && (argc == 3 || argc == 4)) ||
+			((command == "canonicalize" || command == "fingerprint" || command == "ir") && argc == 3) ||
+			((emit_all || emit_cpp) && argc == 4);
+		if (!valid_arguments ||
+			(command == "validate" && argc == 4 && std::filesystem::path(argv[2]).extension() != ".bf"))
+		{
+			Usage();
 			return 2;
 		}
+
 		const auto path = std::filesystem::path(argv[2]);
 		const auto extension = path.extension();
-		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";
-		const bool compile = emit_cpp || command == "ir";
-		const bool with_layout = command == "validate" && extension == ".bf" && argc == 4;
-		if ((command != "validate" && command != "canonicalize" && command != "fingerprint" && !compile) ||
-			(emit_cpp && argc != 4) || (argc == 4 && !with_layout && !emit_cpp) ||
-			(command == "fingerprint" && extension != ".bf"))
-			return Report(path, {0, "invalid command or arguments"});
-		const auto destination = emit_cpp ? std::filesystem::path(argv[3]) : std::filesystem::path();
-		if (emit_cpp && destination.extension() != (command == "emit-header" ? ".h" : ".cpp"))
-			return Report(destination, {0, "incorrect extension for generated output"});
+		Diagnostic diagnostic;
+		if (command == "fingerprint" && extension != ".bf")
+			return Report(path, {0, "fingerprint requires a .bf source file"});
+		const auto destination = (emit_cpp || command == "compile") ? std::filesystem::path(argv[3]) : std::filesystem::path();
+
+		if (extension == ".bfproj")
+		{
+			if (command == "canonicalize")
+			{
+				std::ifstream input(path, std::ios::binary);
+				Project project;
+				if (!input || !ReadProject(input, project, diagnostic))
+					return Report(path, diagnostic.message.empty() ? Diagnostic{0, "could not open file"} : std::move(diagnostic));
+				WriteProject(std::cout, project);
+				return std::cout ? 0 : Report(path, {0, "could not write output"});
+			}
+			Project project;
+			std::map<Id, SourceAsset> assets;
+			std::filesystem::path problem;
+			if (!ReadProjectAssets(path, project, assets, problem, diagnostic))
+				return Report(problem, std::move(diagnostic));
+			if (command == "compile" || command == "validate" || command == "ir" || emit_cpp)
+			{
+				auto sources = SourcePointers(assets);
+				return CompileCommand(path, sources, command, destination);
+			}
+			return Report(path, {0, "unsupported command for project"});
+		}
 
 		std::ifstream input(path, std::ios::binary);
 		if (!input)
 			return Report(path, {0, "could not open file"});
-		Diagnostic diagnostic;
-		if (extension == ".bfproj")
-		{
-			Project project;
-			if (!ReadProject(input, project, diagnostic))
-				return Report(path, diagnostic);
-			if (command == "canonicalize")
-				WriteProject(std::cout, project);
-			else
-			{
-				std::map<Id, SourceAsset> assets;
-				std::filesystem::path problem;
-				if (!LoadProjectAssets(path, project, assets, problem, diagnostic))
-					return Report(problem, diagnostic);
-				if (compile)
-				{
-					std::vector<const Source*> sources;
-					for (const auto& [id, asset] : assets)
-						sources.push_back(&asset.source);
-					return CompileCommand(path, sources, command, destination);
-				}
-				std::cout << assets.size() << " graph asset(s) validated\n";
-			}
-		}
-		else if (extension == ".bflayout" && command == "canonicalize")
+		if (extension == ".bflayout" && command == "canonicalize")
 		{
 			Layout layout;
 			if (!ReadLayout(input, layout, diagnostic))
-				return Report(path, diagnostic);
+				return Report(path, std::move(diagnostic));
 			WriteLayout(std::cout, layout);
 		}
 		else if (extension == ".bf")
 		{
 			Source source;
 			if (!ReadSource(input, source, diagnostic))
-				return Report(path, diagnostic);
-			if (compile)
+				return Report(path, std::move(diagnostic));
+			if (command == "fingerprint")
 			{
-				const Source* sources[]{&source};
-				return CompileCommand(path, sources, command, destination);
+				std::cout << std::hex << std::setfill('0') << std::setw(16) << SemanticFingerprint(source) << '\n';
+				return 0;
 			}
 			if (command == "canonicalize")
 				WriteSource(std::cout, source);
-			else if (command == "fingerprint")
-				std::cout << std::hex << std::setfill('0') << std::setw(16) << SemanticFingerprint(source) << '\n';
-			else if (argc == 4)
+			else if (compile || command == "validate")
 			{
-				const auto layout_path = std::filesystem::path(argv[3]);
-				std::ifstream layout_input(layout_path, std::ios::binary);
-				if (!layout_input)
-					return Report(layout_path, {0, "could not open file"});
-				Layout layout;
-				if (!ReadLayout(layout_input, layout, diagnostic) || !CheckLayout(source, layout, diagnostic))
-					return Report(layout_path, diagnostic);
+				if (command == "validate" && argc == 4)
+				{
+					const auto layout_path = std::filesystem::path(argv[3]);
+					std::ifstream layout_input(layout_path, std::ios::binary);
+					Layout layout;
+					if (!layout_input || !ReadLayout(layout_input, layout, diagnostic) || !CheckLayout(source, layout, diagnostic))
+						return Report(layout_path, diagnostic.message.empty() ? Diagnostic{0, "could not open layout"} : std::move(diagnostic));
+				}
+				const Source* sources[]{&source};
+				return CompileCommand(path, sources, command, destination);
 			}
 		}
 		else

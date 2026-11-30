@@ -6,11 +6,14 @@ Build the shared engine CLI from the repository root.
 cmake --build Build --target bitforge
 Build/Scripting/bitforge validate Samples/BitForgeScripting/SourceExample.bfproj
 Build/Scripting/bitforge validate Samples/BitForgeScripting/Source/Answer.bf Samples/BitForgeScripting/Source/Answer.bflayout
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 200 201 45 10
+Build/Scripting/bitforge compile Samples/BitForgeScripting/NativeDemo.bfproj /tmp/bitforge-native-code
 Build/Scripting/bitforge canonicalize Samples/BitForgeScripting/Source/Answer.bf
 Build/Scripting/bitforge fingerprint Samples/BitForgeScripting/Source/Answer.bf
+Build/Scripting/bitforge create /tmp/NewBitForgeProject "My Game"
 ```
 
-The project discovers `.bf` source beneath each configured source root. The sample describes an entry node connected to a return node with a default value of 42. The CLI validates file structure and asset identities. `ir`, `emit-cpp`, and `emit-header` perform semantic compilation.
+The project discovers `.bf` source beneath each configured source root. Validation checks semantic compilation, source identities and (when supplied) layout references. `test` compiles the project, verifies its bytecode and executes the selected scalar function with an expected `i32` result and optional `i32` arguments. The CLI provides the standard registered actor host for native calls. `compile` writes the project-wide generated C++ translation unit and header; it does not link a game executable. `create` writes a starter project with a working function that returns 42.
 
 The source file groups pins under nodes and nodes under graphs. References use decimal IDs. Change the graph name while keeping ID `101` to preserve all layout references. Change a coordinate in `Answer.bflayout` and run the fingerprint command again to verify that the separate layout has no effect on the logic fingerprint. Layout coordinates use 1/1024 of a logical pixel.
 

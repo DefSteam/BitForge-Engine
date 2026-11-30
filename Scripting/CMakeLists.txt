@@ -36,6 +36,7 @@ add_library(BitForgeScriptVM STATIC EXCLUDE_FROM_ALL Bytecode/Bytecode.cpp)
 target_include_directories(BitForgeScriptVM PUBLIC Bytecode)
 target_link_libraries(BitForgeScriptVM PUBLIC BitForgeScriptCompiler)
 bitforge_enable_exceptions(BitForgeScriptVM)
+target_link_libraries(bitforge PRIVATE BitForgeScriptVM)
 
 if(WICKED_TESTS)
     add_executable(BitForgeScriptCompilerVMTest Tests/CompilerVMTest.cpp)
@@ -47,6 +48,15 @@ endif()
 
 set(bitforge_sample_dir "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")
 set(bitforge_sample_project "${bitforge_sample_dir}/NativeDemo.bfproj")
+if(WICKED_TESTS)
+    add_test(NAME BitForgeScriptCliWorkflow
+        COMMAND ${CMAKE_COMMAND}
+            "-DCLI=$<TARGET_FILE:bitforge>"
+            "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/CliWorkflow"
+            "-DSAMPLE_DIR=${bitforge_sample_dir}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CLITest.cmake")
+endif()
+
 # Adding, removing, or modifying any source file reruns project compilation.
 file(GLOB_RECURSE bitforge_sample_sources CONFIGURE_DEPENDS
     "${bitforge_sample_dir}/Source/*.bf"
