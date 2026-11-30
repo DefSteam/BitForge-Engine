@@ -1,0 +1,33 @@
+#pragma once
+
+#include "GraphSource.h"
+
+#include <filesystem>
+
+namespace bitforge::scripting
+{
+	struct Project
+	{
+		std::string name;
+		std::vector<std::filesystem::path> source_roots;
+		std::vector<std::string> modules;
+		std::filesystem::path toolchain;
+		std::string target;
+		std::filesystem::path output;
+		std::map<std::string, std::string> build_settings;
+	};
+
+	struct SourceAsset
+	{
+		std::filesystem::path file;
+		Source source;
+	};
+
+	bool ReadProject(std::istream& input, Project& project, Diagnostic& diagnostic);
+	void WriteProject(std::ostream& output, const Project& project);
+
+	// Index the project's authoring source by stable asset ID. Re-read from disk
+	// for each manual compile so externally edited files don't yield stale assets.
+	bool LoadProjectAssets(const std::filesystem::path& file, const Project& project,
+		std::map<Id, SourceAsset>& assets, std::filesystem::path& problem_file, Diagnostic& diagnostic);
+}

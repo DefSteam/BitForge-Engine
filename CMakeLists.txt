@@ -244,6 +244,8 @@ if (WICKED_TESTS)
     add_subdirectory(Samples/Tests)
 endif()
 
+add_subdirectory(Scripting)
+
 # Example_ImGui(_Docking) still targets SDL2 directly (find_package(SDL2 REQUIRED) in its
 # own CMakeLists, SDL2-only main file, and the vendored ImGui 1.89.2 predates SDL3's stable
 # release so there is no imgui_impl_sdl3 backend to build against) and hasn't been ported to

@@ -1,0 +1,156 @@
+#include "Project.h"
+#include "SourceRecords.h"
+
+#include <fstream>
+#include <iomanip>
+#include <ostream>
+#include <set>
+
+namespace bitforge::scripting
+{
+	namespace
+	{
+		std::filesystem::path PathFromUtf8(std::string_view text)
+		{
+			return std::filesystem::path(std::u8string(text.begin(), text.end()));
+		}
+
+		bool ReadUniqueText(detail::Record& record, std::vector<std::string>& values)
+		{
+			std::string value;
+			if (!record.Text(value) || value.empty() || !record.Done() ||
+				std::find(values.begin(), values.end(), value) != values.end())
+				return false;
+			values.push_back(std::move(value));
+			return true;
+		}
+	}
+
+	bool ReadProject(std::istream& input, Project& project, Diagnostic& diagnostic)
+	{
+		diagnostic = {};
+		detail::Reader reader{input, diagnostic};
+		unsigned version;
+		if (!reader.Header("bitforge-project", version, 1))
+			return false;
+
+		Project result;
+		std::vector<std::string> roots;
+		std::string text;
+		while (reader.Next(text))
+		{
+			detail::Record record(text);
+			const auto tag = record.Word();
+			if (tag.empty())
+				continue;
+			bool valid = false;
+			std::string value;
+			if (tag == "name")
+				valid = result.name.empty() && record.Text(result.name) && !result.name.empty() && record.Done();
+			else if (tag == "source-root")
+				valid = ReadUniqueText(record, roots);
+			else if (tag == "module")
+				valid = ReadUniqueText(record, result.modules);
+			else if (tag == "toolchain" || tag == "output")
+			{
+				auto& path = tag == "toolchain" ? result.toolchain : result.output;
+				valid = path.empty() && record.Text(value) && !value.empty() && record.Done();
+				if (valid)
+					path = PathFromUtf8(value);
+			}
+			else if (tag == "target")
+				valid = result.target.empty() && record.Text(result.target) && !result.target.empty() && record.Done();
+			else if (tag == "build-setting")
+			{
+				std::string key;
+				valid = record.Text(key) && !key.empty() && record.Text(value) && record.Done() &&
+					result.build_settings.emplace(std::move(key), std::move(value)).second;
+			}
+			if (!valid)
+				return reader.Fail("invalid or repeated project record: " + std::string(tag));
+		}
+		if (!diagnostic.message.empty())
+			return false;
+		if (result.name.empty() || roots.empty())
+			return reader.Fail("project requires a name and at least one source root");
+		for (const auto& root : roots)
+			result.source_roots.emplace_back(PathFromUtf8(root));
+		project = std::move(result);
+		return true;
+	}
+
+	void WriteProject(std::ostream& output, const Project& project)
+	{
+		const auto write_path = [&output](std::string_view field, const std::filesystem::path& path)
+		{
+			const auto bytes = path.generic_u8string();
+			const std::string_view utf8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			output << field << ' ' << std::quoted(utf8) << '\n';
+		};
+		output << "bitforge-project 1\nname " << std::quoted(project.name) << '\n';
+		for (const auto& root : project.source_roots)
+			write_path("source-root", root);
+		for (const auto& module : project.modules)
+			output << "module " << std::quoted(module) << '\n';
+		if (!project.toolchain.empty())
+			write_path("toolchain", project.toolchain);
+		if (!project.target.empty())
+			output << "target " << std::quoted(project.target) << '\n';
+		if (!project.output.empty())
+			write_path("output", project.output);
+		for (const auto& [key, value] : project.build_settings)
+			output << "build-setting " << std::quoted(key) << ' ' << std::quoted(value) << '\n';
+	}
+
+	bool LoadProjectAssets(const std::filesystem::path& file, const Project& project,
+		std::map<Id, SourceAsset>& assets, std::filesystem::path& problem_file, Diagnostic& diagnostic)
+	{
+		std::set<std::filesystem::path> paths;
+		std::error_code error;
+		const auto fail = [&](const std::filesystem::path& path, std::string message)
+		{
+			problem_file = path;
+			diagnostic = {0, std::move(message)};
+			return false;
+		};
+		for (const auto& relative_root : project.source_roots)
+		{
+			const auto root = file.parent_path() / relative_root;
+			std::filesystem::recursive_directory_iterator it(root, error);
+			const std::filesystem::recursive_directory_iterator end;
+			for (; !error && it != end; it.increment(error))
+			{
+				if (it->path().extension() != ".bf" || !it->is_regular_file(error))
+					continue;
+				const auto canonical = std::filesystem::canonical(it->path(), error);
+				if (!error)
+					paths.insert(canonical);
+			}
+			if (error)
+				return fail(root, "could not enumerate source root: " + error.message());
+		}
+
+		std::map<Id, SourceAsset> result;
+		for (const auto& path : paths)
+		{
+			std::ifstream input(path, std::ios::binary);
+			if (!input)
+				return fail(path, "could not open graph source");
+			Source source;
+			if (!ReadSource(input, source, diagnostic))
+			{
+				problem_file = path;
+				return false;
+			}
+			const auto id = source.id;
+			if (const auto previous = result.find(id); previous != result.end())
+				return fail(path, "duplicate asset ID " + std::to_string(id) + " also used in " +
+					previous->second.file.string());
+			result.emplace(id, SourceAsset{path, std::move(source)});
+		}
+		assets = std::move(result);
+		problem_file.clear();
+		diagnostic = {};
+		return true;
+	}
+}
