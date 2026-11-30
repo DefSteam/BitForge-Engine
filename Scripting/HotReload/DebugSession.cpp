@@ -1,6 +1,7 @@
 #include "DebugSession.h"
 #include "CppBackend.h"
 #include "EngineBindingSignatures.h"
+#include "EngineBinding.h"
 #include "ScriptWorld.h"
 #include "wiScene.h"
 #include "wiJobSystem.h"
@@ -307,6 +308,55 @@ namespace bitforge::scripting
 			}
 		};
 
+		using Breakpoints = std::map<std::pair<FunctionId, Id>, std::optional<DebugCondition>>;
+
+		struct NodeVisit
+		{
+			SourceLocation source;
+			Slot instruction;
+			std::size_t depth;
+		};
+
+		struct StepProbe
+		{
+			const Breakpoints& breakpoints;
+			std::optional<NodeVisit> skip;
+			bool step_node;
+
+			static bool Pause(void* context, const BytecodeFrameView& frame) noexcept
+			{
+				auto& probe = *static_cast<StepProbe*>(context);
+				if (probe.skip)
+				{
+					const auto& origin = *probe.skip;
+					if (frame.depth == origin.depth && frame.location.function == origin.source.function &&
+						frame.location.node == origin.source.node && frame.instruction > origin.instruction)
+					{
+						probe.skip->instruction = frame.instruction;
+						return false;
+					}
+					probe.skip.reset();
+				}
+				if (probe.step_node)
+					return true;
+				const auto found = probe.breakpoints.find({frame.location.function, frame.location.node});
+				if (found == probe.breakpoints.end())
+					return false;
+				if (!found->second)
+					return true;
+				const auto& condition = *found->second;
+				const bool parameter = condition.kind == DebugCondition::SlotKind::Parameter;
+				const auto values = parameter ? frame.parameters : frame.locals;
+				if (condition.index >= values.size())
+					return false;
+				const auto type = parameter ? frame.parameter_types[condition.index] : frame.local_slots[condition.index].type;
+				if (type != condition.type)
+					return false;
+				const auto value = values[condition.index];
+				return type == ValueType::F32 ? DecodeF32(value) == DecodeF32(condition.equals) : value == condition.equals;
+			}
+		};
+
 		struct BuildJob
 		{
 			wi::jobsystem::context context;
@@ -341,6 +391,12 @@ namespace bitforge::scripting
 		bool reused_native_object = false;
 		CompileError error;
 		DebugFaultTrace lifecycle_trace;
+		Breakpoints breakpoints;
+		std::shared_ptr<const VerifiedBytecode> interpreted_code;
+		ScriptWorld* update_world = nullptr;
+		std::size_t update_actor = 0;
+		std::unique_ptr<BytecodeExecution> paused_update;
+		wi::gameplay::ObjectHandle paused_actor;
 		std::atomic<std::shared_ptr<const Targets>> active;
 		std::mutex invocation_gate;
 		std::shared_ptr<FunctionCapture> profile;
@@ -389,6 +445,12 @@ namespace bitforge::scripting
 		auto& s = *state;
 		if (!s.running)
 			return false;
+		if (Paused())
+		{
+			s.error = {{}, "cannot compile while a script update is paused"};
+			Stop();
+			return false;
+		}
 
 		ProgramIR ir;
 		auto bindings = s.bindings;
@@ -516,6 +578,8 @@ namespace bitforge::scripting
 		if (!migrate_fields())
 			return false;
 		s.last_compiled = std::move(ir);
+		if (s.mode == DebugMode::Interpreted)
+			s.interpreted_code = bytecode;
 		if (s.mode != DebugMode::NativeOnly)
 			s.active.store(std::move(candidate), std::memory_order_release);
 		if (!next_job)
@@ -662,6 +726,7 @@ namespace bitforge::scripting
 
 	void DebugSession::Stop()
 	{
+		DiscardPausedUpdate();
 		state->running = false;
 		state->active.store({}, std::memory_order_release);
 		state->Retire();
@@ -711,6 +776,92 @@ namespace bitforge::scripting
 		nodes.clear();
 		if (state->execution)
 			state->execution->Drain(nodes);
+	}
+
+	void DebugSession::SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition)
+	{
+		if (!enabled)
+			state->breakpoints.erase({graph, node});
+		else if (graph.asset && graph.graph && node)
+			state->breakpoints.insert_or_assign({graph, node}, condition);
+	}
+
+	bool DebugSession::Paused() const noexcept { return bool(state->paused_update); }
+
+	std::optional<BytecodeFrameView> DebugSession::InspectPaused(std::size_t from_top) const noexcept
+	{
+		return state->paused_update ? state->paused_update->Inspect(from_top) : std::nullopt;
+	}
+
+	void DebugSession::DiscardPausedUpdate() noexcept
+	{
+		state->paused_update.reset();
+		state->paused_actor = {};
+		state->update_world = nullptr;
+		state->update_actor = 0;
+	}
+
+	bool DebugSession::UpdateWorld(ScriptWorld& world, float dt, DebugResume action)
+	{
+		auto& s = *state;
+		if (!s.running || !world.running || world.backend.context != this)
+		{
+			DiscardPausedUpdate();
+			return false;
+		}
+		if (s.update_world && s.update_world != &world)
+			DiscardPausedUpdate();
+		if (s.mode != DebugMode::Interpreted || (!Paused() && s.breakpoints.empty()))
+			return world.Update(dt);
+		if (Paused() && action == DebugResume::Wait)
+			return true;
+
+		const auto fail = [&](RunResult result)
+		{
+			world.failure = result;
+			DiscardPausedUpdate();
+			world.Stop();
+			return false;
+		};
+		if (!s.update_world)
+		{
+			world.objects->Update(dt);
+			s.update_world = &world;
+		}
+		for (; s.update_actor < world.entries.size(); ++s.update_actor)
+		{
+			const auto& entry = world.entries[s.update_actor];
+			const auto entity = world.objects->Resolve(entry.actor);
+			const FunctionId id{entry.asset, entry.update};
+			if (!Paused() && (!entry.update || entity == wi::ecs::INVALID_ENTITY))
+				continue;
+			auto* attachment = entity == wi::ecs::INVALID_ENTITY ? nullptr : world.scene.actor_scripts.GetComponent(entity);
+			if (!attachment || attachment->asset != entry.asset || (Paused() && s.paused_actor != entry.actor))
+				return fail({Fault::Native, 0, {id, 0, 0}});
+
+			StepProbe probe{s.breakpoints, {}, action == DebugResume::StepNode};
+			if (const auto resume = InspectPaused())
+				probe.skip = NodeVisit{resume->location, resume->instruction, resume->depth};
+			else
+			{
+				s.paused_update = std::make_unique<BytecodeExecution>(s.interpreted_code, id);
+				s.paused_actor = entry.actor;
+				probe.step_node = false;
+			}
+			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset};
+			Invocation observer;
+			observer.execution = s.execution.get();
+			const auto result = s.paused_update->Resume(binding.Host(), SIZE_MAX,
+				{&probe, StepProbe::Pause}, observer.Operations(false));
+			if (result.state == BytecodeRunState::Paused)
+				return true;
+			s.paused_update.reset();
+			if (result.result.fault != Fault::None)
+				return fail(result.result);
+			action = DebugResume::Wait;
+		}
+		DiscardPausedUpdate();
+		return true;
 	}
 
 	TargetKind DebugSession::Target(FunctionId id) const

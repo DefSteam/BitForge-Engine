@@ -74,6 +74,8 @@ namespace bitforge::scripting
 	{
 		SourceLocation location;
 		SourceLocation called_from;
+		Slot instruction;
+		std::size_t depth;
 		std::span<const ValueType> parameter_types;
 		std::span<const Scalar> parameters;
 		std::span<const LocalSlot> local_slots;

@@ -51,6 +51,16 @@ namespace bitforge::scripting
 		bool native;
 	};
 
+	enum class DebugResume { Wait, Continue, StepNode };
+
+	struct DebugCondition
+	{
+		enum class SlotKind { Parameter, Local } kind;
+		std::size_t index;
+		ValueType type;
+		Scalar equals;
+	};
+
 	// Editor-internal play-session controller. The owner calls ManualCompile,
 	// Publish and Stop between world updates. Job workers only build modules.
 	class DebugSession
@@ -75,6 +85,13 @@ namespace bitforge::scripting
 		// Owner-thread controls for recent execution of the selected graph.
 		void WatchExecution(FunctionId graph);
 		void DrainExecution(std::vector<DebugExecutedNode>& nodes);
+		// Owner-thread interpreted play controls. A paused update retains only
+		// VM state. The actor binding is reacquired on every resume.
+		void SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition = {});
+		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);
+		bool Paused() const noexcept;
+		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
+		void DiscardPausedUpdate() noexcept;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
 		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.

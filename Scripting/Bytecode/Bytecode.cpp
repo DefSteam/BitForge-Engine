@@ -365,7 +365,8 @@ namespace bitforge::scripting
 			const auto index = stack.size() - 1 - from_top;
 			const auto& frame = stack[index];
 			const auto where = from_top ? stack[index + 1].called_from : frame.fn->source[frame.ip];
-			return BytecodeFrameView{where, frame.called_from, frame.fn->signature.parameters,
+			return BytecodeFrameView{where, frame.called_from, from_top ? frame.ip - 1 : frame.ip, index + 1,
+				frame.fn->signature.parameters,
 				std::span(frame.registers).first(frame.fn->signature.parameters.size()), frame.fn->locals, frame.locals};
 		}
 

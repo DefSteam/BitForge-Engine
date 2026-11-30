@@ -30,6 +30,7 @@
 #include <map>
 #include <ranges>
 #include <sstream>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -228,6 +229,8 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		veyra::WidgetHandle debug_mode_list, profile_button;
 		bool profile_requested = false;
+		std::set<std::pair<FunctionId,Id>> breakpoints;
+		DebugResume resume_action = DebugResume::Wait;
 		using ExecutionClock = std::chrono::steady_clock;
 		struct RecentNode
 		{
@@ -576,6 +579,9 @@ namespace bitforge::editor
 				}
 			}
 			Stop();
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			breakpoints.clear();
+#endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
 			ResetSearchResults();
@@ -979,6 +985,68 @@ namespace bitforge::editor
 #endif
 
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		void ToggleBreakpoint()
+		{
+			if (debug_mode != DebugMode::Interpreted)
+			{
+				Status("Select Interpreted only to use breakpoints.");
+				return;
+			}
+			const auto* source = GraphSource();
+			if (!source || !source->nodes.contains(selected.node))
+			{
+				Status("Select a graph node before setting a breakpoint.");
+				return;
+			}
+			const FunctionId id{document->Current().logic.id,graph};
+			const auto key = std::pair{id,selected.node};
+			const bool enabled = !breakpoints.erase(key);
+			if (enabled)
+				breakpoints.insert(key);
+			if (debug)
+				debug->SetBreakpoint(id,selected.node,enabled);
+			Status(std::string(enabled ? "Breakpoint set · " : "Breakpoint removed · ") +
+				std::to_string(graph) + "/" + std::to_string(selected.node));
+		}
+
+		void ReportPause()
+		{
+			const auto frame = debug->InspectPaused();
+			if (!frame)
+				return;
+			preview = false;
+			FocusLocation(frame->location);
+			Status("Script paused · graph " + std::to_string(frame->location.function.graph) + " node " +
+				std::to_string(frame->location.node) + " · F10 step · F5 continue");
+			std::ostringstream report;
+			report << "[BitForge Scripting] Paused script frames";
+			const auto display = [&](ValueType type, Scalar value)
+			{
+				if (type == ValueType::Bool)
+					report << (value ? "true" : "false");
+				else if (type == ValueType::F32)
+					report << DecodeF32(value);
+				else
+					report << value;
+			};
+			for (std::size_t level = 0; const auto item = debug->InspectPaused(level); ++level)
+			{
+				report << "\n  " << item->location.function.asset << '/' << item->location.function.graph
+					<< '/' << item->location.node;
+				for (std::size_t index = 0; index < item->parameters.size(); ++index)
+				{
+					report << "  arg" << index << '=';
+					display(item->parameter_types[index],item->parameters[index]);
+				}
+				for (std::size_t index = 0; index < item->locals.size(); ++index)
+				{
+					report << "  local" << index << '=';
+					display(item->local_slots[index].type,item->locals[index]);
+				}
+			}
+			wi::backlog::post(report.str());
+		}
+
 		void WatchVisibleExecution()
 		{
 			const FunctionId current = world && document && !preview ?
@@ -1060,7 +1128,10 @@ namespace bitforge::editor
 		void Stop()
 		{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (debug)
+				debug->DiscardPausedUpdate();
 			world.reset();
+			resume_action = DebugResume::Wait;
 			WatchVisibleExecution();
 			if (profile_requested)
 				FinishProfile();
@@ -1181,6 +1252,13 @@ namespace bitforge::editor
 
 		void CompileProject()
 		{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (debug && debug->Paused())
+			{
+				Status("Continue or stop play before compiling a paused script.");
+				return;
+			}
+#endif
 			if (!document)
 				return;
 			GraphAssetRegistry files;
@@ -1205,8 +1283,12 @@ namespace bitforge::editor
 			const auto engine_signatures = ExportActorCommands(registry,types);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (!debug)
+			{
 				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
 					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures,debug_mode);
+				for (const auto& [id,node] : breakpoints)
+					debug->SetBreakpoint(id,node,true);
+			}
 			if (!debug->ManualCompile(sources, world.get()))
 			{
 				const auto error = debug->Diagnostic();
@@ -1420,7 +1502,13 @@ namespace bitforge::editor
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
-			case Action::Preview: preview = !preview; break;
+			case Action::Preview:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				if (debug && debug->Paused())
+					break;
+#endif
+				preview = !preview;
+				break;
 			case Action::Stop: Stop(); Status("Play stopped"); break;
 			case Action::Close:
 				if (!document || !document->IsDirty())
@@ -1499,6 +1587,17 @@ namespace bitforge::editor
 		{
 			using namespace wi::input;
 			using Key = veyra::Key;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (Press(KEYBOARD_BUTTON_F9))
+				ToggleBreakpoint();
+			if (debug && debug->Paused())
+			{
+				if (Press(KEYBOARD_BUTTON_F5))
+					resume_action = DebugResume::Continue;
+				if (Press(KEYBOARD_BUTTON_F10))
+					resume_action = DebugResume::StepNode;
+			}
+#endif
 			const std::pair<BUTTON,Key> keys[]{
 				{KEYBOARD_BUTTON_ENTER,Key::Enter},{KEYBOARD_BUTTON_ESCAPE,Key::Escape},
 				{KEYBOARD_BUTTON_TAB,Key::Tab},{KEYBOARD_BUTTON_BACKSPACE,Key::Backspace},
@@ -1654,11 +1753,20 @@ namespace bitforge::editor
 					Status(debug->LastNativeBuildReusedObject() ? "Native patch active · cached object" : "Native patch active");
 			}
 			WatchVisibleExecution();
-			if (world && !world->Update(dt))
+			if (world)
 			{
-				const auto fault = world->FaultResult();
-				ReportRuntimeFault(fault,"Play stopped · runtime fault");
-				Stop();
+				const bool was_paused = debug->Paused();
+				const auto request = std::exchange(resume_action,DebugResume::Wait);
+				if (!debug->UpdateWorld(*world,dt,request))
+				{
+					const auto fault = world->FaultResult();
+					ReportRuntimeFault(fault,"Play stopped · runtime fault");
+					Stop();
+				}
+				else if (debug->Paused() && (!was_paused || request != DebugResume::Wait))
+					ReportPause();
+				else if (was_paused && !debug->Paused())
+					Status("Script continued");
 			}
 			RefreshExecution();
 			if (play_scene)
@@ -1741,7 +1849,14 @@ namespace bitforge::editor
 
 	bool GraphWorkspace::Active() const noexcept { return state && state->active; }
 	bool GraphWorkspace::ShowsScene() const noexcept { return Active() && state->preview; }
-	bool GraphWorkspace::UpdatesScene() const noexcept { return Active() && (state->preview || state->play_scene); }
+	bool GraphWorkspace::UpdatesScene() const noexcept
+	{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		if (Active() && state->debug && state->debug->Paused())
+			return false;
+#endif
+		return Active() && (state->preview || state->play_scene);
+	}
 
 	bool GraphWorkspace::Text(std::string_view utf8) noexcept
 	{

@@ -162,6 +162,61 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckWorldBreakpoints(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto source = Read(samples / "Actor" / "Boost.bf");
+		const Source* input[]{&source};
+		DebugSession session(toolchain, bindings, DebugMode::Interpreted);
+		Require(session.ManualCompile(input), "compile interpreted breakpoint fixture");
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		for (int i = 0; i < 2; ++i)
+		{
+			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Breakpoint actor"));
+			Require(entity != wi::ecs::INVALID_ENTITY, "create breakpoint actor");
+			auto& attachment = scene.actor_scripts.Create(entity);
+			attachment.asset = boost.asset;
+			attachment.update = boost.graph;
+		}
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start interpreted breakpoint world");
+		const auto condition = [](float value)
+		{
+			return DebugCondition{DebugCondition::SlotKind::Local, 0, ValueType::F32, EncodeF32(value)};
+		};
+		session.SetBreakpoint(boost, 304, true, condition(99));
+		Require(session.UpdateWorld(world, 1.0f / 60) && !session.Paused() &&
+			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
+			"false typed condition does not stop an actor update");
+
+		session.SetBreakpoint(boost, 304, true, condition(0));
+		const auto paused_at = [&](Id node)
+		{
+			const auto frame = session.InspectPaused();
+			return frame && frame->location.function == boost && frame->location.node == node;
+		};
+		Require(session.UpdateWorld(world, 1.0f / 60) && paused_at(304) &&
+			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
+			"conditional breakpoint pauses before either actor's native work");
+		Require(session.UpdateWorld(world, 1.0f) && paused_at(304) && scene.gameplay_actors[0].move_speed == 2,
+			"waiting leaves the same update paused");
+		Require(session.UpdateWorld(world, 1.0f, DebugResume::StepNode) && paused_at(410) &&
+			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
+			"node step completes command and jump once and stops at the next visual node");
+		Require(session.UpdateWorld(world, 1.0f, DebugResume::Continue) && paused_at(304) &&
+			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
+			"continue finishes the first actor and then pauses before the second");
+		Require(session.UpdateWorld(world, 1.0f, DebugResume::Continue) && !session.Paused() &&
+			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 3,
+			"continuing the second actor completes the original tick without replay");
+		Require(session.UpdateWorld(world, 1.0f / 60) && paused_at(304) &&
+			!session.ManualCompile(input, &world) && !session.Paused() &&
+			session.Diagnostic().message.find("script update is paused") != std::string::npos &&
+			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 3,
+			"unsafe compile discards the paused invocation without running it");
+	}
+
 	void CheckExecutionWatch(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
 	{
 		auto source = Read(samples / "Source" / "Answer.bf");
@@ -817,6 +872,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckWorldBreakpoints(samples, toolchain, registry, bindings);
 		CheckExecutionWatch(samples, toolchain);
 		CheckFunctionProfile(samples, toolchain);
 		CheckNativeObjectCache(samples, toolchain);
