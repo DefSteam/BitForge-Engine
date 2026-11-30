@@ -437,6 +437,8 @@ void Editor::SaveWindowSize()
 
 void Editor::Exit()
 {
+	if (!renderComponent.graphWorkspace.CanExit())
+		return;
 	// Check all scenes for unsaved changes
 	for (int i = 0; i < (int)renderComponent.scenes.size(); ++i)
 	{
@@ -445,6 +447,10 @@ void Editor::Exit()
 			return;
 		}
 	}
+
+	if (renderComponent.renderPath)
+		renderComponent.renderPath->scene = &renderComponent.GetCurrentScene();
+	renderComponent.graphWorkspace.Release();
 
 	// Save window size to config
 	SaveWindowSize();
@@ -1166,7 +1172,7 @@ void EditorComponent::Load()
 	openButton.SetLocalizationEnabled(wi::gui::LocalizationEnabled::Tooltip);
 	openButton.SetShadowRadius(2);
 	openButton.font.params.shadowColor = wi::Color::Transparent();
-	openButton.SetTooltip("Open a scene, import an asset or execute a Lua script...\nSupported file types: .wiscene, .obj, .gltf, .glb, .vrm, .fbx, .lua, images, videos, sounds, etc.");
+	openButton.SetTooltip("Open a scene, import an asset or execute a Lua script...\nSupported file types: .wiscene, .bf, .bfproj, .obj, .gltf, .glb, .vrm, .fbx, .lua, images, videos, sounds, etc.");
 #ifdef PLATFORM_WINDOWS_DESKTOP
 	openButton.SetTooltip(openButton.GetTooltip() + "\nYou can also drag and drop a file onto the window to open it in the Editor.");
 #endif // PLATFORM_WINDOWS_DESKTOP
@@ -1178,6 +1184,8 @@ void EditorComponent::Load()
 		params.type = wi::helper::FileDialogParams::OPEN;
 		params.description = ".wiscene, .obj, .gltf, .glb, .vrm, .fbx, .ply, .lua, .mp4, .png, ...";
 		params.extensions.push_back("wiscene");
+		params.extensions.push_back("bf");
+		params.extensions.push_back("bfproj");
 		params.extensions.push_back("obj");
 		params.extensions.push_back("gltf");
 		params.extensions.push_back("glb");
@@ -1620,21 +1628,39 @@ void EditorComponent::Start()
 }
 void EditorComponent::PreUpdate()
 {
-	RenderPath2D::PreUpdate();
+	if (!graphWorkspace.Active())
+		RenderPath2D::PreUpdate();
 
-	renderPath->PreUpdate();
+	if (!graphWorkspace.Active() || graphWorkspace.UpdatesScene())
+		renderPath->PreUpdate();
 }
 void EditorComponent::FixedUpdate()
 {
-	RenderPath2D::FixedUpdate();
+	if (!graphWorkspace.Active())
+		RenderPath2D::FixedUpdate();
 
-	renderPath->FixedUpdate();
+	if (!graphWorkspace.Active() || graphWorkspace.UpdatesScene())
+		renderPath->FixedUpdate();
 }
 void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
+
+	if (!graphWorkspace.Active() && wi::input::Press(wi::input::KEYBOARD_BUTTON_F8))
+		graphWorkspace.Open();
+	if (graphWorkspace.Active())
+	{
+		graphWorkspace.Update(main->canvas, GetCurrentScene(), renderPath->scene, dt, this,
+			[](void* editor, const bitforge::editor::GraphWorkspace::Placement& placement) noexcept {
+				return static_cast<EditorComponent*>(editor)->PlaceScriptActor(placement);
+			});
+		if (graphWorkspace.UpdatesScene())
+			renderPath->Update(dt);
+		wi::profiler::EndRange(profrange);
+		return;
+	}
 
 	wi::renderer::SetDebugDrawEnabled(true);
 	if (screenshot)
@@ -3517,6 +3543,12 @@ void EditorComponent::Update(float dt)
 }
 void EditorComponent::PostUpdate()
 {
+	if (graphWorkspace.Active())
+	{
+		if (graphWorkspace.UpdatesScene())
+			renderPath->PostUpdate();
+		return;
+	}
 	RenderPath2D::PostUpdate();
 
 	renderPath->PostUpdate();
@@ -3602,6 +3634,12 @@ void EditorComponent::PreRender()
 }
 void EditorComponent::Render() const
 {
+	if (graphWorkspace.Active())
+	{
+		if (graphWorkspace.ShowsScene())
+			renderPath->Render();
+		return;
+	}
 	const Scene& scene = GetCurrentScene();
 	const CameraComponent& camera = GetCurrentEditorScene().camera;
 
@@ -4913,8 +4951,11 @@ void EditorComponent::Render() const
 }
 void EditorComponent::Compose(CommandList cmd) const
 {
-	GetDevice()->BindViewports(1, &viewport3D, cmd);
-	renderPath->Compose(cmd);
+	if (!graphWorkspace.Active() || graphWorkspace.ShowsScene())
+	{
+		GetDevice()->BindViewports(1, &viewport3D, cmd);
+		renderPath->Compose(cmd);
+	}
 
 	Viewport vp;
 	vp.top_left_x = 0;
@@ -4923,6 +4964,11 @@ void EditorComponent::Compose(CommandList cmd) const
 	vp.height = (float)GetPhysicalHeight();
 	GetDevice()->BindViewports(1, &vp, cmd);
 
+	if (graphWorkspace.Active())
+	{
+		graphWorkspace.Draw(main->canvas, cmd);
+		return;
+	}
 	RenderPath2D::Compose(cmd);
 
 	if (save_text_alpha > 0)
@@ -5565,11 +5611,72 @@ void EditorComponent::RegisterRecentlyUsed(std::string filename)
 	contentBrowserWnd.RefreshContent();
 }
 
+bool EditorComponent::PlaceScriptActor(const bitforge::editor::GraphWorkspace::Placement& placement) noexcept
+{
+	Scene& scene = GetCurrentScene();
+	Entity entity = INVALID_ENTITY;
+	if (!translator.selected.empty())
+	{
+		entity = translator.selected.back().entity;
+		const auto* script = scene.actor_scripts.GetComponent(entity);
+		if (!scene.transforms.Contains(entity) || (script && script->asset != placement.asset))
+			return false;
+	}
+	else
+	{
+		for (size_t i = 0; i < scene.actor_scripts.GetCount(); ++i)
+			if (scene.actor_scripts[i].asset == placement.asset)
+			{
+				entity = scene.actor_scripts.GetEntity(i);
+				break;
+			}
+	}
+
+	const bool create = entity == INVALID_ENTITY;
+	auto& history = AdvanceHistory();
+	if (create)
+	{
+		history << HISTORYOP_ADD;
+		RecordSelection(history);
+		RecordSelection(history);
+		entity = scene.Entity_CreateTransform(placement.name);
+	}
+	else
+	{
+		history << HISTORYOP_COMPONENT_DATA;
+		RecordEntity(history, entity);
+	}
+
+	auto* actor = scene.gameplay_actors.GetComponent(entity);
+	if (actor == nullptr)
+	{
+		actor = &scene.gameplay_actors.Create(entity);
+		actor->type_id = wi::gameplay::ACTOR_COMPONENT_TYPE;
+	}
+	auto* script = scene.actor_scripts.GetComponent(entity);
+	if (script == nullptr)
+	{
+		script = &scene.actor_scripts.Create(entity);
+		script->asset = placement.asset;
+	}
+	if (placement.role == 0) script->start = placement.graph;
+	else if (placement.role == 1) script->update = placement.graph;
+	else script->stop = placement.graph;
+	RecordEntity(history, entity);
+	componentsWnd.RefreshEntityTree();
+	return true;
+}
+
 void EditorComponent::Open(std::string filename)
 {
 	if (main->IsScriptReplacement())
 		return;
 	std::string extension = wi::helper::toUpper(wi::helper::GetExtensionFromFileName(filename));
+	if (extension == "BF" || extension == "BFPROJ")
+	{
+		graphWorkspace.Open(filename);
+		return;
+	}
 
 	FileType type = FileType::INVALID;
 	auto it = filetypes.find(extension);

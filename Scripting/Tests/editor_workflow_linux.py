@@ -1,0 +1,242 @@
+"""Exercise the real SDL3/Vulkan graph editor on an isolated X11 display."""
+
+import argparse
+import ctypes as c
+import ctypes.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+parser = argparse.ArgumentParser()
+parser.add_argument("editor", type=Path)
+parser.add_argument("repo", type=Path)
+parser.add_argument("cache", type=Path)
+parser.add_argument("mode", choices=("dev", "debug", "hybrid"))
+args = parser.parse_args()
+args.editor = args.editor.resolve()
+args.repo = args.repo.resolve()
+args.cache = args.cache.resolve()
+if not args.editor.is_file() or not args.cache.is_dir():
+    parser.error("expected a built editor and its warm shader cache")
+if not shutil.which("import"):
+    parser.error("ImageMagick import is required for screenshots")
+x = c.CDLL(ctypes.util.find_library("X11"))
+xt = c.CDLL(ctypes.util.find_library("Xtst"))
+D, W, U, I = c.c_void_p, c.c_ulong, c.c_uint, c.c_int
+
+def bind(lib, name, ret, types):
+    fn = getattr(lib, name)
+    fn.restype, fn.argtypes = ret, types
+    return fn
+
+open_display = bind(x, "XOpenDisplay", D, [c.c_char_p])
+root_window = bind(x, "XDefaultRootWindow", W, [D])
+query_tree = bind(x, "XQueryTree", I,[D,W,c.POINTER(W),c.POINTER(W),c.POINTER(c.POINTER(W)),c.POINTER(U)])
+fetch_name = bind(x, "XFetchName", I, [D,W,c.POINTER(c.c_char_p)])
+translate = bind(x,"XTranslateCoordinates",I,[D,W,W,I,I,c.POINTER(I),c.POINTER(I),c.POINTER(W)])
+flush = bind(x,"XFlush",I,[D])
+free = bind(x,"XFree",I,[D])
+focus = bind(x,"XSetInputFocus",I,[D,W,I,W])
+raise_window = bind(x,"XRaiseWindow",I,[D,W])
+key_code = bind(x,"XKeysymToKeycode",c.c_ubyte,[D,W])
+key_symbol = bind(x,"XStringToKeysym",W,[c.c_char_p])
+motion = bind(xt,"XTestFakeMotionEvent",I,[D,I,I,I,W])
+button = bind(xt,"XTestFakeButtonEvent",I,[D,U,I,W])
+key = bind(xt,"XTestFakeKeyEvent",I,[D,U,I,W])
+display = open_display(None)
+assert display, "isolated X11 display unavailable"
+root = root_window(display)
+
+def find_window():
+    r,p,n,children = W(),W(),U(),c.POINTER(W)()
+    assert query_tree(display,root,c.byref(r),c.byref(p),c.byref(children),c.byref(n))
+    try:
+        for w in list(children[:n.value]):
+            title = c.c_char_p()
+            if fetch_name(display,w,c.byref(title)) and title.value:
+                try:
+                    if b"BitForge Editor" in title.value:
+                        return w
+                finally:
+                    free(title)
+    finally:
+        if children:
+            free(children)
+
+def wait_for(check, seconds=60):
+    until=time.monotonic()+seconds
+    while time.monotonic()<until:
+        value=check()
+        if value:
+            return value
+        time.sleep(.1)
+    raise RuntimeError("timed out waiting for " + str(check))
+
+def click(px,py):
+    motion(display,-1,offset_x.value+px,offset_y.value+py,0)
+    button(display, 1, 1, 0)
+    flush(display)
+    time.sleep(.085)
+    button(display, 1, 0, 0)
+    flush(display)
+    time.sleep(.12)
+
+def drag(a,b):
+    motion(display,-1,offset_x.value+a[0],offset_y.value+a[1],0)
+    button(display, 1, 1, 0)
+    flush(display)
+    time.sleep(.13)
+    motion(display, -1, offset_x.value + b[0], offset_y.value + b[1], 0)
+    flush(display)
+    time.sleep(.13)
+    button(display, 1, 0, 0)
+    flush(display)
+    time.sleep(.18)
+
+def keyboard(letter, control=False):
+    def code(name):
+        return key_code(display, key_symbol(name.encode("ascii")))
+    if control:
+        key(display,code("Control_L"),1,0)
+    key(display, code(letter), 1, 0)
+    flush(display)
+    time.sleep(.08)
+    key(display,code(letter),0,0)
+    if control:
+        key(display,code("Control_L"),0,0)
+    flush(display)
+    time.sleep(.12)
+
+work=Path(tempfile.mkdtemp(prefix="bitforge-workspace-ui."))
+print(work,flush=True)
+(work/"Content").symlink_to(args.repo/"Content",target_is_directory=True)
+(work/"fonts").symlink_to(args.editor.parent/"fonts",target_is_directory=True)
+shutil.copytree(args.cache,work/"shaders",symlinks=True,copy_function=shutil.copy2)
+(work/"config.ini").write_text("width = 1280\nheight = 760\nwindow_maximized = false\n")
+samples = args.repo / "Samples" / "BitForgeScripting"
+graph = work / "Graph.bf"
+layout = work / "Graph.bflayout"
+entry = graph
+if args.mode == "dev":
+    fixture = samples / "Source" / "Answer.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+elif args.mode == "hybrid":
+    fixture = samples / "EditorDemo" / "ConditionalBoost.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    entry = work / "EditorDemo.bfproj"
+    entry.write_text('bitforge-project 1\nname "Editor smoke"\nsource-root "."\n')
+else:
+    fixture = samples / "Actor" / "Boost.bf"
+    layout.write_text("""bitforge-layout 1
+asset 300
+position 301 302 10240 20480
+position 301 304 290816 20480
+position 301 307 583680 20480
+""")
+shutil.copy2(fixture, graph)
+env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
+if args.mode in ("debug","hybrid"):
+    env["ASAN_OPTIONS"]="detect_leaks=0"
+    env["UBSAN_OPTIONS"]="halt_on_error=1"
+log=work/"editor.log"
+with log.open("w") as output:
+    editor=subprocess.Popen([str(args.editor),"vulkan","alwaysactive",str(entry)],cwd=work,env=env,stdout=output,stderr=output)
+    try:
+        window=wait_for(find_window)
+        raise_window(display,window)
+        focus(display,window,1,0)
+        flush(display)
+        offset_x,offset_y=I(),I()
+        child=W()
+        translate(display,window,root,0,0,c.byref(offset_x),c.byref(offset_y),c.byref(child))
+        def text():
+            return log.read_text(errors="replace")
+        def see(s):
+            wait_for(lambda: s in text() or editor.poll() is not None)
+            assert s in text(), "editor exited before " + s
+        def capture(name):
+            subprocess.run(["import","-window",hex(window),str(work/name)],check=True)
+        see("BitForge Engine Initialized")
+        time.sleep(1)
+        capture("graph.png")
+        if args.mode=="dev":
+            click(585,26)
+            see("Compile succeeded · play requires Linux Debug")
+            click(270,173)
+            click(1060,370)
+            keyboard("a",True)
+            keyboard("7")
+            click(1060,405)
+            see("Default updated")
+            click(510,26)
+            see("Graph saved")
+            assert '"i32" "7"' in graph.read_text()
+            click(346, 26)
+            wait_for(lambda: text().count("Opened Graph.bf") == 2)
+            click(585, 26)
+            capture("edited.png")
+            click(785, 26)
+        elif args.mode=="debug":
+            click(1100,538)
+            see("Event assigned to scene actor")
+            click(580,26)
+            see("Native patch active")
+            click(657,26)
+            see("Playing isolated scene")
+            capture("playing.png")
+            drag((520,153),(600,153))
+            see("Wire updated")
+            click(582,26)
+            see("Compile error")
+            click(514,26)
+            see("Graph saved")
+            assert "edge 306 308" not in graph.read_text()
+            capture("failure.png")
+            click(785,26)
+        elif args.mode=="hybrid":
+            click(1100,538) # place start
+            see("Event assigned")
+            click(1110,500) # lifecycle dropdown
+            click(1100,556) # choose Update
+            capture("update-role.png")
+            click(1100,538) # place update
+            wait_for(lambda: text().count("Event assigned") >= 2)
+            click(585,26)
+            see("Native patch active")
+            click(656,26)
+            see("Playing isolated scene")
+            capture("before.png")
+            click(314,173)
+            click(1070,368)
+            keyboard("a",True)
+            for char in "false":
+                keyboard(char)
+            click(1100,405)
+            see("Default updated")
+            click(585,26)
+            wait_for(lambda: text().count("Bytecode active") >= 2)
+            wait_for(lambda: text().count("Native patch active") >= 2)
+            assert "Compile error" not in text() and "Play stopped" not in text()
+            capture("after.png")
+            time.sleep(1)
+            capture("after_later.png")
+            click(508,26)
+            see("Graph saved")
+            assert '"bool" "false"' in graph.read_text()
+            click(724,26)
+            see("Play stopped")
+        if "AddressSanitizer" in text() or "runtime error:" in text() or "editor just crashed" in text():
+            raise RuntimeError("editor reported a fault, inspect " + str(log))
+    finally:
+        if editor.poll() is None:
+            editor.terminate()
+            try:
+                editor.wait(3)
+            except subprocess.TimeoutExpired:
+                editor.kill()
+                editor.wait(3)
+
+print("graph workspace", args.mode, "smoke passed", flush=True)

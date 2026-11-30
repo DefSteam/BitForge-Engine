@@ -48,6 +48,27 @@ else ()
 
 endif ()
 
+add_subdirectory(VeyraRuntime)
+add_library(BitForgeGraphWorkspace STATIC
+    GraphWorkspace/GraphCanvas.cpp
+    GraphWorkspace/GraphWorkspace.cpp
+)
+target_include_directories(BitForgeGraphWorkspace PUBLIC GraphWorkspace)
+target_link_libraries(BitForgeGraphWorkspace PRIVATE
+    BitForgeGraphDocument BitForgeScriptCompiler BitForgeVeyraRuntime WickedEngine
+)
+bitforge_enable_exceptions(BitForgeGraphWorkspace)
+if(TARGET BitForgeScriptDebug)
+    target_link_libraries(BitForgeGraphWorkspace PRIVATE BitForgeScriptDebug BitForgeScriptWorld)
+    target_compile_definitions(BitForgeGraphWorkspace PRIVATE
+        BITFORGE_EDITOR_SCRIPT_DEBUG
+        BITFORGE_PATCH_CXX="${CMAKE_CXX_COMPILER}"
+        BITFORGE_PATCH_RUNTIME="${PROJECT_SOURCE_DIR}/Scripting/Runtime"
+        BITFORGE_PATCH_HEADERS="${PROJECT_SOURCE_DIR}/Scripting/HotReload"
+    )
+endif()
+target_link_libraries(Editor PRIVATE BitForgeGraphWorkspace)
+
 set_target_properties(Editor PROPERTIES OUTPUT_NAME "BitForgeEditor")
 add_custom_target(BitForgeEditorTarget DEPENDS Editor)
 

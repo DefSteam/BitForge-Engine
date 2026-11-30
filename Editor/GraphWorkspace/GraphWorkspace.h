@@ -1,0 +1,46 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace wi
+{
+	struct Canvas;
+	namespace scene { struct Scene; }
+	namespace graphics { struct CommandList; }
+}
+
+namespace bitforge::editor
+{
+	// Editor owns this workspace. Its methods catch authoring failures before
+	// returning to the legacy engine and editor targets.
+	class GraphWorkspace
+	{
+	public:
+		GraphWorkspace();
+		~GraphWorkspace();
+		bool Open(std::string_view path = {}) noexcept;
+		bool Active() const noexcept;
+		bool ShowsScene() const noexcept;
+		bool UpdatesScene() const noexcept;
+		bool Text(std::string_view utf8) noexcept;
+		bool CanExit() noexcept;
+		void Release() noexcept;
+		struct Placement
+		{
+			std::uint64_t asset, graph;
+			unsigned role;
+			const std::string& name;
+		};
+		using PlaceActor = bool (*)(void*, const Placement&) noexcept;
+		void Update(const wi::Canvas& canvas, wi::scene::Scene& authored,
+			wi::scene::Scene*& rendered, float dt, void* editor, PlaceActor place) noexcept;
+		void Draw(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const noexcept;
+
+	private:
+		struct State;
+		std::unique_ptr<State> state;
+	};
+}

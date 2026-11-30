@@ -1,4 +1,4 @@
-# Graph source example
+# BitForge Scripting sample projects
 
 Build the shared engine CLI from the repository root.
 
@@ -10,7 +10,7 @@ Build/Scripting/bitforge canonicalize Samples/BitForgeScripting/Source/Answer.bf
 Build/Scripting/bitforge fingerprint Samples/BitForgeScripting/Source/Answer.bf
 ```
 
-The project discovers `.bf` source beneath each configured source root. The sample describes an entry node connected to a return node with a default value of 42. The current CLI validates file structure and asset identities. Compilation and play are pending.
+The project discovers `.bf` source beneath each configured source root. The sample describes an entry node connected to a return node with a default value of 42. The CLI validates file structure and asset identities. `ir`, `emit-cpp`, and `emit-header` perform semantic compilation.
 
 The source file groups pins under nodes and nodes under graphs. References use decimal IDs. Change the graph name while keeping ID `101` to preserve all layout references. Change a coordinate in `Answer.bflayout` and run the fingerprint command again to verify that the separate layout has no effect on the logic fingerprint. Layout coordinates use 1/1024 of a logical pixel.
 
@@ -25,7 +25,7 @@ Build/Scripting/packages/RelWithDebInfo/NativeDemo/bin/BitForgeNativeDemo
 ctest --test-dir Build -R 'BitForge(Script|Native)' --output-on-failure
 ```
 
-The native sample returns 42, sums the integers from 0 to 9, computes 10 factorial, and increments a scene actor's registered move speed at start, update, and stop. The native sample saves the actor's event bindings in an engine scene archive, loads a separate play scene, and leaves the authored scene unchanged. Building the package compiles every graph in the sample project. The package contains the headless executable with generated C++ gameplay and license notices. It uses the system SDL runtime. Use the corresponding build tree and configuration directory for Release.
+The native sample returns 42, sums the integers from 0 to 9, computes 10 factorial, and increments a scene actor's registered move speed at start, update, and stop. It saves event bindings in an engine scene archive, loads a separate play scene, and leaves the authored scene unchanged. Building the package compiles every graph in the sample project. The package contains the headless executable with generated C++ gameplay and license notices. It uses the system SDL runtime. Use the corresponding build tree and configuration directory for Release.
 
 The compiler currently supports function graphs, scene-bound lifecycle event graphs, `i32` and `bool`, and single results. Lifecycle event graphs accept no parameters and return no value. Entry data outputs are parameters ordered by their `index` metadata. Execution links can flow back to a branch to form a loop. Each local has a typed initial literal and a data output that reads its current value. A store names its target local by ID. Calls take `arg0`, `arg1`, and subsequent labeled inputs in index order, then commit a returned value to the local named by `result`. Native nodes use registered type and member IDs. The sample native command uses the current actor as its receiver.
 
@@ -39,3 +39,28 @@ ctest --test-dir Build/Debug -R '^BitForgeScriptDebugTest$' --output-on-failure
 ```
 
 The Linux Debug test uses the configured C++ compiler and the engine worker pool. It starts a scene actor, changes a function, and observes bytecode immediately after manual compilation. An unchanged native caller uses the new function through the Debug dispatch table. The test then waits for native activation, supersedes pending generations, restores source and compiles it again, and checks that graph and compiler errors stop the session. A separate invocation holds a native frame open through replacement and stop to verify module lifetime.
+
+## Work in BitForge Editor
+
+Open a `.bf` or `.bfproj` from the editor's Open dialog, or press **F8** to open the scripting workspace. On Linux the editor also accepts the graph or project path as a command-line argument. Use **Open asset** to switch files within an open project. The graph list switches between event and function graphs in the selected file.
+
+- **New actor** creates an asset at the path in the workspace. Add an event or a function, then choose an operation in the node palette and click **Add node**.
+- Drag from one pin to another to connect compatible types. Drag across the same two endpoints again to disconnect a wire. Click a data input to edit its default in the inspector, then click **Apply default**.
+- Drag a node by its body to reposition it. Drag the background with the middle or right mouse button to pan, and use the wheel to zoom. Up and Down select nodes when the canvas has focus.
+- Use **Undo**, **Redo**, and **Save** to manage graph edits. The editor saves logic and layout separately.
+- Click **Compile** for semantic validation. A graph-local diagnostic selects and centers its node. Authoring operations can leave a graph temporarily incomplete.
+
+For a first play session in a Linux Debug editor, open a copy of `EditorDemo.bfproj` and its `EditorDemo` source directory. Keep its event graph selected, choose **Start**, and click **Place script actor**. Choose **Update** and place again to assign the same event to update on the actor. An existing selected scene entity can receive the attachment. Clear the selection to create an actor or update the existing actor for this asset. Close the workspace to save or reopen the authored scene through the regular editor.
+
+Compile manually and click **Play**. The play scene has separate ECS storage, and the inspector shows the current backend and actor speed. Use **Scene / Graph** to switch the center of the workspace between the scene and the graph. Disconnect an execution wire and click Compile to stop play with a graph diagnostic. Restore the wire with Undo, then compile again. For a valid live edit, select the branch’s blue **condition** input and change its default from `true` to `false`. Apply the default, then compile while play continues. Actor speed stops increasing as soon as the new bytecode runs, and remains stable after the native patch activates. The **Stop** button releases the play scene and patch session.
+
+### Automated Linux editor smoke
+
+The optional X11 smoke driver uses Xvfb, XTest, ImageMagick and a warm shader cache. It creates its own project and scene workspace under `/tmp` and captures the running editor.
+
+```sh
+xvfb-run -a -s '-screen 0 1440x900x24' python Scripting/Tests/editor_workflow_linux.py \
+    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders hybrid
+```
+
+Use `debug` to check compilation failure during play or `dev` with the Development editor to check graph editing, saving and reopening. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.

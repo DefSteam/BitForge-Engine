@@ -12,12 +12,15 @@
 #include "PaintToolWindow.h"
 #include "GeneralWindow.h"
 #include "IconDefinitions.h"
+#include "GraphWorkspace/GraphWorkspace.h"
 
 class Editor;
 class EditorComponent : public wi::RenderPath2D
 {
 public:
 	Editor* main = nullptr;
+	bitforge::editor::GraphWorkspace graphWorkspace;
+	bool PlaceScriptActor(const bitforge::editor::GraphWorkspace::Placement& placement) noexcept;
 
 	wi::gui::Button newSceneButton;
 

@@ -1,0 +1,1122 @@
+#include "GraphWorkspace.h"
+
+#include "GraphCanvas.h"
+#include "Compiler.h"
+#include "EngineBindingSignatures.h"
+#include "Project.h"
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+#include "DebugSession.h"
+#include "ScriptWorld.h"
+#endif
+#include <veyra/ui.hpp>
+#include "wiBacklog.h"
+#include "wiFont.h"
+#include "wiGraphicsDevice.h"
+#include "wiImage.h"
+#include "wiHelper.h"
+#include "wiInput.h"
+#include "wiScene.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+#include <utility>
+
+namespace bitforge::editor
+{
+	using namespace scripting;
+	namespace
+	{
+		namespace fs = std::filesystem;
+		constexpr float rail = 254, toolbar = 50, footer = 36;
+		constexpr std::array palette{
+			"entry", "return", "branch", "local", "store", "add", "subtract",
+			"multiply", "divide", "equal", "less", "native"
+		};
+
+		void Require(bool valid)
+		{
+			if (!valid)
+				throw std::runtime_error("VeyraUI could not construct the graph workspace");
+		}
+
+		veyra::Slot Position(float x, float y, float width, float height)
+		{
+			veyra::Slot slot;
+			slot.offset_x = x;
+			slot.offset_y = y;
+			slot.offset_width = width;
+			slot.offset_height = height;
+			return slot;
+		}
+
+		bool IsOutput(PinKind kind)
+		{
+			return kind == PinKind::DataOut || kind == PinKind::ExecOut;
+		}
+
+		wi::Color AsColor(veyra::Color c) { return wi::Color(c.r,c.g,c.b,c.a); }
+
+		void DrawChrome(const veyra::UIContext& ui, const wi::Canvas& canvas, wi::graphics::CommandList cmd)
+		{
+			wi::image::SetCanvas(canvas);
+			wi::font::SetCanvas(canvas);
+			const float dpi = canvas.GetDPIScaling();
+			using wi::graphics::Rect;
+			auto* device = wi::graphics::GetDevice();
+			std::vector<Rect> clips{{0,0,int(canvas.GetPhysicalWidth()),int(canvas.GetPhysicalHeight())}};
+			const auto fill = [&](float x, float y, float w, float h, veyra::Color color, float radius)
+			{
+				if (w <= 0 || h <= 0)
+					return;
+				wi::image::Params draw(x,y,w,h,AsColor(color));
+				if (radius > 0)
+				{
+					draw.enableCornerRounding();
+					for (auto& corner : draw.corners_rounding)
+						corner.radius = radius;
+				}
+				wi::image::Draw(nullptr, draw, cmd);
+			};
+
+			for (const auto& draw : ui.draw_commands())
+			{
+				const auto& b = draw.rect;
+				const float x = b.x / dpi, y = b.y / dpi, w = b.width / dpi, h = b.height / dpi;
+				using enum veyra::DrawKind;
+				switch (draw.kind)
+				{
+				case FillRect:
+					fill(x,y,w,h,draw.color,0);
+					break;
+				case FillCircle:
+				case FillRoundedRect:
+					fill(x,y,w,h,draw.color,draw.kind == FillCircle ? w/2 : draw.corner_radius/dpi);
+					break;
+				case StrokeRoundedRect:
+				{
+					const float t = std::max(1.0f/dpi, draw.thickness/dpi);
+					fill(x,y,w,t,draw.color,0);
+					fill(x,y+h-t,w,t,draw.color,0);
+					fill(x,y,t,h,draw.color,0);
+					fill(x+w-t,y,t,h,draw.color,0);
+					break;
+				}
+				case ShadowRoundedRect:
+					fill(x+draw.offset_x/dpi,y+draw.offset_y/dpi,w,h,draw.color,draw.corner_radius/dpi);
+					break;
+				case Text:
+				{
+					wi::font::Params font;
+					font.size = int(draw.font_size/dpi);
+					font.color = AsColor(draw.color);
+					font.v_align = wi::font::WIFALIGN_CENTER;
+					font.position = {x+draw.text_inset/dpi,y+h/2,0};
+					if (draw.text_alignment == veyra::TextAlignment::Center)
+					{
+						font.position.x = x+w/2;
+						font.h_align = wi::font::WIFALIGN_CENTER;
+					}
+					const auto prefix_width = [&](std::size_t count)
+					{
+						return wi::font::TextWidth(draw.text.data(), std::min(count, draw.text.size()), font);
+					};
+					if (draw.selection_start < draw.selection_end && draw.selection_end <= draw.text.size())
+					{
+						const auto start = prefix_width(draw.selection_start);
+						fill(font.position.x+start,y+3,prefix_width(draw.selection_end)-start,h-6,draw.selection_color,0);
+					}
+					wi::font::Draw(draw.text,font,cmd);
+					if (draw.text_cursor <= draw.text.size())
+						fill(font.position.x+prefix_width(draw.text_cursor),y+4,1,h-8,draw.color,0);
+					break;
+				}
+				case ClipPush:
+				{
+					const auto& prev = clips.back();
+					Rect next{std::max(prev.left,int(b.x)),std::max(prev.top,int(b.y)),
+						std::min(prev.right,int(b.x+b.width)),std::min(prev.bottom,int(b.y+b.height))};
+					next.right = std::max(next.left,next.right);
+					next.bottom = std::max(next.top,next.bottom);
+					clips.push_back(next);
+					device->BindScissorRects(1,&next,cmd);
+					break;
+				}
+				case ClipPop:
+					if (clips.size() > 1)
+						clips.pop_back();
+					device->BindScissorRects(1,&clips.back(),cmd);
+					break;
+				case Image:
+					break; // The workspace uses font and geometry commands.
+				}
+			}
+			device->BindScissorRects(1, &clips.front(), cmd);
+		}
+	}
+
+	struct GraphWorkspace::State
+	{
+		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
+			ApplyDefault, Compile, Attach, Play, Preview, Stop, Close };
+		veyra::UIContext ui;
+		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
+			status_label, inspector, role_list, play_stats;
+		struct Control
+		{
+			veyra::WidgetHandle widget;
+			float x,y,w,h;
+			bool side = false;
+			bool bottom = false;
+		};
+		std::vector<Control> layout;
+		GraphCanvas canvas;
+		std::optional<GraphDocument> document;
+		fs::path project_file;
+		std::map<Id,SourceAsset> project_assets;
+		std::vector<Id> assets_in_ui, graphs_in_ui;
+		Id graph = 0;
+		GraphCanvas::Hit selected;
+		Id wire = 0;
+		Action action = Action::None;
+		bool active = false;
+		bool built = false;
+		bool was_left = false;
+		bool was_pan = false;
+		bool canvas_click = false;
+		bool preview = false;
+		float layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
+		GraphCanvas::Point pointer, last;
+		std::string status = "Open a .bf or .bfproj file";
+		std::string unbuilt_path;
+		wi::gameplay::TypeRegistry registry;
+		std::unique_ptr<wi::scene::Scene> play_scene;
+		std::optional<std::uint64_t> compiled_source;
+		std::string play_indicator;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		std::unique_ptr<DebugSession> debug;
+		std::unique_ptr<ScriptWorld> world;
+#endif
+
+		State()
+		{
+			Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze());
+		}
+
+		void Status(std::string message)
+		{
+			status = std::move(message);
+			wi::backlog::post("[BitForge Scripting] " + status);
+			if (built)
+				(void)ui.set_text(status_label,status);
+		}
+
+		veyra::WidgetHandle Place(veyra::Result<veyra::WidgetHandle> widget,
+			float x,float y,float w,float h,bool side = false,bool bottom = false)
+		{
+			Require(bool(widget));
+			auto handle = widget.value();
+			layout.push_back({handle,x,y,w,h,side,bottom});
+			return handle;
+		}
+
+		void Button(const char* text, Action cmd, float x,float y,float w,bool side = false)
+		{
+			Place(ui.create_button(controls,text,[this,cmd] { action = cmd; }),x,y,w,32,side);
+		}
+
+		void Build()
+		{
+			auto r = ui.create_root(960,600);
+			Require(bool(r));
+			root = r.value();
+			controls = ui.create_canvas(root).value();
+			veyra::Theme theme;
+			theme.panel_background = {21,27,37,255};
+			theme.button = {39,51,70,245};
+			theme.control_background = {18,23,32,255};
+			theme.control_accent = {95,161,255,255};
+			Require(bool(ui.set_theme(theme)));
+			ui.set_text_measure_callback([](std::string_view text,float size) {
+				wi::font::Params font;
+				font.size = int(size);
+				return wi::font::TextWidth(text.data(),text.size(),font);
+			});
+			ui.set_clipboard_callbacks([] {
+				std::string text;
+				wi::helper::StringConvert(wi::helper::GetClipboardText(),text);
+				return text;
+			},[](std::string_view utf8) {
+				std::wstring text;
+				wi::helper::StringConvert(std::string(utf8),text);
+				wi::helper::SetClipboardText(text);
+			});
+			path_field = Place(ui.create_editable_text(controls,unbuilt_path),12,9,292,32);
+			Button("Open",Action::Open,312,9,63);
+			Button("New actor",Action::New,381,9,92);
+			Button("Save",Action::Save,479,9,60);
+			Button("Compile",Action::Compile,545,9,82);
+			Button("Play",Action::Play,633,9,55);
+			Button("Stop",Action::Stop,694,9,55);
+			Button("Close",Action::Close,755,9,65);
+			Button("Scene / Graph",Action::Preview,10,547,rail-20,true);
+			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
+			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
+			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
+				10,99,rail-20,29,true);
+			Button("Add event",Action::AddGraph,10,134,112,true);
+			Button("Add function",Action::AddFunction,128,134,116,true);
+			std::vector<std::string> node_names(palette.begin(),palette.end());
+			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,rail-20,29,true);
+			Button("Add node",Action::AddNode,10,222,112,true);
+			Button("Delete node",Action::DeleteNode,128,222,116,true);
+			inspector = Place(ui.create_text_box(controls,"Select a data input"),10,272,rail-20,26,true);
+			default_field = Place(ui.create_editable_text(controls,""),10,304,rail-20,29,true);
+			Button("Apply default",Action::ApplyDefault,10,340,rail-20,true);
+			Button("Undo",Action::Undo,10,382,112,true);
+			Button("Redo",Action::Redo,128,382,116,true);
+			role_list = Place(ui.create_dropdown(controls,{"Start", "Update", "Stop"}),
+				10,435,rail-20,29,true);
+			Button("Place script actor",Action::Attach,10,471,rail-20,true);
+			play_stats = Place(ui.create_text_box(controls,""),10,510,rail-20,30,true);
+			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
+			built = true;
+			RefreshAssets();
+			RefreshGraphs();
+		}
+
+		void SetPath(std::string path)
+		{
+			unbuilt_path = std::move(path);
+			if (built)
+				(void)ui.set_text(path_field,unbuilt_path);
+		}
+
+		void RefreshAssets()
+		{
+			if (!built)
+				return;
+			assets_in_ui.clear();
+			std::vector<std::string> choices;
+			std::size_t index = 0;
+			for (const auto& [id,asset] : project_assets)
+			{
+				if (document && document->Current().logic.id == id)
+					index = choices.size();
+				assets_in_ui.push_back(id);
+				choices.push_back(asset.source.name);
+			}
+			if (choices.empty())
+				choices.emplace_back("No project open");
+			(void)ui.set_options(asset_list,std::move(choices),index);
+		}
+
+		void RefreshGraphs()
+		{
+			if (!built)
+				return;
+			graphs_in_ui.clear();
+			std::vector<std::string> labels;
+			std::size_t index = 0;
+			if (document)
+				for (const auto& [id,g] : document->Current().logic.graphs)
+				{
+					if (graph == id)
+						index = labels.size();
+					graphs_in_ui.push_back(id);
+					labels.push_back(g.name);
+				}
+			if (labels.empty())
+				labels.emplace_back("No graph");
+			(void)ui.set_options(graph_list,std::move(labels),index);
+			ChooseGraph();
+		}
+
+		void ChooseGraph()
+		{
+			const auto index = ui.selected_index(graph_list);
+			const Id next = index && index.value() < graphs_in_ui.size() ? graphs_in_ui[index.value()] : 0;
+			if (next != graph)
+			{
+				graph = next;
+				wire = 0;
+				canvas.Reset();
+			}
+			SetSelection({});
+			SyncCanvas();
+		}
+
+		void SyncCanvas()
+		{
+			if (document)
+				canvas.SetGraph(document->Current(),graph);
+		}
+
+		const Graph* GraphSource() const
+		{
+			if (!document)
+				return nullptr;
+			const auto& graphs = document->Current().logic.graphs;
+			const auto found = graphs.find(graph);
+			return found == graphs.end() ? nullptr : &found->second;
+		}
+
+		const Pin* FindPin(Id pin) const
+		{
+			if (const auto* source = GraphSource())
+				for (const auto& [node_id,node] : source->nodes)
+					if (const auto it = node.pins.find(pin); it != node.pins.end())
+						return &it->second;
+			return nullptr;
+		}
+
+		void SetSelection(GraphCanvas::Hit hit)
+		{
+			selected = hit;
+			canvas.Select(hit);
+			if (!built)
+				return;
+			const auto* pin = FindPin(hit.pin);
+			const bool default_input = pin && pin->kind == PinKind::DataIn;
+			(void)ui.set_text(inspector,default_input ? pin->name + " · " + pin->type : "Select a data input");
+			(void)ui.set_text(default_field,default_input ? pin->default_value : "");
+			(void)ui.set_enabled(default_field,default_input);
+		}
+
+		bool CanReplace()
+		{
+			if (document && document->IsDirty())
+			{
+				Status("Save your graph or undo your edits before switching files.");
+				return false;
+			}
+			if (play_scene)
+			{
+				Status("Stop play before switching files.");
+				return false;
+			}
+			return true;
+		}
+
+		bool ReadProjectFile(const fs::path& file, std::map<Id,SourceAsset>& result)
+		{
+			std::ifstream input(file,std::ios::binary);
+			Project project;
+			Diagnostic diag;
+			fs::path problem;
+			if (!input || !ReadProject(input,project,diag) || !LoadProjectAssets(file,project,result,problem,diag))
+			{
+				Status((problem.empty() ? file : problem).filename().string() + " · " +
+					(diag.message.empty() ? "Could not open project" : diag.message));
+				return false;
+			}
+			return true;
+		}
+
+		bool OpenFile(const fs::path& file)
+		{
+			if (!CanReplace())
+				return false;
+			std::map<Id,SourceAsset> index;
+			auto logic = file;
+			if (file.extension() == ".bfproj")
+			{
+				if (!ReadProjectFile(file,index))
+					return false;
+				if (!index.empty())
+					logic = index.begin()->second.file;
+			}
+			Diagnostic diag;
+			std::optional<GraphDocument> opened;
+			if (logic.extension() != ".bfproj")
+			{
+				opened = GraphDocument::Open(logic,diag);
+				if (!opened)
+				{
+					Status(diag.message);
+					return false;
+				}
+			}
+			Stop();
+			project_file = file.extension() == ".bfproj" ? file : fs::path{};
+			project_assets = std::move(index);
+			document = std::move(opened);
+			graph = 0;
+			canvas.Reset();
+			SetPath(logic.string());
+			RefreshAssets();
+			RefreshGraphs();
+			Status(document ? "Opened " + logic.filename().string() : "Project is empty. Create an actor asset.");
+			return true;
+		}
+
+		void OpenAsset()
+		{
+			const auto choice = ui.selected_index(asset_list);
+			if (!choice || choice.value() >= assets_in_ui.size() || !CanReplace())
+				return;
+			const auto& asset = project_assets.at(assets_in_ui[choice.value()]);
+			Diagnostic diag;
+			auto opened = GraphDocument::Open(asset.file,diag);
+			if (!opened)
+			{
+				Status(diag.message);
+				return;
+			}
+			document = std::move(opened);
+			graph = 0;
+			canvas.Reset();
+			SetPath(asset.file.string());
+			RefreshGraphs();
+			Status("Opened " + asset.source.name);
+		}
+
+		void CreateFile(const fs::path& file)
+		{
+			if (!CanReplace())
+				return;
+			if (file.extension() != ".bf")
+			{
+				Status("Enter a .bf path for the new actor asset.");
+				return;
+			}
+			Diagnostic diag;
+			Source source;
+			source.id = wi::gameplay::StableId(fs::absolute(file).lexically_normal().string());
+			source.name = file.stem().string();
+			auto created = GraphDocument::Create(std::move(source),diag);
+			if (!created || !created->AddGraph(created->NewId(),GraphKind::Event,"Start",diag) ||
+				!created->Save(file,diag))
+			{
+				Status(diag.message);
+				return;
+			}
+			Stop();
+			document = std::move(created);
+			if (!project_file.empty())
+				ReadProjectFile(project_file,project_assets);
+			RefreshAssets();
+			RefreshGraphs();
+			Status("Actor asset created. Add entry and return nodes.");
+		}
+
+		void AddNode()
+		{
+			const auto choice = ui.selected_index(node_list);
+			const auto* current = GraphSource();
+			if (!choice || choice.value() >= palette.size() || !current)
+				return;
+			Node node;
+			node.operation = palette[choice.value()];
+			const auto id = document->NewId();
+			const auto add = [&](PinKind kind,const char* name,const char* type = "",const char* value = "")
+			{
+				node.pins.emplace(document->NewId(), Pin{kind,name,type,value,{}});
+			};
+			using enum PinKind;
+			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
+			const auto& op = node.operation;
+			if (op == "entry") add(ExecOut,"then");
+			else if (op == "return")
+			{
+				add(ExecIn,"in");
+				if (current->kind == GraphKind::Function)
+					add(DataIn,"value","i32","0");
+			}
+			else if (op == "branch")
+			{
+				add(ExecIn,"in"); add(DataIn,"condition","bool","true");
+				add(ExecOut,"true"); add(ExecOut,"false");
+			}
+			else if (op == "local")
+			{
+				add(DataIn,"initial","i32","0"); add(DataOut,"value","i32");
+			}
+			else if (op == "store")
+			{
+				const auto local = std::find_if(current->nodes.begin(),current->nodes.end(),[](const auto& entry)
+				{
+					return entry.second.operation == "local";
+				});
+				if (local == current->nodes.end())
+				{
+					Status("Add a local before creating a store.");
+					return;
+				}
+				exec(); add(DataIn,"value","i32","0");
+				node.metadata["local"] = std::to_string(local->first);
+			}
+			else if (op == "native")
+			{
+				exec();
+				node.metadata["type"] = std::to_string(wi::gameplay::ACTOR_COMPONENT_TYPE);
+				node.metadata["member"] = std::to_string(wi::gameplay::ACTOR_BOOST_SPEED_FUNCTION);
+			}
+			else
+			{
+				add(DataIn,"left","i32","0"); add(DataIn,"right","i32","1");
+				add(DataOut,"value",op == "equal" || op == "less" ? "bool" : "i32");
+			}
+			const auto point = canvas.ToGraph({60+float(current->nodes.size()%4)*224,115+float(current->nodes.size()/4)*140});
+			Diagnostic diag;
+			if (document->AddNode(graph,id,std::move(node),{std::llround(point.x*1024),std::llround(point.y*1024)},diag))
+				SetSelection({id,0});
+			else
+				Status(diag.message);
+		}
+
+		void ApplyWire(Id a,Id b)
+		{
+			const auto* from = FindPin(a);
+			const auto* to = FindPin(b);
+			if (!from || !to || a == b)
+				return;
+			if (!IsOutput(from->kind))
+			{
+				std::swap(a,b);
+				std::swap(from,to);
+			}
+			if (from->type != to->type)
+			{
+				Status("Pins have incompatible types.");
+				return;
+			}
+			Diagnostic diag;
+			const auto* source = GraphSource();
+			const auto attached = std::find_if(source->edges.begin(),source->edges.end(),
+				[&](auto e) { return e.source == a && e.destination == b; });
+			const bool ok = attached == source->edges.end() ? document->Connect(graph,a,b,diag) :
+				document->Disconnect(graph,{a,b},diag);
+			Status(ok ? "Wire updated" : diag.message);
+		}
+
+		void Stop()
+		{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			world.reset();
+			debug.reset();
+#endif
+			play_scene.reset();
+			compiled_source.reset();
+			play_indicator.clear();
+			preview = false;
+		}
+
+		void Report(const CompileError& error)
+		{
+			Status("Compile error · " + error.message + " [" + std::to_string(error.location.function.graph) +
+				"/" + std::to_string(error.location.node) + "/" + std::to_string(error.location.pin) + "]");
+			if (!document || document->Current().logic.id != error.location.function.asset)
+				return;
+			const auto it = std::find(graphs_in_ui.begin(),graphs_in_ui.end(),error.location.function.graph);
+			if (it != graphs_in_ui.end())
+			{
+				std::vector<std::string> labels;
+				for (auto id : graphs_in_ui)
+					labels.push_back(document->Current().logic.graphs.at(id).name);
+				(void)ui.set_options(graph_list,std::move(labels),std::size_t(it-graphs_in_ui.begin()));
+				ChooseGraph();
+				SetSelection({error.location.node,error.location.pin});
+				canvas.Center(error.location.node);
+			}
+		}
+
+		void CompileProject()
+		{
+			if (!document)
+				return;
+			std::map<Id,SourceAsset> files;
+			if (!project_file.empty() && !ReadProjectFile(project_file,files))
+			{
+				Stop();
+				return;
+			}
+			const auto& source = document->Current().logic;
+			const auto previous = files.find(source.id);
+			if (previous != files.end() && !fs::equivalent(previous->second.file,document->Path()))
+			{
+				Stop();
+				Status("Another project file uses this asset ID.");
+				return;
+			}
+			std::vector<const Source*> sources{&source};
+			for (const auto& [id,asset] : files)
+				if (id != source.id)
+					sources.push_back(&asset.source);
+			const wi::gameplay::TypeId types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
+			const auto signatures = ExportActorCommands(registry,types);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (!debug)
+				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
+					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},signatures);
+			if (!debug->ManualCompile(sources))
+			{
+				const auto error = debug->Diagnostic();
+				Stop();
+				Report(error);
+				return;
+			}
+			Status(debug->WaitingForNative() ? "Bytecode active · building native patch" : "Compile succeeded");
+#else
+			ProgramIR program;
+			CompileError error;
+			if (!Compile(sources,signatures,program,error))
+			{
+				Report(error);
+				return;
+			}
+			Status("Compile succeeded · play requires Linux Debug");
+#endif
+			compiled_source = SemanticFingerprint(source);
+		}
+
+		void Attach(void* editor,PlaceActor place)
+		{
+			if (!document || !GraphSource() || GraphSource()->kind != GraphKind::Event || play_scene)
+			{
+				Status("Select an event graph and stop play before placing an actor.");
+				return;
+			}
+			const auto& source = document->Current().logic;
+			const auto role = ui.selected_index(role_list);
+			Status(place(editor,{source.id,graph,role ? unsigned(role.value()) : 0,source.name}) ?
+				"Event assigned to scene actor. Save the scene from the editor." :
+				"Select an actor that uses this asset, or clear the scene selection.");
+		}
+
+		void Play(wi::scene::Scene& authored)
+		{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (play_scene)
+				return;
+			if (!document || !debug || !compiled_source || *compiled_source != SemanticFingerprint(document->Current().logic))
+			{
+				Status("Compile the current graph before starting play.");
+				return;
+			}
+			if (!authored.actor_scripts.GetCount())
+			{
+				Status("Place a script actor in this scene before playing.");
+				return;
+			}
+			wi::Archive archive;
+			archive.SetReadModeAndResetPos(false);
+			authored.Serialize(archive);
+			archive.SetReadModeAndResetPos(true);
+			play_scene = std::make_unique<wi::scene::Scene>();
+			play_scene->Serialize(archive);
+			world = std::make_unique<ScriptWorld>(*play_scene,registry);
+			if (!world->Start(debug->Lifecycle()))
+			{
+				const auto fault = world->FaultResult();
+				Stop();
+				Status("Play could not start · graph " + std::to_string(fault.location.function.graph));
+				return;
+			}
+			Status("Playing isolated scene");
+#else
+			(void)authored;
+			Status("Play requires Linux Debug");
+#endif
+		}
+
+		void Apply(wi::scene::Scene& authored,void* editor,PlaceActor place)
+		{
+			const auto cmd = std::exchange(action,Action::None);
+			Diagnostic diag;
+			const auto path = ui.text(path_field);
+			switch (cmd)
+			{
+			case Action::None: break;
+			case Action::Open: if (path) OpenFile(path.value()); break;
+			case Action::New: if (path) CreateFile(path.value()); break;
+			case Action::OpenAsset: OpenAsset(); break;
+			case Action::Save:
+				if (document && path)
+					Status(document->Save(path.value(),diag) ? "Graph saved" : diag.message);
+				break;
+			case Action::Undo: if (document && document->Undo()) RefreshGraphs(); break;
+			case Action::Redo: if (document && document->Redo()) RefreshGraphs(); break;
+			case Action::AddGraph:
+			case Action::AddFunction:
+				if (document)
+				{
+					const Id id = document->NewId();
+					const bool event = cmd == Action::AddGraph;
+					const auto name = std::string(event ? "Event " : "Function ") + std::to_string(document->Current().logic.graphs.size()+1);
+					if (!document->AddGraph(id,event ? GraphKind::Event : GraphKind::Function,name,diag))
+						Status(diag.message);
+					else
+					{
+						graph = id;
+						canvas.Reset();
+					}
+					RefreshGraphs();
+				}
+				break;
+			case Action::AddNode: AddNode(); break;
+			case Action::DeleteNode:
+				if (document && selected.node)
+				{
+					if (!document->RemoveNode(graph,selected.node,diag))
+						Status(diag.message);
+					SetSelection({});
+				}
+				break;
+			case Action::ApplyDefault:
+				if (document && selected.pin)
+				{
+					const auto value = ui.text(default_field);
+					if (value)
+						Status(document->SetDefault(graph,selected.node,selected.pin,value.value(),diag) ?
+							"Default updated" : diag.message);
+				}
+				break;
+			case Action::Compile: CompileProject(); break;
+			case Action::Attach: Attach(editor,place); break;
+			case Action::Play: Play(authored); break;
+			case Action::Preview: preview = !preview; break;
+			case Action::Stop: Stop(); Status("Play stopped"); break;
+			case Action::Close:
+				if (!document || !document->IsDirty())
+				{
+					Stop();
+					active = false;
+				}
+				else
+					Status("Save your graph or undo your edits before closing.");
+				break;
+			}
+		}
+
+		void Pointer(const wi::Canvas& view)
+		{
+			using namespace wi::input;
+			const auto mouse = GetPointer();
+			pointer = {mouse.x,mouse.y};
+			veyra::InputEvent event;
+			event.kind = veyra::InputKind::PointerMove;
+			event.x = mouse.x * view.GetDPIScaling();
+			event.y = mouse.y * view.GetDPIScaling();
+			(void)ui.dispatch(event);
+			const bool left = Down(MOUSE_BUTTON_LEFT);
+			if (left != was_left)
+			{
+				event.kind = left ? veyra::InputKind::PointerDown : veyra::InputKind::PointerUp;
+				const auto handled = ui.dispatch(event);
+				if (left)
+				{
+					canvas_click = !preview && canvas.Contains(pointer) && (!handled || !handled.value());
+					if (canvas_click)
+					{
+						const auto hit = canvas.Pick(pointer);
+						SetSelection(hit);
+						if (hit.pin)
+							wire = hit.pin;
+						else if (hit.node)
+							canvas.BeginDrag(hit.node,pointer);
+					}
+				}
+				else if (canvas_click)
+				{
+					const auto hit = canvas.Pick(pointer);
+					if (wire && hit.pin)
+						ApplyWire(wire,hit.pin);
+					else if (const auto moved = canvas.EndDrag(); moved && document)
+					{
+						Diagnostic diag;
+						if (!document->MoveNode(graph,selected.node,*moved,diag))
+							Status(diag.message);
+					}
+					wire = 0;
+					canvas.SetWire(0,pointer);
+					canvas_click = false;
+				}
+			}
+			if (left && canvas_click)
+			{
+				if (wire) canvas.SetWire(wire,pointer);
+				else canvas.Drag(pointer);
+			}
+			const bool pan = Down(MOUSE_BUTTON_MIDDLE) || Down(MOUSE_BUTTON_RIGHT);
+			if (!preview && pan && was_pan && canvas.Contains(pointer))
+				canvas.Pan({pointer.x-last.x,pointer.y-last.y});
+			if (!preview && mouse.z && canvas.Contains(pointer))
+				canvas.Zoom(pointer,mouse.z);
+			was_left = left;
+			was_pan = pan;
+			last = pointer;
+		}
+
+		void Keys()
+		{
+			using namespace wi::input;
+			using Key = veyra::Key;
+			const std::pair<BUTTON,Key> keys[]{
+				{KEYBOARD_BUTTON_ENTER,Key::Enter},{KEYBOARD_BUTTON_ESCAPE,Key::Escape},
+				{KEYBOARD_BUTTON_TAB,Key::Tab},{KEYBOARD_BUTTON_BACKSPACE,Key::Backspace},
+				{KEYBOARD_BUTTON_DELETE,Key::Delete},{KEYBOARD_BUTTON_LEFT,Key::Left},
+				{KEYBOARD_BUTTON_RIGHT,Key::Right},{KEYBOARD_BUTTON_HOME,Key::Home},{KEYBOARD_BUTTON_END,Key::End},
+				{KEYBOARD_BUTTON_UP,Key::Up},{KEYBOARD_BUTTON_DOWN,Key::Down},
+			};
+			if (Down(KEYBOARD_BUTTON_LCONTROL) || Down(KEYBOARD_BUTTON_RCONTROL))
+			{
+				const std::pair<char,Key> shortcuts[]{{'A',Key::SelectAll},{'C',Key::Copy},{'X',Key::Cut},{'V',Key::Paste}};
+				for (const auto& [letter,key] : shortcuts)
+					if (Press(static_cast<BUTTON>(letter)))
+					{
+						veyra::InputEvent input;
+						input.kind = veyra::InputKind::KeyDown;
+						input.key = key;
+						(void)ui.dispatch(input);
+					}
+				if (Press(static_cast<BUTTON>('S'))) action = Action::Save;
+				if (Press(static_cast<BUTTON>('Z'))) action = Action::Undo;
+				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
+				return;
+			}
+			for (const auto& [button,key] : keys)
+				if (Press(button))
+				{
+					veyra::InputEvent event;
+					event.kind = veyra::InputKind::KeyDown;
+					event.key = key;
+					event.shift = Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT);
+					const auto handled = ui.dispatch(event);
+					if ((!handled || !handled.value()) && key == Key::Escape)
+						action = Action::Close;
+					if ((!handled || !handled.value()) && key == Key::Delete)
+						action = Action::DeleteNode;
+					if ((!handled || !handled.value()) && (key == Key::Up || key == Key::Down))
+					{
+						const auto* source = GraphSource();
+						if (source && !source->nodes.empty())
+						{
+							auto next = source->nodes.lower_bound(selected.node);
+							if (key == Key::Down && next != source->nodes.end() && next->first == selected.node)
+								++next;
+							if (key == Key::Up && next != source->nodes.begin())
+								--next;
+							if (next == source->nodes.end())
+								next = source->nodes.begin();
+							SetSelection({next->first,0});
+							canvas.Center(next->first);
+						}
+					}
+				}
+		}
+
+		void RefreshGeometry(const wi::Canvas& view)
+		{
+			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			const auto dpi = view.GetDPIScaling();
+			if (width == layout_width && height == layout_height && dpi == layout_dpi)
+				return;
+			layout_width = width;
+			layout_height = height;
+			layout_dpi = dpi;
+			const float panel = std::min(rail,width*0.45f);
+			const bool narrow = width < 840;
+			top_height = narrow ? 90 : toolbar;
+			const float sidebar_scale = panel / rail;
+			(void)ui.set_scale_factor(dpi);
+			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
+			for (const auto& item : layout)
+			{
+				float x = item.x, y = item.y, w = item.w;
+				if (item.side)
+				{
+					x = width-panel+item.x*sidebar_scale;
+					y += top_height;
+					w *= sidebar_scale;
+				}
+				else if (item.bottom)
+				{
+					y += height-footer;
+					w = std::min(w,width-24);
+				}
+				else if (narrow)
+				{
+					if (item.widget == path_field)
+						w = width-24;
+					else
+					{
+						const float shrink = std::min(1.0f,(width-24)/508);
+						x = 12 + (x-312)*shrink;
+						y += 39;
+						w *= shrink;
+					}
+				}
+				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),item.h));
+			}
+			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
+		}
+
+		void Tick(const wi::Canvas& view,wi::scene::Scene& authored,wi::scene::Scene*& rendered,float dt,
+			void* editor,PlaceActor place)
+		{
+			rendered = &authored;
+			if (!built)
+				Build();
+			RefreshGeometry(view);
+			(void)ui.flush();
+			Pointer(view);
+			Keys();
+			Apply(authored,editor,place);
+			SyncCanvas();
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (debug)
+			{
+				const bool pending = debug->WaitingForNative();
+				debug->Publish();
+				if (!debug->Running())
+				{
+					const auto error = debug->Diagnostic();
+					Stop();
+					Report(error);
+				}
+				else if (pending && !debug->WaitingForNative())
+					Status("Native patch active");
+			}
+			if (world && !world->Update(dt))
+			{
+				const auto fault = world->FaultResult();
+				Stop();
+				Status("Play stopped · runtime fault in graph " + std::to_string(fault.location.function.graph));
+			}
+			if (play_scene)
+			{
+				rendered = play_scene.get();
+				if (play_scene->gameplay_actors.GetCount())
+				{
+					const auto speed = play_scene->gameplay_actors[0].move_speed;
+					const std::string target = document && debug && debug->Target({document->Current().logic.id,graph}) == TargetKind::Native ?
+						"Native" : "Bytecode";
+					const auto next = target + " · speed " + std::to_string(speed);
+					if (next != play_indicator)
+					{
+						play_indicator = next;
+						(void)ui.set_text(play_stats,play_indicator);
+					}
+				}
+			}
+			else
+				(void)ui.set_text(play_stats,"");
+#else
+			(void)dt;
+#endif
+			(void)ui.flush();
+		}
+
+		void Draw(const wi::Canvas& view,wi::graphics::CommandList cmd) const
+		{
+			wi::image::SetCanvas(view);
+			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			const float panel = std::min(rail,width*0.45f);
+			const auto fill = [&](float x,float y,float w,float h,wi::Color color)
+			{
+				wi::image::Draw(nullptr,wi::image::Params(x,y,w,h,color),cmd);
+			};
+			if (!preview)
+				fill(0,0,width,height,wi::Color(14,19,28,255));
+			fill(0,0,width,top_height,wi::Color(25,33,47,255));
+			fill(width-panel,top_height,panel,height-top_height,wi::Color(21,27,38,255));
+			fill(0,height-footer,width,footer,wi::Color(24,32,45,255));
+			if (!preview)
+				canvas.Draw(view,cmd);
+			DrawChrome(ui,view,cmd);
+		}
+	};
+
+	GraphWorkspace::GraphWorkspace() = default;
+	GraphWorkspace::~GraphWorkspace() = default;
+
+	bool GraphWorkspace::Open(std::string_view file) noexcept
+	{
+		try
+		{
+			if (!state)
+				state = std::make_unique<State>();
+			state->active = true;
+			return file.empty() || state->OpenFile(std::filesystem::path(file));
+		}
+		catch (const std::exception& e)
+		{
+			wi::backlog::post(e.what());
+			return false;
+		}
+	}
+
+	bool GraphWorkspace::Active() const noexcept { return state && state->active; }
+	bool GraphWorkspace::ShowsScene() const noexcept { return Active() && state->preview; }
+	bool GraphWorkspace::UpdatesScene() const noexcept { return Active() && (state->preview || state->play_scene); }
+
+	bool GraphWorkspace::Text(std::string_view utf8) noexcept
+	{
+		if (!Active())
+			return false;
+		try
+		{
+			if (state->built)
+			{
+				veyra::InputEvent input;
+				input.kind = veyra::InputKind::TextInput;
+				input.text = utf8;
+				(void)state->ui.dispatch(input);
+			}
+		}
+		catch (const std::exception& e)
+		{
+			wi::backlog::post(e.what());
+		}
+		return true;
+	}
+
+	bool GraphWorkspace::CanExit() noexcept
+	{
+		if (!state || !state->document || !state->document->IsDirty())
+			return true;
+		try
+		{
+			state->active = true;
+			state->Status("Save your graph or undo your edits before exiting.");
+		}
+		catch (...)
+		{
+		}
+		return false;
+	}
+
+	void GraphWorkspace::Release() noexcept { state.reset(); }
+
+	void GraphWorkspace::Update(const wi::Canvas& view,wi::scene::Scene& authored,
+		wi::scene::Scene*& rendered,float dt,void* editor,PlaceActor place) noexcept
+	{
+		try
+		{
+			state->Tick(view,authored,rendered,dt,editor,place);
+		}
+		catch (const std::exception& e)
+		{
+			rendered = &authored;
+			state->Stop();
+			state->Status(e.what());
+		}
+	}
+
+	void GraphWorkspace::Draw(const wi::Canvas& view,wi::graphics::CommandList cmd) const noexcept
+	{
+		try
+		{
+			if (state->built)
+				state->Draw(view,cmd);
+		}
+		catch (const std::exception& e)
+		{
+			wi::backlog::post(e.what());
+		}
+	}
+}

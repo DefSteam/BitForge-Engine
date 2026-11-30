@@ -1,0 +1,5 @@
+file(GLOB_RECURSE VEYRA_RUNTIME_SOURCES CONFIGURE_DEPENDS ui/*.cpp)
+add_library(BitForgeVeyraRuntime STATIC ${VEYRA_RUNTIME_SOURCES})
+target_include_directories(BitForgeVeyraRuntime PUBLIC include)
+bitforge_enable_exceptions(BitForgeVeyraRuntime)
+target_include_directories(BitForgeVeyraRuntime PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

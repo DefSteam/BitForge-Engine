@@ -60,6 +60,8 @@ int sdl_loop()
 							break;
 					}
 				case SDL_KEYDOWN:
+					if (editor.renderComponent.graphWorkspace.Active())
+						break;
 					if(event.key.keysym.scancode == SDL_SCANCODE_BACKSPACE
 					   || event.key.keysym.scancode == SDL_SCANCODE_KP_BACKSPACE) {
 						wi::gui::TextInputField::DeleteFromInput();
@@ -76,6 +78,8 @@ int sdl_loop()
 					}
 					break;
 				case SDL_TEXTINPUT:
+					if (editor.renderComponent.graphWorkspace.Text(event.text.text))
+						break;
 					if(!textinput_action_delete){
 						if(event.text.text[0] >= 21){
 							wi::gui::TextInputField::AddInput(event.text.text[0]);
@@ -275,8 +279,19 @@ int main(int argc, char *argv[])
 
 	editor.SetWindow(window.get());
 
+	for (int arg = 1; arg < argc; ++arg)
+	{
+		const std::string_view value(argv[arg]);
+		if (value.ends_with(".bf") || value.ends_with(".bfproj"))
+		{
+			editor.renderComponent.graphWorkspace.Open(value);
+			break;
+		}
+	}
+
 	int ret = sdl_loop();
 
+	editor.renderComponent.graphWorkspace.Release();
 	wi::jobsystem::ShutDown();
 
 	return ret;

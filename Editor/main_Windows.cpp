@@ -29,6 +29,16 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 			}
 			break;
 		case WM_CHAR:
+			if (editor.renderComponent.graphWorkspace.Active())
+			{
+				const wchar_t character = static_cast<wchar_t>(wParam);
+				char text[4];
+				const int count = character >= 32 ?
+					WideCharToMultiByte(CP_UTF8, 0, &character, 1, text, sizeof(text), nullptr, nullptr) : 0;
+				if (count > 0)
+					editor.renderComponent.graphWorkspace.Text(std::string_view(text, count));
+				break;
+			}
 			switch (wParam)
 			{
 			case VK_BACK:
@@ -259,6 +269,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 		}
 	}
 
+	editor.renderComponent.graphWorkspace.Release();
 	wi::jobsystem::ShutDown();
 
     return (int)msg.wParam;
