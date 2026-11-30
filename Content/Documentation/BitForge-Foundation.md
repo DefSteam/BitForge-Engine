@@ -11,10 +11,19 @@ This document records the Linux baseline and the current foundation work for the
 | Baseline startup | Vulkan device initialization completed; engine initialization took 26.726 seconds on a cold shader cache. The process was timed out after 30 seconds; no reliable frame-time or memory sample was captured. |
 | Foundation build | Linux CMake/Ninja, `RelWithDebInfo`, C++20, SDL3, static library, editor and focused tests built in `./Build`. |
 | Focused tests | `CustomShaderLifecycleTest` and `GameplayFoundationTest`: 2/2 passed. |
-| Final editor smoke check | Vulkan initialization succeeded; the temporary `startup.lua` ran and requested `Content/models/physics_test.wiscene`. Engine initialization took 27.825 seconds while compiling the cold shader cache. This confirms launch and Lua startup; interactive input, visible rendered output, physics simulation, import flows, and frame time were not measured. |
-| Memory/performance | No valid baseline/final frame-time or memory comparison was obtained. No performance claim is made. |
+| SDL3 editor, render, input, and Lua | Editor launched on Vulkan. A window capture showed the loaded `physics_test.wiscene` rendered in the viewport. Injecting the Home key opened the backlog UI. Temporary startup scripts executed in both checks. |
+| SDL3 physics regression | Existing `Content/scripts/runtime_test/physics_integration_test.lua`: three `gravity01.lua` runs and one `gravity02.lua` run all passed (4 passed, 0 failed). |
+| SDL3 startup timing | Initial cold shader-cache initialization took 27.825 seconds. A later warm-cache run initialized the engine in 448 ms. These are startup observations, not frame-time measurements. |
+| SDL2 fallback validation | A second C++20 `RelWithDebInfo` build under `./Build/SDL2` built `BitForgeEditor`, `Template_Linux`, and both focused tests; CTest passed 2/2. A warm-cache Vulkan smoke run executed Lua and requested the physics scene. Initialization took 381 ms; process RSS was 1,263,448 KiB about 9 seconds after launch while the scene was loaded. |
+| SDL2 physics regression | The same Lua/Jolt integration script passed all four cases: 4 passed, 0 failed. |
+| OBJ importer | An isolated smoke executable initialized Vulkan and called the existing editor OBJ importer on `Content/models/cube.obj`. It produced 1 object, 1 mesh, and 36 indices. The scene lacks the optional `cube2.mtl`, so the importer emitted its documented missing-material warning and used its default material. |
+| Release | Linux SDL3 C++20 `Release` built the editor, Linux template, and both focused tests; CTest passed 2/2. |
+| Debug sanitizers | Linux SDL3 C++20 `Debug` built the engine and focused tests with ASan+UBSan; CTest passed 2/2 with leak detection enabled. |
+| IPO/LTO | Linux SDL3 C++20 `RelWithDebInfo` engine and gameplay test built with `WICKED_ENABLE_IPO=ON`; CTest passed 2/2. |
+| Shared library | The optional Linux SDL3 shared-engine configuration linked successfully after correcting the PIC default for `WICKED_DYNAMIC_LIBRARY=ON`. |
+| Memory/performance | The SDL2 RSS sample has no comparable baseline. No reliable frame-time sample or matched baseline/final performance comparison was obtained, so no performance claim is made. |
 
-Linux SDL3 is the validated configuration. The untouched baseline also built on Linux with SDL2 before the C++20 and gameplay-foundation changes; the final SDL2 fallback was not separately rebuilt. Windows, Apple/Metal, iOS, and console project files were retained and adjusted for C++20 where applicable, but were not built in this Linux environment. Existing C++20 compiler warnings include deprecated implicit `this` capture in editor lambdas; they did not prevent the build.
+Linux SDL3 is the preferred and validated configuration, and the final SDL2 fallback also builds and passes focused tests. A first desktop-wide X11 capture returned a black compositor surface; direct capture of the editor's X11 window confirmed the rendered scene. Windows, Apple/Metal, iOS, and console project files were retained and adjusted for C++20 where applicable, but were not built in this Linux environment. Existing C++20 compiler warnings include deprecated implicit `this` capture in editor lambdas; they did not prevent the Linux builds.
 
 ## Lifecycle and update order
 

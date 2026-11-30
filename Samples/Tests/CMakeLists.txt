@@ -53,7 +53,7 @@ set_target_properties(CustomShaderLifecycleTest PROPERTIES FOLDER "Tests")
 
 add_executable(GameplayFoundationTest GameplayFoundationTest.cpp)
 target_link_libraries(GameplayFoundationTest PRIVATE WickedEngine)
-bitforge_disable_exceptions(GameplayFoundationTest)
+bitforge_enable_exceptions(GameplayFoundationTest)
 add_test(NAME GameplayFoundationTest COMMAND GameplayFoundationTest)
 set_target_properties(GameplayFoundationTest PROPERTIES FOLDER "Tests")
 
