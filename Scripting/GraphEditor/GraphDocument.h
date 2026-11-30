@@ -28,6 +28,10 @@ namespace bitforge::scripting
 		bool IsDirty() const { return CurrentRevision() != saved; }
 		Id NewId();
 
+		bool AddVariable(Id id, std::string name, std::string type, std::string default_value,
+			Diagnostic& diagnostic);
+		bool UpdateVariable(Id id, std::string name, std::string type, std::string default_value,
+			Diagnostic& diagnostic);
 		bool AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic);
 		bool AddNode(Id graph, Id id, Node node, NodePosition position, Diagnostic& diagnostic);
 		bool RemoveNode(Id graph, Id node, Diagnostic& diagnostic);

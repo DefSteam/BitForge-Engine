@@ -198,6 +198,48 @@ namespace bitforge::scripting
 		return next_id == 0 ? 0 : next_id++;
 	}
 
+	bool GraphDocument::AddVariable(Id id, std::string name, std::string type,
+		std::string default_value, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		if (revision.logic.kind != AssetKind::Class)
+			return Fail(diagnostic, "only class assets can declare instance variables");
+		if (revision.logic.members.size() >= 65536)
+			return Fail(diagnostic, "class member limit reached");
+		if (id == 0 || revision.logic.members.contains(id))
+			return Fail(diagnostic, "invalid or duplicate variable ID");
+		if (std::any_of(revision.logic.members.begin(), revision.logic.members.end(),
+			[&](const auto& entry) { return entry.second.kind == MemberKind::Variable && entry.second.name == name; }))
+			return Fail(diagnostic, "class variable name already exists");
+		Member member;
+		member.kind = MemberKind::Variable;
+		member.name = std::move(name);
+		member.type = std::move(type);
+		member.default_value = std::move(default_value);
+		revision.logic.members.emplace(id, std::move(member));
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::UpdateVariable(Id id, std::string name, std::string type,
+		std::string default_value, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		if (revision.logic.kind != AssetKind::Class)
+			return Fail(diagnostic, "only class assets can declare instance variables");
+		const auto variable = revision.logic.members.find(id);
+		if (id == 0 || variable == revision.logic.members.end() ||
+			variable->second.kind != MemberKind::Variable)
+			return Fail(diagnostic, "unknown class variable");
+		if (std::any_of(revision.logic.members.begin(), revision.logic.members.end(),
+			[&](const auto& entry) { return entry.first != id && entry.second.kind == MemberKind::Variable &&
+				entry.second.name == name; }))
+			return Fail(diagnostic, "class variable name already exists");
+		variable->second.name = std::move(name);
+		variable->second.type = std::move(type);
+		variable->second.default_value = std::move(default_value);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	void GraphDocument::Commit(GraphRevision revision)
 	{
 		constexpr std::size_t history_limit = 32;

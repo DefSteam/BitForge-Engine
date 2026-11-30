@@ -78,6 +78,34 @@ int main(int argc, char** argv)
 		Require(document.RemoveNode(101, node_id, diagnostic), "remove unused node");
 
 		TemporaryProject project;
+		Source class_source;
+		class_source.id = 900;
+		class_source.kind = AssetKind::Class;
+		class_source.name = "Variables";
+		auto class_document = GraphDocument::Create(std::move(class_source), diagnostic);
+		Require(class_document.has_value(), "create class source document");
+		const Id variable_id = class_document->NewId();
+		Require(class_document->AddVariable(variable_id, "charge", "f32", "2.5", diagnostic),
+			"add stable class variable");
+		Require(!class_document->AddVariable(variable_id, "duplicate", "i32", "0", diagnostic),
+			"reject duplicate variable ID");
+		Require(!class_document->AddVariable(class_document->NewId(), "charge", "i32", "0", diagnostic),
+			"reject duplicate variable name");
+		Require(!class_document->AddVariable(class_document->NewId(), "", "i32", "0", diagnostic),
+			"reject an empty variable name");
+		Require(class_document->UpdateVariable(variable_id, "charge", "f32", "3.25", diagnostic),
+			"update class variable default");
+		Require(class_document->Undo() && class_document->Current().logic.members.at(variable_id).default_value == "2.5",
+			"undo class variable edit");
+		Require(class_document->Redo() && class_document->Current().logic.members.at(variable_id).default_value == "3.25",
+			"redo class variable edit");
+		const auto variable_path = project.path / "Variables.bf";
+		Require(class_document->Save(variable_path, diagnostic), "save class variable source");
+		auto variables_reopened = GraphDocument::Open(variable_path, diagnostic);
+		Require(variables_reopened && variables_reopened->Current().logic.members.at(variable_id).name == "charge" &&
+			variables_reopened->Current().logic.members.at(variable_id).default_value == "3.25",
+			"round trip class variable source");
+
 		const auto path = project.path / "Edited.bf";
 		Require(document.Save(path, diagnostic) && !document.IsDirty(), "save logic and layout");
 		Require(document.MoveNode(101, 102, {12, 17}, diagnostic) && document.Undo() && !document.IsDirty(),

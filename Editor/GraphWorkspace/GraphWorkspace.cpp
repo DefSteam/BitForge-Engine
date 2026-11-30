@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -161,10 +162,10 @@ namespace bitforge::editor
 	struct GraphWorkspace::State
 	{
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
-			ApplyDefault, Compile, Attach, Play, Preview, Stop, Close };
+			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
-			status_label, inspector, role_list, play_stats;
+			status_label, inspector, role_list, play_stats, member_list, member_spec;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -177,7 +178,8 @@ namespace bitforge::editor
 		std::optional<GraphDocument> document;
 		fs::path project_file;
 		GraphAssetRegistry project_assets;
-		std::vector<Id> assets_in_ui, graphs_in_ui;
+		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
+		Id selected_member = 0;
 		Id graph = 0;
 		GraphCanvas::Hit selected;
 		Id wire = 0;
@@ -262,7 +264,7 @@ namespace bitforge::editor
 			Button("Play",Action::Play,633,9,55);
 			Button("Stop",Action::Stop,694,9,55);
 			Button("Close",Action::Close,755,9,65);
-			Button("Scene / Graph",Action::Preview,10,547,rail-20,true);
+			Button("Scene / Graph",Action::Preview,832,9,100);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -282,10 +284,16 @@ namespace bitforge::editor
 				10,435,rail-20,29,true);
 			Button("Place script actor",Action::Attach,10,471,rail-20,true);
 			play_stats = Place(ui.create_text_box(controls,""),10,510,rail-20,30,true);
+			member_list = Place(ui.create_dropdown(controls,{"New variable"},0,[this] { SelectMember(); }),
+				10,547,rail-20,29,true);
+			member_spec = Place(ui.create_editable_text(controls,"variable:i32=0"),
+				10,582,rail-20,29,true);
+			Button("Add / save variable",Action::ApplyVariable,10,616,rail-20,true);
 			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
 			built = true;
 			RefreshAssets();
 			RefreshGraphs();
+			RefreshMembers();
 		}
 
 		void SetPath(std::string path)
@@ -333,6 +341,74 @@ namespace bitforge::editor
 				labels.emplace_back("No graph");
 			(void)ui.set_options(graph_list,std::move(labels),index);
 			ChooseGraph();
+		}
+
+		void SelectMember()
+		{
+			const auto index = ui.selected_index(member_list);
+			selected_member = index && index.value() < members_in_ui.size() ? members_in_ui[index.value()] : 0;
+			std::string value = "variable:i32=0";
+			if (document && selected_member != 0)
+			{
+				const auto found = document->Current().logic.members.find(selected_member);
+				if (found != document->Current().logic.members.end() && found->second.kind == MemberKind::Variable)
+					value = found->second.name + ":" + found->second.type + "=" + found->second.default_value;
+			}
+			(void)ui.set_text(member_spec,std::move(value));
+		}
+
+		void RefreshMembers()
+		{
+			if (!built)
+				return;
+			members_in_ui.clear();
+			members_in_ui.push_back(0);
+			std::vector<std::string> labels{"New variable"};
+			std::size_t index = 0;
+			bool selection_found = selected_member == 0;
+			if (document)
+			{
+				for (const auto& [id,member] : document->Current().logic.members)
+				{
+					if (member.kind != MemberKind::Variable)
+						continue;
+					if (id == selected_member)
+					{
+						index = labels.size();
+						selection_found = true;
+					}
+					members_in_ui.push_back(id);
+					labels.push_back(member.name);
+				}
+			}
+			if (!selection_found)
+				selected_member = 0;
+			if (selected_member == 0 && members_in_ui.size() > 1)
+			{
+				selected_member = members_in_ui[1];
+				index = 1;
+			}
+			(void)ui.set_options(member_list,std::move(labels),index);
+			SelectMember();
+		}
+
+		bool ParseVariableSpec(std::string_view text, std::string& name, std::string& type,
+			std::string& default_value) const
+		{
+			const auto colon = text.find(':');
+			const auto equals = colon == std::string_view::npos ? std::string_view::npos : text.find('=',colon+1);
+			if (colon == 0 || equals == std::string_view::npos || equals == colon+1)
+				return false;
+			for (std::size_t i = 0; i < colon; ++i)
+			{
+				const auto character = static_cast<unsigned char>(text[i]);
+				if (!(std::isalpha(character) || character == '_' || (i != 0 && std::isdigit(character))))
+					return false;
+			}
+			name.assign(text.substr(0,colon));
+			type.assign(text.substr(colon+1,equals-colon-1));
+			default_value.assign(text.substr(equals+1));
+			return type == "i32" || type == "bool" || type == "f32";
 		}
 
 		void ChooseGraph()
@@ -447,6 +523,7 @@ namespace bitforge::editor
 			SetPath(logic.string());
 			RefreshAssets();
 			RefreshGraphs();
+			RefreshMembers();
 			Status(document ? "Opened " + logic.filename().string() : "Project is empty. Create an actor asset.");
 			return true;
 		}
@@ -471,6 +548,7 @@ namespace bitforge::editor
 			canvas.Reset();
 			SetPath(asset->file.string());
 			RefreshGraphs();
+			RefreshMembers();
 			Status("Opened " + asset->source.name);
 		}
 
@@ -500,7 +578,31 @@ namespace bitforge::editor
 				ReadProjectFile(project_file,project_assets);
 			RefreshAssets();
 			RefreshGraphs();
+			RefreshMembers();
 			Status("Actor asset created. Add entry and return nodes.");
+		}
+
+		const Member* SelectedVariable(Id& id) const
+		{
+			id = 0;
+			if (!document)
+				return nullptr;
+			const auto& members = document->Current().logic.members;
+			if (selected_member != 0)
+			{
+				const auto found = members.find(selected_member);
+				if (found != members.end() && found->second.kind == MemberKind::Variable)
+				{
+					id = found->first;
+					return &found->second;
+				}
+			}
+			const auto found = std::find_if(members.begin(),members.end(),
+				[](const auto& entry) { return entry.second.kind == MemberKind::Variable; });
+			if (found == members.end())
+				return nullptr;
+			id = found->first;
+			return &found->second;
 		}
 
 		void AddNode()
@@ -534,15 +636,13 @@ namespace bitforge::editor
 			else if (op == "local")
 			{
 				std::string type = "i32", initial = "0";
-				const auto& members = document->Current().logic.members;
-				if (!members.empty())
+				Id member_id = 0;
+				if (const auto* member = SelectedVariable(member_id))
 				{
-					const auto& member = members.begin()->second;
-					if (member.kind == MemberKind::Variable &&
-						(member.type == "i32" || member.type == "bool" || member.type == "f32"))
+					if (member->type == "i32" || member->type == "bool" || member->type == "f32")
 					{
-						type = member.type;
-						initial = member.default_value;
+						type = member->type;
+						initial = member->default_value;
 					}
 				}
 				add(DataIn,"initial",type.c_str(),initial.c_str());
@@ -570,23 +670,21 @@ namespace bitforge::editor
 			}
 			else if (op == "member_get" || op == "member_set")
 			{
-				const auto& members = document->Current().logic.members;
-				const auto member = std::find_if(members.begin(),members.end(),
-					[](const auto& entry) { return entry.second.kind == MemberKind::Variable; });
-				if (member == members.end())
+				Id member_id = 0;
+				const auto* value = SelectedVariable(member_id);
+				if (value == nullptr)
 				{
 					Status("Declare a class variable in the source asset before adding member access.");
 					return;
 				}
-				const auto& value = member->second;
 				if (op == "member_get")
 				{
 					const auto result = std::find_if(current->nodes.begin(),current->nodes.end(),
 						[&](const auto& entry)
 						{
 							if (entry.second.operation != "local") return false;
-						return std::any_of(entry.second.pins.begin(),entry.second.pins.end(),
-							[&](const auto& pin) { return pin.second.kind == DataOut && pin.second.type == value.type; });
+							return std::any_of(entry.second.pins.begin(),entry.second.pins.end(),
+								[&](const auto& pin) { return pin.second.kind == DataOut && pin.second.type == value->type; });
 						});
 					if (result == current->nodes.end())
 					{
@@ -598,12 +696,12 @@ namespace bitforge::editor
 				else
 				{
 					add(ExecIn,"in");
-					add(DataIn,"arg0",value.type.c_str(),value.default_value.c_str());
+					add(DataIn,"arg0",value->type.c_str(),value->default_value.c_str());
 					add(ExecOut,"then");
 				}
 				if (op == "member_get")
 					exec();
-				node.metadata["member"] = std::to_string(member->first);
+				node.metadata["member"] = std::to_string(member_id);
 			}
 			else
 			{
@@ -794,8 +892,20 @@ namespace bitforge::editor
 				if (document && path)
 					Status(document->Save(path.value(),diag) ? "Graph saved" : diag.message);
 				break;
-			case Action::Undo: if (document && document->Undo()) RefreshGraphs(); break;
-			case Action::Redo: if (document && document->Redo()) RefreshGraphs(); break;
+			case Action::Undo:
+				if (document && document->Undo())
+				{
+					RefreshGraphs();
+					RefreshMembers();
+				}
+				break;
+			case Action::Redo:
+				if (document && document->Redo())
+				{
+					RefreshGraphs();
+					RefreshMembers();
+				}
+				break;
 			case Action::AddGraph:
 			case Action::AddFunction:
 				if (document)
@@ -829,6 +939,50 @@ namespace bitforge::editor
 					if (value)
 						Status(document->SetDefault(graph,selected.node,selected.pin,value.value(),diag) ?
 							"Default updated" : diag.message);
+				}
+				break;
+			case Action::ApplyVariable:
+				if (!document)
+				{
+					Status("Open a class asset before editing variables.");
+					break;
+				}
+				if (document->Current().logic.kind != AssetKind::Class)
+				{
+					Status("Only class assets support instance variables.");
+					break;
+				}
+				if (const auto value = ui.text(member_spec))
+				{
+					std::string name, type, default_value;
+					if (!ParseVariableSpec(value.value(),name,type,default_value))
+					{
+						Status("Use name:i32=value, name:bool=value, or name:f32=value.");
+						break;
+					}
+					if (selected_member != 0)
+					{
+						if (document->UpdateVariable(selected_member,std::move(name),std::move(type),
+							std::move(default_value),diag))
+						{
+							RefreshMembers();
+							Status("Class variable updated");
+							break;
+						}
+					}
+					else
+					{
+						const Id id = document->NewId();
+						if (document->AddVariable(id,std::move(name),std::move(type),
+							std::move(default_value),diag))
+						{
+							selected_member = id;
+							RefreshMembers();
+							Status("Class variable added");
+							break;
+						}
+					}
+					Status(diag.message);
 				}
 				break;
 			case Action::Compile: CompileProject(); break;

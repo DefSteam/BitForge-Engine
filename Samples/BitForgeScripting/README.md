@@ -47,7 +47,7 @@ The compiler currently supports function graphs, scene-bound lifecycle event gra
 
 Checked integer arithmetic reports overflow, integer division by zero, and the minimum integer divided by minus one; other integer division rounds toward zero. `f32` uses IEEE-754 binary32 arithmetic and comparisons, including infinities, NaNs, and signed zero from runtime operations. Source literals reject NaN and infinity. Expressions evaluate left to right. Shared pure expressions may reuse a computed value within one execution block. Locals are read again in the next block. `property_get` and `property_set` nodes use registered property IDs and typed accessors; the sample reads and writes the actor's reflected f32 move speed through the engine's generation-checked runtime handle. Integer arithmetic and binding failures carry the graph and node that triggered them.
 
-Class assets may declare stable-ID scalar variables with `i32`, `bool`, or `f32` types and typed defaults. `member_get` and `member_set` nodes reference a variable ID from the same class asset. The graph palette exposes those nodes for existing variables and can create a matching typed local. Per-instance values live on the scene-owned `actor_scripts` component and serialize with the scene. Debug play initializes missing values from the class defaults and preserves compatible saved values. Changing the variable IDs, types, or defaults during a running Debug session stops it until structural migration is implemented. The editor still does not provide a class-variable inspector or authoring controls; the native sample seeds its scene instance explicitly before serialization.
+Class assets may declare stable-ID scalar variables with `i32`, `bool`, or `f32` types and typed defaults. `member_get` and `member_set` nodes reference a variable ID from the same class asset. The graph workspace's variable dropdown selects the member used by those nodes and by matching locals. Select **New variable**, edit the field using `name:type=value` (for example `bonus:f32=2.75`), then click **Add / save variable**. Selecting an existing variable loads its current text so its name, type, or default can be edited without changing its stable ID. Changes participate in Undo/Redo and still require an explicit **Compile**. Per-instance values live on the scene-owned `actor_scripts` component and serialize with the scene. Debug play initializes missing values from class defaults and preserves compatible saved values. Changing the variable IDs, types, or defaults during a running Debug session stops it until structural migration is implemented. The editor does not yet show per-instance variable values; the native sample seeds its scene instance explicitly before serialization.
 
 ## Debug hot reload test
 
@@ -69,6 +69,7 @@ Opening a graph or project through the editor records it in the existing recent-
 - Drag a node by its body to reposition it. Drag the background with the middle or right mouse button to pan, and use the wheel to zoom. Up and Down select nodes when the canvas has focus.
 - Use **Undo**, **Redo**, and **Save** to manage graph edits. The editor saves logic and layout separately.
 - Click **Compile** for semantic validation. A graph-local diagnostic selects and centers its node. Authoring operations can leave a graph temporarily incomplete.
+- Use the class-variable dropdown and `name:type=value` field below the play status to add or edit scalar variables. The node palette binds member operations to the selected variable.
 
 For a first play session in a Linux Debug editor, open a copy of `EditorDemo.bfproj` and its `EditorDemo` source directory. Keep its event graph selected, choose **Start**, and click **Place script actor**. Choose **Update** and place again to assign the same event to update on the actor. An existing selected scene entity can receive the attachment. Clear the selection to create an actor or update the existing actor for this asset. Close the workspace to save or reopen the authored scene through the regular editor.
 
@@ -76,11 +77,11 @@ Compile manually and click **Play**. The play scene has separate ECS storage, an
 
 ### Automated Linux editor smoke
 
-The optional X11 smoke driver uses Xvfb, XTest, ImageMagick and a warm shader cache. It creates its own project and scene workspace under `/tmp` and captures the running editor.
+The optional X11 smoke driver uses Xvfb, XTest, ImageMagick and a warm shader cache. It creates its own project and scene workspace under `/tmp`, captures the running editor and sends a window-close request at the end.
 
 ```sh
 xvfb-run -a -s '-screen 0 1440x900x24' python Scripting/Tests/editor_workflow_linux.py \
     Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders hybrid
 ```
 
-Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, or `browser` to check `.bfproj` access from the existing Recent Content Browser. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
+Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, `members` to create and edit a scalar class variable, or `browser` to check `.bfproj` access from the existing Recent Content Browser. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.

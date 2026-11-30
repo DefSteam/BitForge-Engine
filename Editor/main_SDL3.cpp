@@ -45,6 +45,7 @@ int sdl_loop()
 			wi::input::sdlinput::ProcessEvent(event);
 			switch(event.type){
 				case SDL_EVENT_QUIT:
+				case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 					editor.Exit();
 					break;
 				case SDL_EVENT_WINDOW_RESIZED:

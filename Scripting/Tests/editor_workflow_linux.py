@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -46,6 +46,19 @@ key_symbol = bind(x,"XStringToKeysym",W,[c.c_char_p])
 motion = bind(xt,"XTestFakeMotionEvent",I,[D,I,I,I,W])
 button = bind(xt,"XTestFakeButtonEvent",I,[D,U,I,W])
 key = bind(xt,"XTestFakeKeyEvent",I,[D,U,I,W])
+
+class ClientData(c.Union):
+    _fields_=[("b",c.c_char*20),("s",c.c_short*10),("l",c.c_long*5)]
+
+class ClientMessage(c.Structure):
+    _fields_=[("type",I),("serial",c.c_ulong),("send_event",I),("display",D),
+              ("window",W),("message_type",W),("format",I),("data",ClientData)]
+
+class XEvent(c.Union):
+    _fields_=[("type",I),("xclient",ClientMessage),("pad",c.c_long*24)]
+
+send_event = bind(x,"XSendEvent",I,[D,W,I,c.c_long,c.POINTER(XEvent)])
+intern_atom = bind(x,"XInternAtom",W,[D,c.c_char_p,I])
 display = open_display(None)
 assert display, "isolated X11 display unavailable"
 root = root_window(display)
@@ -96,19 +109,52 @@ def drag(a,b):
     flush(display)
     time.sleep(.18)
 
-def keyboard(letter, control=False):
+def close_window(window):
+    event=XEvent()
+    event.xclient.type=33 # ClientMessage
+    event.xclient.serial=0
+    event.xclient.send_event=1
+    event.xclient.display=display
+    event.xclient.window=window
+    event.xclient.message_type=intern_atom(display,b"WM_PROTOCOLS",0)
+    event.xclient.format=32
+    event.xclient.data.l[0]=intern_atom(display,b"WM_DELETE_WINDOW",0)
+    event.xclient.data.l[1]=0 # CurrentTime
+    assert send_event(display,window,0,0,c.byref(event)), "send graceful SDL window close"
+    flush(display)
+
+def keyboard(letter, control=False, shift=False):
     def code(name):
         return key_code(display, key_symbol(name.encode("ascii")))
     if control:
         key(display,code("Control_L"),1,0)
+    if shift:
+        key(display,code("Shift_L"),1,0)
     key(display, code(letter), 1, 0)
     flush(display)
     time.sleep(.08)
     key(display,code(letter),0,0)
+    if shift:
+        key(display,code("Shift_L"),0,0)
     if control:
         key(display,code("Control_L"),0,0)
     flush(display)
     time.sleep(.12)
+
+def type_text(text):
+    for character in text:
+        if character == ":":
+            keyboard("semicolon",shift=True)
+        elif character == "=":
+            keyboard("equal")
+        elif character == "_":
+            keyboard("minus",shift=True)
+        elif character == ".":
+            keyboard("period")
+        elif character.isupper():
+            keyboard(character.lower(),shift=True)
+        else:
+            keyboard(character)
 
 work=Path(tempfile.mkdtemp(prefix="bitforge-workspace-ui."))
 print(work,flush=True)
@@ -138,12 +184,17 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid"):
+if args.mode in ("debug","hybrid","members"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
+command=[str(args.editor),"vulkan","alwaysactive",str(entry)]
+if os.environ.get("BITFORGE_EDITOR_GDB"):
+    command=["gdb","--quiet","--batch","-ex","run","-ex","thread apply all bt","--args",*command]
+window=None
+graceful_shutdown=False
 with log.open("w") as output:
-    editor=subprocess.Popen([str(args.editor),"vulkan","alwaysactive",str(entry)],cwd=work,env=env,stdout=output,stderr=output)
+    editor=subprocess.Popen(command,cwd=work,env=env,stdout=output,stderr=output)
     try:
         window=wait_for(find_window)
         raise_window(display,window)
@@ -183,6 +234,21 @@ with log.open("w") as output:
             click(585, 26)
             capture("edited.png")
             click(785, 26)
+        elif args.mode=="members":
+            click(1110,611) # open the class-variable selector
+            keyboard("Up") # choose New variable above the existing field
+            keyboard("Return")
+            click(1145,682)
+            see("Class variable added")
+            click(1145,646)
+            keyboard("a",True)
+            type_text("bonus:f32=2.75")
+            click(1145,682)
+            see("Class variable updated")
+            click(510,26)
+            see("Graph saved")
+            wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
+            capture("class-variable.png")
         elif args.mode=="debug":
             click(1100,538)
             see("Event assigned to scene actor")
@@ -246,11 +312,33 @@ with log.open("w") as output:
             raise RuntimeError("editor reported a fault, inspect " + str(log))
     finally:
         if editor.poll() is None:
-            editor.terminate()
-            try:
-                editor.wait(3)
-            except subprocess.TimeoutExpired:
-                editor.kill()
-                editor.wait(3)
+            if window is not None:
+                try:
+                    close_window(window)
+                    editor.wait(10)
+                    graceful_shutdown=True
+                except subprocess.TimeoutExpired:
+                    editor.terminate()
+                    try:
+                        editor.wait(3)
+                    except subprocess.TimeoutExpired:
+                        editor.kill()
+                        editor.wait(3)
+            else:
+                editor.terminate()
+                try:
+                    editor.wait(3)
+                except subprocess.TimeoutExpired:
+                    editor.kill()
+                    editor.wait(3)
+        shutdown_log = log.read_text(errors="replace").lower()
+        for marker in ("addresssanitizer", "runtime error:", "editor just crashed",
+                       "corrupted size", "double free or corruption", "malloc():"):
+            if marker in shutdown_log:
+                raise RuntimeError("editor reported a memory fault, inspect " + str(log))
+        if window is not None and not graceful_shutdown:
+            raise RuntimeError("editor did not exit after a graceful window close, inspect " + str(log))
+        if editor.returncode != 0:
+            raise RuntimeError("editor exited with status " + str(editor.returncode) + ", inspect " + str(log))
 
 print("graph workspace", args.mode, "smoke passed", flush=True)
