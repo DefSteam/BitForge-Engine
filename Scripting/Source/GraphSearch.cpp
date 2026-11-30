@@ -67,15 +67,17 @@ namespace bitforge::scripting
 		return hits;
 	}
 
-	std::vector<GraphHit> FindGraphReferences(const Source& source, GraphSymbol symbol)
+	std::vector<GraphHit> FindGraphReferences(const Source& source, GraphSymbol symbol, std::size_t limit)
 	{
 		std::vector<GraphHit> hits;
-		if (symbol.asset == 0 || symbol.id == 0 || (symbol.kind == GraphSymbolKind::Member && symbol.asset != source.id))
+		if (limit == 0 || symbol.asset == 0 || symbol.id == 0 || (symbol.kind == GraphSymbolKind::Member && symbol.asset != source.id))
 			return hits;
 		for (const auto& [graph_id, graph] : source.graphs)
 		{
 			for (const auto& [node_id, node] : graph.nodes)
 			{
+				if (hits.size() == limit)
+					return hits;
 				const bool graph_reference = symbol.kind == GraphSymbolKind::Graph && node.operation == "call" &&
 					ReadGraphCall(node, source.id) == FunctionId{symbol.asset, symbol.id};
 				const bool member_reference = symbol.kind == GraphSymbolKind::Member &&

@@ -4,6 +4,7 @@
 #include "Compiler.h"
 #include "EngineBindingSignatures.h"
 #include "GraphAssetRegistry.h"
+#include "GraphSearch.h"
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 #include "DebugSession.h"
 #include "ScriptWorld.h"
@@ -38,11 +39,15 @@ namespace bitforge::editor
 		namespace fs = std::filesystem;
 		constexpr float rail = 254, toolbar = 50, footer = 36;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-		constexpr float toolbar_end = 1100;
+		constexpr float find_button_x = 1106;
 		constexpr std::array debug_modes{DebugMode::Hybrid, DebugMode::Interpreted, DebugMode::NativeOnly};
 #else
-		constexpr float toolbar_end = 932;
+		constexpr float find_button_x = 938;
 #endif
+		constexpr float toolbar_end = find_button_x + 66;
+		constexpr float search_height = 42;
+		constexpr float sidebar_content_height = 648;
+		constexpr std::size_t search_limit = 100;
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set"
@@ -172,10 +177,14 @@ namespace bitforge::editor
 	struct GraphWorkspace::State
 	{
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
-			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close };
+			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
+			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
-			status_label, inspector, role_list, play_stats, member_list, member_spec;
+			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
+		std::array<veyra::WidgetHandle, 6> search_controls;
+		std::vector<GraphHit> search_hits;
+		bool search_open = false;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -281,8 +290,20 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			debug_mode_list = Place(ui.create_dropdown(controls,
 				{"Debug: Hybrid", "Debug: Interpreted only", "Debug: Native only"}, 0,
-				[this] { SelectDebugMode(); }),938,9,toolbar_end-938,32);
+				[this] { SelectDebugMode(); }),938,9,162,32);
 #endif
+			Button("Find",Action::ShowSearch,find_button_x,9,66);
+			const auto search_button = [&](const char* text, Action command)
+			{
+				return ui.create_button(controls,text,[this,command] { action = command; }).value();
+			};
+			search_field = ui.create_editable_text(controls,"").value();
+			search_list = ui.create_dropdown(controls,{"Search results"}).value();
+			search_controls = {search_field, search_button("Search",Action::SearchText),
+				search_button("Graph refs",Action::SearchGraph), search_button("Member refs",Action::SearchMember),
+				search_list, search_button("Go",Action::OpenSearchHit)};
+			for (const auto control : search_controls)
+				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -535,6 +556,7 @@ namespace bitforge::editor
 			Stop();
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
+			ResetSearchResults();
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -546,28 +568,189 @@ namespace bitforge::editor
 			return true;
 		}
 
-		void OpenAsset()
+		bool OpenProjectAsset(Id id)
 		{
-			const auto choice = ui.selected_index(asset_list);
-			if (!choice || choice.value() >= assets_in_ui.size() || !CanReplace())
-				return;
-			const auto* asset = project_assets.Find(assets_in_ui[choice.value()]);
-			if (!asset)
-				return;
+			const auto* asset = project_assets.Find(id);
+			if (!asset || !CanReplace())
+				return false;
 			Diagnostic diag;
 			auto opened = GraphDocument::Open(asset->file,diag);
 			if (!opened)
 			{
 				Status(diag.message);
-				return;
+				return false;
+			}
+			if (opened->Current().logic.id != id)
+			{
+				Status("Asset ID changed on disk. Search or open the project again.");
+				return false;
 			}
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
 			SetPath(asset->file.string());
+			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
-			Status("Opened " + asset->source.name);
+			Status("Opened " + document->Current().logic.name);
+			return true;
+		}
+
+		void OpenAsset()
+		{
+			const auto choice = ui.selected_index(asset_list);
+			if (choice && choice.value() < assets_in_ui.size())
+				OpenProjectAsset(assets_in_ui[choice.value()]);
+		}
+
+		void ShowSearch(bool visible)
+		{
+			if (search_open != visible)
+			{
+				search_open = visible;
+				layout_width = -1;
+				for (const auto control : search_controls)
+					(void)ui.set_visible(control,visible);
+			}
+			if (visible)
+				(void)ui.focus(search_field);
+		}
+
+		void ResetSearchResults()
+		{
+			search_hits.clear();
+			if (built)
+				(void)ui.set_options(search_list,{"Search results"});
+		}
+
+		void Search(Action command)
+		{
+			ResetSearchResults();
+			std::optional<GraphSymbol> symbol;
+			if (command == Action::SearchText)
+			{
+				const auto text = ui.text(search_field);
+				if (!text || text.value().empty())
+				{
+					Status("Enter text to search.");
+					return;
+				}
+				// The UI returns an owned string. Keep it through the search.
+				RunSearch(text.value(), {});
+				return;
+			}
+			if (!document)
+			{
+				Status("Open a graph asset before looking up references.");
+				return;
+			}
+			const Id asset = document->Current().logic.id;
+			if (command == Action::SearchMember && selected_member)
+				symbol = GraphSymbol{GraphSymbolKind::Member,asset,selected_member};
+			if (command == Action::SearchGraph && graph)
+			{
+				FunctionId target{asset,graph};
+				if (const auto* source = GraphSource())
+					if (const auto node = source->nodes.find(selected.node);
+						node != source->nodes.end() && node->second.operation == "call")
+						target = ReadGraphCall(node->second,asset);
+				if (target.asset && target.graph)
+					symbol = GraphSymbol{GraphSymbolKind::Graph,target.asset,target.graph};
+			}
+			if (!symbol)
+			{
+				Status("Select a graph, a valid call, or a class member first.");
+				return;
+			}
+			RunSearch({},symbol);
+		}
+
+		void RunSearch(std::string_view query, std::optional<GraphSymbol> symbol)
+		{
+			if (!project_file.empty())
+			{
+				GraphAssetRegistry refreshed;
+				if (!ReadProjectFile(project_file,refreshed))
+					return;
+				project_assets = std::move(refreshed);
+				RefreshAssets();
+			}
+			std::vector<std::string> labels;
+			const auto collect = [&](const Source& source)
+			{
+				for (auto& hit : symbol ? FindGraphReferences(source,*symbol,search_limit - search_hits.size()) :
+					FindGraphText(source,query,search_limit - search_hits.size()))
+				{
+					const auto scope = source.graphs.find(hit.location.function.graph);
+					std::string label = source.name;
+					if (scope != source.graphs.end())
+						label += " / " + scope->second.name;
+					if (hit.kind != GraphHitKind::Asset && hit.kind != GraphHitKind::Graph)
+						label += " · " + hit.label;
+					if (hit.location.node)
+						label += " #" + std::to_string(hit.location.node);
+					if (hit.location.pin)
+						label += "/" + std::to_string(hit.location.pin);
+					labels.push_back(std::move(label));
+					search_hits.push_back(std::move(hit));
+				}
+			};
+			if (document)
+				collect(document->Current().logic);
+			for (const auto& [id, asset] : project_assets.Assets())
+			{
+				if (search_hits.size() == search_limit)
+					break;
+				if (!document || id != document->Current().logic.id)
+					collect(asset.source);
+			}
+			if (labels.empty())
+				labels.emplace_back("No matches");
+			(void)ui.set_options(search_list,std::move(labels));
+			Status("Search results · " + std::to_string(search_hits.size()) +
+				(search_hits.size() == search_limit ? " shown · narrow the search for more" : ""));
+		}
+
+		void OpenSearchHit()
+		{
+			const auto choice = ui.selected_index(search_list);
+			if (!choice || choice.value() >= search_hits.size())
+				return;
+			const auto& hit = search_hits[choice.value()];
+			const auto& location = hit.location;
+			if ((!document || document->Current().logic.id != location.function.asset) &&
+				!OpenProjectAsset(location.function.asset))
+				return;
+			const auto& source = document->Current().logic;
+			if (location.function.graph)
+			{
+				const auto graph_match = source.graphs.find(location.function.graph);
+				bool exists = graph_match != source.graphs.end();
+				if (exists && location.node)
+				{
+					const auto node = graph_match->second.nodes.find(location.node);
+					exists = node != graph_match->second.nodes.end() &&
+						(!location.pin || node->second.pins.contains(location.pin));
+				}
+				if (!exists)
+				{
+					Status("Search result changed · search again.");
+					return;
+				}
+				preview = false;
+				FocusLocation(location);
+			}
+			else if (hit.member)
+			{
+				if (std::find(members_in_ui.begin(),members_in_ui.end(),hit.member) == members_in_ui.end())
+				{
+					Status("Search result is not an editable class variable.");
+					return;
+				}
+				selected_member = hit.member;
+				RefreshMembers();
+			}
+			Status("Opened search result · " + hit.label);
 		}
 
 		void CreateFile(const fs::path& file)
@@ -591,6 +774,7 @@ namespace bitforge::editor
 				return;
 			}
 			Stop();
+			ResetSearchResults();
 			document = std::move(created);
 			if (!project_file.empty())
 				ReadProjectFile(project_file,project_assets);
@@ -1116,6 +1300,11 @@ namespace bitforge::editor
 					Status(diag.message);
 				}
 				break;
+			case Action::ShowSearch: ShowSearch(!search_open); break;
+			case Action::SearchText:
+			case Action::SearchGraph:
+			case Action::SearchMember: Search(cmd); break;
+			case Action::OpenSearchHit: OpenSearchHit(); break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
@@ -1216,6 +1405,7 @@ namespace bitforge::editor
 						input.key = key;
 						(void)ui.dispatch(input);
 					}
+				if (Press(static_cast<BUTTON>('F'))) ShowSearch(true);
 				if (Press(static_cast<BUTTON>('S'))) action = Action::Save;
 				if (Press(static_cast<BUTTON>('Z'))) action = Action::Undo;
 				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
@@ -1228,9 +1418,20 @@ namespace bitforge::editor
 					event.kind = veyra::InputKind::KeyDown;
 					event.key = key;
 					event.shift = Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT);
+					const auto focused = ui.is_focused(search_field);
+					if (search_open && key == Key::Enter && focused && focused.value())
+					{
+						action = Action::SearchText;
+						continue;
+					}
 					const auto handled = ui.dispatch(event);
 					if ((!handled || !handled.value()) && key == Key::Escape)
-						action = Action::Close;
+					{
+						if (search_open)
+							ShowSearch(false);
+						else
+							action = Action::Close;
+					}
 					if ((!handled || !handled.value()) && key == Key::Delete)
 						action = Action::DeleteNode;
 					if ((!handled || !handled.value()) && (key == Key::Up || key == Key::Down))
@@ -1263,18 +1464,22 @@ namespace bitforge::editor
 			layout_dpi = dpi;
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
-			top_height = narrow ? 90 : toolbar;
+			const float primary_height = narrow ? 90 : toolbar;
+			top_height = primary_height + (search_open ? search_height : 0);
 			const float sidebar_scale = panel / rail;
+			const float sidebar_height_scale = search_open ?
+				std::clamp((height-footer-top_height)/sidebar_content_height,0.0f,1.0f) : 1.0f;
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
 			for (const auto& item : layout)
 			{
-				float x = item.x, y = item.y, w = item.w;
+				float x = item.x, y = item.y, w = item.w, h = item.h;
 				if (item.side)
 				{
 					x = width-panel+item.x*sidebar_scale;
-					y += top_height;
+					y = top_height + y * sidebar_height_scale;
 					w *= sidebar_scale;
+					h *= sidebar_height_scale;
 				}
 				else if (item.bottom)
 				{
@@ -1293,7 +1498,19 @@ namespace bitforge::editor
 						w *= shrink;
 					}
 				}
-				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),item.h));
+				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),h));
+			}
+			if (search_open)
+			{
+				constexpr std::array fractions{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f};
+				const float usable = std::max(0.0f,width-24);
+				float x = 12;
+				for (std::size_t index = 0; index < search_controls.size(); ++index)
+				{
+					const float column = usable * fractions[index];
+					(void)ui.set_slot(search_controls[index],Position(x,primary_height+2,std::max(0.0f,column-5),32));
+					x += column;
+				}
 			}
 			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}

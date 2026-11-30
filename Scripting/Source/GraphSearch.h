@@ -35,6 +35,7 @@ namespace bitforge::scripting
 	// ASCII letters match without case. Other bytes compare exactly.
 	std::vector<GraphHit> FindGraphText(const Source& source, std::string_view query,
 		std::size_t limit = std::numeric_limits<std::size_t>::max());
-	std::vector<GraphHit> FindGraphReferences(const Source& source, GraphSymbol symbol);
+	std::vector<GraphHit> FindGraphReferences(const Source& source, GraphSymbol symbol,
+		std::size_t limit = std::numeric_limits<std::size_t>::max());
 	std::string_view GraphHitKindName(GraphHitKind kind);
 }

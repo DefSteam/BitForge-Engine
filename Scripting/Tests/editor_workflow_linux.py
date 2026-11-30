@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -169,6 +169,13 @@ entry = graph
 if args.mode == "dev":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+elif args.mode == "search":
+    fixture = samples / "Source" / "Answer.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    shutil.copy2(samples / "Source" / "FloatingPoint.bf", work / "Scale.bf")
+    shutil.copy2(samples / "Actor" / "Boost.bf", work / "Boost.bf")
+    entry = work / "Search.bfproj"
+    entry.write_text('bitforge-project 1\nname "Search smoke"\nsource-root "."\n')
 elif args.mode in ("hybrid", "browser"):
     fixture = samples / "EditorDemo" / "ConditionalBoost.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -184,7 +191,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes"):
+if args.mode in ("debug","hybrid","members","modes","search"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -249,6 +256,49 @@ with log.open("w") as output:
             see("Graph saved")
             wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
             capture("class-variable.png")
+        elif args.mode=="search":
+            def search(query):
+                keyboard("f",True)
+                keyboard("a",True)
+                type_text(query)
+                keyboard("Return")
+
+            search("Scale")
+            see("Search results · 2")
+            click(1210,67)
+            see("Opened search result · Scale by two")
+            click(486,67) # Graph refs
+            see("Search results · 1")
+            click(1210,67)
+            see("Opened search result · call")
+            capture("graph-reference.png")
+
+            search("boost_amount")
+            wait_for(lambda: text().count("Search results · 1") == 2)
+            click(1210,67)
+            see("Opened search result · boost_amount")
+            click(631,67) # Member refs
+            see("Search results · 4")
+            capture("member-references.png")
+            click(1135,26) # Close the search row
+            click(1145,646)
+            keyboard("a",True)
+            type_text("searchbonus:f32=1.5")
+            click(1145,682)
+            see("Class variable updated")
+
+            search("searchbonus")
+            wait_for(lambda: text().count("Search results · 1") == 3)
+            click(1210,67)
+            see("Opened search result · searchbonus")
+            search("Scale")
+            wait_for(lambda: text().count("Search results · 2") == 2)
+            click(1210,67)
+            see("Save your graph or undo your edits before switching files.")
+            keyboard("z",True)
+            click(1210,67)
+            wait_for(lambda: text().count("Opened search result · Scale by two") == 2)
+            assert "searchbonus" not in (work / "Boost.bf").read_text()
         elif args.mode=="modes":
             click(585,26)
             see("Bytecode active · building native patch")
