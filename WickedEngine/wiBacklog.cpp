@@ -117,7 +117,8 @@ namespace wi::backlog
 
 		void WriterLoop()
 		{
-			static std::deque<std::string> localQueue;
+			// Keep the scratch queue alive until this worker has finished.
+			std::deque<std::string> localQueue;
 			while (running.load())
 			{
 				std::unique_lock lock(queueMutex);
@@ -170,7 +171,8 @@ namespace wi::backlog
 		void FlushQueue()
 		{
 			std::unique_lock lock(queueMutex);
-			static thread_local std::deque<std::string> localQueue;
+			// Final flushing also runs during static destruction.
+			std::deque<std::string> localQueue;
 			std::swap(localQueue, writeQueue);
 			lock.unlock();
 
