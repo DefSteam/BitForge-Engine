@@ -3167,6 +3167,7 @@ void EditorComponent::Update(float dt)
 		componentsWnd.weatherWnd.SetEntity(INVALID_ENTITY);
 		componentsWnd.animWnd.SetEntity(INVALID_ENTITY);
 		componentsWnd.scriptWnd.SetEntity(INVALID_ENTITY);
+		componentsWnd.actorScriptInstanceWnd.SetEntity(INVALID_ENTITY);
 		componentsWnd.rigidWnd.SetEntity(INVALID_ENTITY);
 		componentsWnd.softWnd.SetEntity(INVALID_ENTITY);
 		componentsWnd.colliderWnd.SetEntity(INVALID_ENTITY);
@@ -3205,6 +3206,7 @@ void EditorComponent::Update(float dt)
 		componentsWnd.weatherWnd.SetEntity(picked.entity);
 		componentsWnd.animWnd.SetEntity(picked.entity);
 		componentsWnd.scriptWnd.SetEntity(picked.entity);
+		componentsWnd.actorScriptInstanceWnd.SetEntity(picked.entity);
 		componentsWnd.rigidWnd.SetEntity(picked.entity);
 		componentsWnd.colliderWnd.SetEntity(picked.entity);
 		componentsWnd.hierarchyWnd.SetEntity(picked.entity);
@@ -6892,6 +6894,7 @@ void EditorComponent::RefreshSceneList()
 			componentsWnd.nameWnd.SetEntity(wi::ecs::INVALID_ENTITY);
 			componentsWnd.animWnd.SetEntity(wi::ecs::INVALID_ENTITY);
 			componentsWnd.scriptWnd.SetEntity(wi::ecs::INVALID_ENTITY);
+			componentsWnd.actorScriptInstanceWnd.SetEntity(wi::ecs::INVALID_ENTITY);
 			componentsWnd.rigidWnd.SetEntity(wi::ecs::INVALID_ENTITY);
 			componentsWnd.softWnd.SetEntity(wi::ecs::INVALID_ENTITY);
 			componentsWnd.colliderWnd.SetEntity(wi::ecs::INVALID_ENTITY);

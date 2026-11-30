@@ -34,6 +34,7 @@
 #include "ConstraintWindow.h"
 #include "SplineWindow.h"
 #include "GaussianSplatWindow.h"
+#include "ActorScriptInstanceWindow.h"
 
 class EditorComponent;
 
@@ -82,6 +83,7 @@ public:
 	ConstraintWindow constraintWnd;
 	SplineWindow splineWnd;
 	GaussianSplatWindow gaussiansplatWnd;
+	ActorScriptInstanceWindow actorScriptInstanceWnd;
 
 	enum class Filter : uint64_t
 	{

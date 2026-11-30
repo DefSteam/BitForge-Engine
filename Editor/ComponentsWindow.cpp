@@ -430,6 +430,7 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	constraintWnd.Create(editor);
 	splineWnd.Create(editor);
 	gaussiansplatWnd.Create(editor);
+	actorScriptInstanceWnd.Create(editor);
 
 	enum ADD_THING
 	{
@@ -811,6 +812,7 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	AddWidget(&constraintWnd);
 	AddWidget(&splineWnd);
 	AddWidget(&gaussiansplatWnd);
+	AddWidget(&actorScriptInstanceWnd);
 
 	materialWnd.SetVisible(false);
 	weatherWnd.SetVisible(false);
@@ -847,6 +849,7 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	constraintWnd.SetVisible(false);
 	splineWnd.SetVisible(false);
 	gaussiansplatWnd.SetVisible(false);
+	actorScriptInstanceWnd.SetVisible(false);
 
 	XMFLOAT2 size = XMFLOAT2(338, 500);
 	if (editor->main->config.GetSection("layout").Has("components.width"))
@@ -1265,6 +1268,19 @@ void ComponentsWindow::ResizeLayout()
 	else
 	{
 		scriptWnd.SetVisible(false);
+	}
+
+	if (scene.actor_scripts.Contains(actorScriptInstanceWnd.entity))
+	{
+		actorScriptInstanceWnd.SetVisible(true);
+		actorScriptInstanceWnd.SetPos(pos);
+		actorScriptInstanceWnd.SetSize(XMFLOAT2(width, actorScriptInstanceWnd.GetScale().y));
+		pos.y += actorScriptInstanceWnd.GetSize().y;
+		pos.y += padding;
+	}
+	else
+	{
+		actorScriptInstanceWnd.SetVisible(false);
 	}
 
 	if (scene.armatures.Contains(armatureWnd.entity))
