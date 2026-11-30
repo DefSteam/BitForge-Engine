@@ -97,6 +97,20 @@ namespace bitforge::scripting
 		std::size_t fault_callers_written = 0;
 	};
 
+	struct BytecodeFrameHooks
+	{
+		void* context = nullptr;
+		void (*pushed)(void*, FunctionId) noexcept = nullptr;
+		void (*returned)(void*) noexcept = nullptr;
+	};
+
+	struct BytecodeObservation
+	{
+		DebugOperationHooks operations;
+		std::span<SourceLocation> fault_callers;
+		BytecodeFrameHooks frames;
+	};
+
 	// The continuation retains verified code and VM frames, and borrows a host
 	// only during Resume. Destroying it discards a paused invocation. Nested
 	// script calls remain in the VM. Engine bindings finish synchronously.
@@ -115,9 +129,10 @@ namespace bitforge::scripting
 		// operation runs once without checking the breakpoint again.
 		// On a newly completed fault, writes the nearest caller locations that
 		// fit the optional buffer, outermost first. The buffer is never retained.
+		// Frame hooks report new child frames and successful returns. Use Inspect
+		// for frames already present before entry, and the result for fault unwind.
 		BytecodeRun Resume(NativeHost host = {}, std::size_t operations = SIZE_MAX,
-			BytecodeBreakpoint breakpoint = {}, DebugOperationHooks observation = {},
-			std::span<SourceLocation> fault_callers = {});
+			BytecodeBreakpoint breakpoint = {}, BytecodeObservation observation = {});
 		std::size_t FrameCount() const noexcept;
 		std::optional<BytecodeFrameView> Inspect(std::size_t from_top = 0) const noexcept;
 

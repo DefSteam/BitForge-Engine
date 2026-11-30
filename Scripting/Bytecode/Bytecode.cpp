@@ -309,7 +309,7 @@ namespace bitforge::scripting
 			}
 
 			BytecodeRun Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint,
-				std::span<SourceLocation> fault_callers = {});
+				std::span<SourceLocation> fault_callers = {}, BytecodeFrameHooks frames = {});
 			std::size_t FrameCount() const noexcept { return stack.size(); }
 			std::optional<BytecodeFrameView> Inspect(std::size_t from_top) const noexcept;
 			std::size_t Remaining() const noexcept { return remaining; }
@@ -383,7 +383,7 @@ namespace bitforge::scripting
 		}
 
 		BytecodeRun Machine::Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint,
-			std::span<SourceLocation> fault_callers)
+			std::span<SourceLocation> fault_callers, BytecodeFrameHooks frames)
 		{
 			if (completed)
 				return {BytecodeRunState::Complete, *completed};
@@ -454,6 +454,8 @@ namespace bitforge::scripting
 					}
 					else if (!Push(functions->at(op.callee), call_arguments, op.x, location))
 						return finish({Fault::StackLimit, 0, location});
+					else if (frames.pushed)
+						frames.pushed(frames.context, op.callee);
 					break;
 				case Opcode::Native:
 				{
@@ -475,6 +477,8 @@ namespace bitforge::scripting
 					const Slot destination = frame.result_local;
 					live_slots -= frame.registers.size() + frame.locals.size();
 					stack.pop_back();
+					if (frames.returned)
+						frames.returned(frames.context);
 					if (stack.empty())
 						return finish({Fault::None, value, location});
 					if (destination != NoSlot)
@@ -505,16 +509,17 @@ namespace bitforge::scripting
 	BytecodeExecution::~BytecodeExecution() = default;
 
 	BytecodeRun BytecodeExecution::Resume(NativeHost host, std::size_t operations, BytecodeBreakpoint breakpoint,
-		DebugOperationHooks observation, std::span<SourceLocation> fault_callers)
+		BytecodeObservation observation)
 	{
 		const auto previous_budget = state->machine.Remaining();
 		try
 		{
-			return state->machine.Run(host, operations, {nullptr, nullptr, observation}, breakpoint, fault_callers);
+			return state->machine.Run(host, operations, {nullptr, nullptr, observation.operations}, breakpoint,
+				observation.fault_callers, observation.frames);
 		}
 		catch (...)
 		{
-			return state->machine.Abort(previous_budget - state->machine.Remaining(), fault_callers);
+			return state->machine.Abort(previous_budget - state->machine.Remaining(), observation.fault_callers);
 		}
 	}
 

@@ -274,10 +274,20 @@ namespace
 		}
 		ScriptWorld world(scene, registry);
 		Require(world.Start(session.Lifecycle()), "start hybrid breakpoint world");
+		session.StartProfiling(true);
 		session.SetBreakpoint(leaf, 613, true);
 		session.WatchExecution(boost);
 		std::vector<DebugExecutedNode> marks;
-		Require(session.UpdateWorld(world, 1.0f / 60) && session.Paused(), "route transitive breakpoint before dispatch");
+		using Clock = std::chrono::steady_clock;
+		Clock::duration active_wall{};
+		const auto update = [&](float dt, DebugResume action = DebugResume::Wait)
+		{
+			const auto start = Clock::now();
+			const bool updated = session.UpdateWorld(world, dt, action);
+			active_wall += Clock::now() - start;
+			return updated;
+		};
+		Require(update(1.0f / 60) && session.Paused(), "route transitive breakpoint before dispatch");
 		const auto frame = session.InspectPaused();
 		const auto caller = session.InspectPaused(1);
 		const auto actor_entry = session.InspectPaused(2);
@@ -290,14 +300,15 @@ namespace
 		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.native && !mark.bytecode; }),
 			"unrelated event kept running native");
 		session.WatchExecution(leaf);
-		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) &&
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		Require(update(0, DebugResume::StepNode) &&
 			session.InspectPaused()->location.node == 616 && scene.gameplay_actors[1].move_speed == 2,
 			"step reaches the callee return after running its command once");
 		session.DrainExecution(marks);
 		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.bytecode && !mark.native; }),
 			"stepped operations run in the resumable interpreter");
 		session.SetBreakpoint(leaf, 613, false);
-		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() &&
+		Require(update(0, DebugResume::Continue) && !session.Paused() &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
 			"clearing the last breakpoint during pause keeps the current update cursor");
 		session.DrainExecution(marks);
@@ -307,6 +318,50 @@ namespace
 		session.DrainExecution(marks);
 		Require(!marks.empty() && std::ranges::all_of(marks, [](const auto& mark) { return mark.native && !mark.bytecode; }),
 			"original callee patch is still available after clearing a breakpoint");
+		std::vector<DebugNodeProfile> nodes;
+		const auto profile = session.FinishProfiling(&nodes);
+		const auto profiled = [&](FunctionId function, TargetKind backend) -> const DebugFunctionProfile&
+		{
+			const auto row = std::ranges::find_if(profile, [&](const auto& entry) {
+				return entry.function == function && entry.backend == backend;
+			});
+			Require(row != profile.end() && row->calls == 1 && row->faults == 0 && row->wall_ns >= row->self_wall_ns,
+				"each backend records one completed call for each function in the routed chain");
+			return *row;
+		};
+		const auto& root_profile = profiled(root, TargetKind::Bytecode);
+		const auto& middle_profile = profiled(middle, TargetKind::Bytecode);
+		const auto& leaf_profile = profiled(leaf, TargetKind::Bytecode);
+		Require(root_profile.wall_ns <= std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(active_wall).count()) &&
+			root_profile.wall_ns - root_profile.self_wall_ns >= middle_profile.wall_ns &&
+			middle_profile.wall_ns - middle_profile.self_wall_ns >= leaf_profile.wall_ns &&
+			leaf_profile.wall_ns == leaf_profile.self_wall_ns, "profile excludes pause time and separates child calls");
+		for (const auto function : {root, middle, leaf})
+			profiled(function, TargetKind::Native);
+		for (const auto backend : {TargetKind::Bytecode, TargetKind::Native})
+		{
+			const auto node = std::ranges::find_if(nodes, [&](const auto& entry) {
+				return entry.function == leaf && entry.node == 613 && entry.backend == backend;
+			});
+			Require(node != nodes.end() && node->operations == 2, "stepping preserves node profile counts across backends");
+		}
+
+		session.SetBreakpoint(leaf, 613, true, DebugCondition{DebugCondition::SlotKind::Parameter, 0, ValueType::Bool, 1});
+		Require(session.UpdateWorld(world, 0) && !session.Paused(), "warm the bytecode route with a false condition");
+		const auto measure = [&] {
+			const auto start = Clock::now();
+			for (int tick = 0; tick < 2000; ++tick)
+				Require(session.UpdateWorld(world, 0) && !session.Paused(), "profile benchmark update");
+			return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+		};
+		const auto disabled = measure();
+		session.StartProfiling();
+		const auto functions_only = measure();
+		session.StartProfiling(true);
+		const auto with_nodes = measure();
+		session.FinishProfiling();
+		std::cout << "Routed update profile, 2000 ticks: off " << disabled << " ms, functions "
+			<< functions_only << " ms, functions and nodes " << with_nodes << " ms\n";
 	}
 
 	void CheckExecutionWatch(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
@@ -552,9 +607,15 @@ namespace
 		session.SetBreakpoint(answer, 110, true);
 		Require(world.Start(session.Lifecycle()) && session.UpdateWorld(world, 1.0f / 60.0f) && session.Paused() &&
 			session.LifecycleFaultTrace().fault == Fault::None, "pause before the arithmetic fault");
+		session.StartProfiling(true);
 		Require(!session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() && !world.Running(),
 			"resuming through the fault stops the world and releases the continuation");
 		check(world.FaultResult(), session.LifecycleFaultTrace());
+		const auto resumed_profile = session.FinishProfiling();
+		Require(resumed_profile.size() == 2 &&
+			std::ranges::all_of(resumed_profile, [](const auto& row) {
+				return row.backend == TargetKind::Bytecode && row.calls == 1 && row.faults == 1;
+			}), "capture started in the paused callee counts both faulting frames");
 		Require(world.Start(session.Lifecycle()) && session.LifecycleFaultTrace().count == 0 &&
 			session.LifecycleFaultTrace().fault == Fault::None, "a new world starts with an empty trace");
 		session.SetBreakpoint(answer, 110, true, DebugCondition{DebugCondition::SlotKind::Local, 0, ValueType::I32, 0});

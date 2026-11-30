@@ -149,6 +149,73 @@ namespace bitforge::scripting
 			}
 		};
 
+		struct ResumableProfile
+		{
+			struct Frame
+			{
+				FunctionId function;
+				ProfileClock::duration self{};
+				ProfileClock::duration children{};
+			};
+
+			// Routed updates use the VM's default frame limit.
+			std::array<Frame, Limits{}.frames> frames;
+			std::size_t depth = 0;
+			FunctionCapture* capture = nullptr;
+			ProfileClock::time_point sampled;
+
+			void Account() noexcept
+			{
+				const auto now = ProfileClock::now();
+				if (depth)
+					frames[depth - 1].self += now - sampled;
+				sampled = now;
+			}
+
+			void Complete(Fault fault)
+			{
+				const auto& frame = frames[--depth];
+				const auto wall = frame.self + frame.children;
+				capture->Record(frame.function, false, fault, wall, frame.children);
+				if (depth)
+					frames[depth - 1].children += wall;
+			}
+
+			BytecodeFrameHooks Begin(FunctionCapture& active_capture, const BytecodeExecution& execution) noexcept
+			{
+				capture = &active_capture;
+				if (depth == 0)
+				{
+					// A capture can begin while a call is paused inside a child.
+					for (auto level = execution.FrameCount(); level != 0; --level)
+						frames[depth++] = {execution.Inspect(level - 1)->location.function};
+				}
+				sampled = ProfileClock::now();
+				return {this,
+					[](void* context, FunctionId function) noexcept {
+						auto& profile = *static_cast<ResumableProfile*>(context);
+						profile.Account();
+						profile.frames[profile.depth++] = {function};
+					},
+					[](void* context) noexcept {
+						auto& profile = *static_cast<ResumableProfile*>(context);
+						profile.Account();
+						profile.Complete(Fault::None);
+					}};
+			}
+
+			void End(Fault fault)
+			{
+				Account();
+				if (fault != Fault::None)
+					while (depth)
+						Complete(fault);
+				capture = nullptr;
+			}
+
+			void Clear() noexcept { depth = 0; }
+		};
+
 		struct ExecutionWatch
 		{
 			const FunctionId function;
@@ -403,6 +470,7 @@ namespace bitforge::scripting
 		std::atomic<std::shared_ptr<const Targets>> active;
 		std::mutex invocation_gate;
 		std::shared_ptr<FunctionCapture> profile;
+		ResumableProfile resumable_profile;
 		std::shared_ptr<ExecutionWatch> execution;
 		FunctionId watched_graph;
 		std::uint64_t watched_generation = 0;
@@ -783,6 +851,7 @@ namespace bitforge::scripting
 		auto capture = std::make_shared<FunctionCapture>(include_nodes);
 		capture->Register(state->last_compiled);
 		std::scoped_lock lock(state->invocation_gate);
+		state->resumable_profile.Clear();
 		state->profile = std::move(capture);
 	}
 
@@ -793,6 +862,7 @@ namespace bitforge::scripting
 		std::shared_ptr<FunctionCapture> capture;
 		{
 			std::scoped_lock lock(state->invocation_gate);
+			state->resumable_profile.Clear();
 			capture = std::exchange(state->profile, {});
 		}
 		return capture ? capture->Snapshot(nodes) : std::vector<DebugFunctionProfile>{};
@@ -869,6 +939,7 @@ namespace bitforge::scripting
 	void DebugSession::DiscardPausedUpdate() noexcept
 	{
 		state->paused_update.reset();
+		state->resumable_profile.Clear();
 		state->paused_actor = {};
 		state->update_world = nullptr;
 		state->update_actor = 0;
@@ -938,13 +1009,18 @@ namespace bitforge::scripting
 				probe.step_node = false;
 			}
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset};
+			const auto capture = s.profile;
 			Invocation observer;
+			observer.profile = capture.get();
 			observer.execution = s.execution.get();
 			auto& trace = s.lifecycle_trace;
 			const auto fault_callers = trace.fault == Fault::None ?
 				std::span<SourceLocation>(trace.callers) : std::span<SourceLocation>{};
+			const auto frame_hooks = capture ? s.resumable_profile.Begin(*capture, *s.paused_update) : BytecodeFrameHooks{};
 			const auto result = s.paused_update->Resume(binding.Host(), SIZE_MAX,
-				{&probe, StepProbe::Pause}, observer.Operations(false), fault_callers);
+				{&probe, StepProbe::Pause}, {observer.Operations(false), fault_callers, frame_hooks});
+			if (capture)
+				s.resumable_profile.End(result.state == BytecodeRunState::Complete ? result.result.fault : Fault::None);
 			if (result.state == BytecodeRunState::Paused)
 				return true;
 			s.paused_update.reset();

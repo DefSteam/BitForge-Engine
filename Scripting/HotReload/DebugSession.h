@@ -82,7 +82,8 @@ namespace bitforge::scripting
 		bool Running() const;
 		bool WaitingForNative() const;
 		bool LastNativeBuildReusedObject() const noexcept;
-		// Owner-thread controls. In-flight calls retain the capture they started with.
+		// Owner-thread controls. Synchronous calls retain their initial capture.
+		// A paused update uses the active capture when it resumes.
 		void StartProfiling(bool include_nodes = false);
 		std::vector<DebugFunctionProfile> FinishProfiling(std::vector<DebugNodeProfile>* nodes = nullptr);
 		// Owner-thread controls for recent execution of the selected graph.

@@ -174,12 +174,12 @@ namespace
 			BytecodeExecution limited(program, {200, 240}, ten, {.frames = 4});
 			const SourceLocation sentinel{{1, 2}, 3, 4};
 			std::array callers{sentinel, sentinel, sentinel};
-			const auto fault = limited.Resume({}, SIZE_MAX, {}, {}, std::span(callers).first(2));
+			const auto fault = limited.Resume({}, SIZE_MAX, {}, {.fault_callers = std::span(callers).first(2)});
 			Require(fault.state == BytecodeRunState::Complete && fault.result.fault == Fault::StackLimit &&
 				fault.fault_callers_written == 2 && callers[0] == fault.result.location &&
 				callers[1] == fault.result.location && callers[2] == sentinel && limited.FrameCount() == 0,
 				"stack-limit fault copies callers within capacity and releases the frames");
-			Require(limited.Resume({}, SIZE_MAX, {}, {}, callers).fault_callers_written == 0,
+			Require(limited.Resume({}, SIZE_MAX, {}, {.fault_callers = callers}).fault_callers_written == 0,
 				"only the resume that completes a fault writes callers");
 		}
 
