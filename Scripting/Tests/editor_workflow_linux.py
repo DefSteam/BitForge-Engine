@@ -342,6 +342,11 @@ with log.open("w") as output:
             wait_for(lambda: text().count("Native patch active") == 2)
             assert text().count("Bytecode active") == 2
             capture("native-mode.png")
+            click(1218,26)
+            see("Script profiling armed for play")
+            click(1218,26)
+            see("Profile stopped · see engine backlog")
+            see("Profile summary · 0 graph/backend rows")
         elif args.mode=="debug":
             click(1100,538)
             see("Event assigned to scene actor")

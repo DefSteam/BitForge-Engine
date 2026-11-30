@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -65,12 +66,57 @@ namespace bitforge::scripting
 
 		using Targets = std::map<FunctionId, TargetEntry>;
 
+		using ProfileClock = std::chrono::steady_clock;
+
+		struct FunctionCapture
+		{
+			std::mutex mutex;
+			std::map<FunctionId, std::array<DebugFunctionProfile, 2>> statistics;
+
+			void Register(const ProgramIR& program)
+			{
+				std::scoped_lock lock(mutex);
+				for (const auto& [id, function] : program.functions)
+					statistics.try_emplace(id, std::array<DebugFunctionProfile, 2>{
+						DebugFunctionProfile{id, TargetKind::Bytecode}, DebugFunctionProfile{id, TargetKind::Native}});
+			}
+
+			void Record(FunctionId id, bool native, Fault fault, ProfileClock::duration wall,
+				ProfileClock::duration children)
+			{
+				using std::chrono::duration_cast;
+				using std::chrono::nanoseconds;
+				std::scoped_lock lock(mutex);
+				const auto found = statistics.find(id);
+				if (found == statistics.end())
+					return;
+				auto& entry = found->second[native ? 1 : 0];
+				++entry.calls;
+				entry.faults += fault != Fault::None;
+				entry.wall_ns += duration_cast<nanoseconds>(wall).count();
+				entry.self_wall_ns += duration_cast<nanoseconds>(wall - std::min(wall, children)).count();
+			}
+
+			std::vector<DebugFunctionProfile> Snapshot()
+			{
+				std::scoped_lock lock(mutex);
+				std::vector<DebugFunctionProfile> result;
+				for (const auto& [id, entries] : statistics)
+					for (const auto& entry : entries)
+						if (entry.calls)
+							result.push_back(entry);
+				return result;
+			}
+		};
+
 		struct Invocation
 		{
 			std::shared_ptr<const Targets> snapshot;
 			NativeHost native;
 			std::size_t depth = 0;
 			DebugFaultTrace* trace = nullptr;
+			FunctionCapture* profile = nullptr;
+			ProfileClock::duration child_wall{};
 
 			static RunResult Call(void* context, FunctionId id, const Scalar* args, std::size_t count, SourceLocation caller) noexcept
 			{
@@ -104,6 +150,13 @@ namespace bitforge::scripting
 					if (parameters[i] == ValueType::Bool && args[i] != 0 && args[i] != 1)
 						return finish(fault(Fault::InvalidArguments));
 
+				ProfileClock::time_point started;
+				ProfileClock::duration previous_children{};
+				if (invocation.profile)
+				{
+					started = ProfileClock::now();
+					previous_children = std::exchange(invocation.child_wall, {});
+				}
 				++invocation.depth;
 				RunResult result;
 				try
@@ -125,6 +178,12 @@ namespace bitforge::scripting
 					result = fault(Fault::Runtime);
 				}
 				--invocation.depth;
+				if (invocation.profile)
+				{
+					const auto wall = ProfileClock::now() - started;
+					const auto children = std::exchange(invocation.child_wall, previous_children + wall);
+					invocation.profile->Record(id, bool(target.module), result.fault, wall, children);
+				}
 				return finish(result);
 			}
 
@@ -172,6 +231,7 @@ namespace bitforge::scripting
 		DebugFaultTrace lifecycle_trace;
 		std::atomic<std::shared_ptr<const Targets>> active;
 		std::mutex invocation_gate;
+		std::shared_ptr<FunctionCapture> profile;
 		std::atomic_size_t invocation_count{0};
 		std::unique_ptr<BuildJob> latest;
 		std::vector<std::unique_ptr<BuildJob>> retired;
@@ -247,6 +307,8 @@ namespace bitforge::scripting
 			if (!s.generation || prior->second != function)
 				changed.insert(id);
 		}
+		if (s.profile)
+			s.profile->Register(ir);
 		const auto& variable_definitions = ir.class_variables;
 		const bool native_only = s.mode == DebugMode::NativeOnly;
 		const bool await_native = native_only && (s.latest || !changed.empty());
@@ -494,6 +556,24 @@ namespace bitforge::scripting
 	bool DebugSession::WaitingForNative() const { return state->latest != nullptr; }
 	bool DebugSession::LastNativeBuildReusedObject() const noexcept { return state->reused_native_object; }
 
+	void DebugSession::StartProfiling()
+	{
+		auto capture = std::make_shared<FunctionCapture>();
+		capture->Register(state->last_compiled);
+		std::scoped_lock lock(state->invocation_gate);
+		state->profile = std::move(capture);
+	}
+
+	std::vector<DebugFunctionProfile> DebugSession::FinishProfiling()
+	{
+		std::shared_ptr<FunctionCapture> capture;
+		{
+			std::scoped_lock lock(state->invocation_gate);
+			capture = std::exchange(state->profile, {});
+		}
+		return capture ? capture->Snapshot() : std::vector<DebugFunctionProfile>{};
+	}
+
 	TargetKind DebugSession::Target(FunctionId id) const
 	{
 		const auto snapshot = state->active.load(std::memory_order_acquire);
@@ -576,8 +656,9 @@ namespace bitforge::scripting
 			explicit CountInvocation(std::atomic_size_t& count) : count(count) { ++count; }
 			~CountInvocation() { --count; }
 		} counted(state->invocation_count);
+		const auto capture = state->profile;
 		gate.unlock();
-		Invocation invocation{snapshot, native, 0, trace};
+		Invocation invocation{snapshot, native, 0, trace, capture.get()};
 		return Invocation::Call(&invocation, id, parameters.data(), parameters.size(), {});
 	}
 }

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 namespace bitforge::scripting
 {
@@ -22,6 +23,16 @@ namespace bitforge::scripting
 		std::size_t count = 0;
 		Fault fault = Fault::None;
 		SourceLocation location;
+	};
+
+	struct DebugFunctionProfile
+	{
+		FunctionId function;
+		TargetKind backend;
+		std::uint64_t calls = 0;
+		std::uint64_t faults = 0;
+		std::uint64_t wall_ns = 0;
+		std::uint64_t self_wall_ns = 0;
 	};
 
 	// Editor-internal play-session controller. The owner calls ManualCompile,
@@ -42,6 +53,9 @@ namespace bitforge::scripting
 		bool Running() const;
 		bool WaitingForNative() const;
 		bool LastNativeBuildReusedObject() const noexcept;
+		// Owner-thread controls. In-flight calls retain the capture they started with.
+		void StartProfiling();
+		std::vector<DebugFunctionProfile> FinishProfiling();
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
 		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.

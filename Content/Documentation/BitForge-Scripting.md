@@ -44,6 +44,12 @@ Search uses the current document, including unsaved edits, and the project’s s
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault. The editor selects and centers the failing node when its asset is open. These diagnostics apply to faults that stop a Debug play session.
 
+## Profile a Debug play session
+
+Click **Profile** before **Play** to arm a capture, or click it during play to start immediately. Click **Profile on** again or stop play to write the summary to the engine backlog. Rows are grouped by stable graph ID and the backend that executed each call. Each row shows calls, faults, inclusive wall time, and self wall time. Self wall time excludes synchronous child script calls. Both timings include work in engine bindings, and they measure elapsed time rather than CPU usage. The editor logs up to 20 rows, ranked by self wall time.
+
+Profiling is off by default. A capture spans native patch activation and may show both bytecode and native rows for the same graph. It includes completed calls at the time of the report. Node timing, allocations, memory, and thread attribution remain open.
+
 ## Remaining integration
 
 The Linux Debug graph workspace toolbar offers Hybrid, Interpreted only and Native only. Hybrid is the default. Change the mode before play and click Compile to build in the selected mode. Native-only play becomes available once its initial patch activates. The selector is disabled while the play scene is running.

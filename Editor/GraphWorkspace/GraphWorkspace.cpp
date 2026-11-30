@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -44,7 +45,12 @@ namespace bitforge::editor
 #else
 		constexpr float find_button_x = 938;
 #endif
+		#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		constexpr float profile_button_x = find_button_x + 72;
+		constexpr float toolbar_end = profile_button_x + 82;
+#else
 		constexpr float toolbar_end = find_button_x + 66;
+#endif
 		constexpr float search_height = 42;
 		constexpr float sidebar_content_height = 648;
 		constexpr std::size_t search_limit = 100;
@@ -178,7 +184,7 @@ namespace bitforge::editor
 	{
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
-			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit };
+			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -219,7 +225,8 @@ namespace bitforge::editor
 		std::optional<std::uint64_t> compiled_source;
 		std::string play_indicator;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-		veyra::WidgetHandle debug_mode_list;
+		veyra::WidgetHandle debug_mode_list, profile_button;
+		bool profile_requested = false;
 		DebugMode debug_mode = DebugMode::Hybrid;
 		std::unique_ptr<DebugSession> debug;
 		std::unique_ptr<ScriptWorld> world;
@@ -293,6 +300,10 @@ namespace bitforge::editor
 				[this] { SelectDebugMode(); }),938,9,162,32);
 #endif
 			Button("Find",Action::ShowSearch,find_button_x,9,66);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			profile_button = Place(ui.create_button(controls,"Profile",[this] { action = Action::ToggleProfile; }),
+				profile_button_x,9,82,32);
+#endif
 			const auto search_button = [&](const char* text, Action command)
 			{
 				return ui.create_button(controls,text,[this,command] { action = command; }).value();
@@ -956,10 +967,50 @@ namespace bitforge::editor
 		}
 #endif
 
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		void FinishProfile()
+		{
+			profile_requested = false;
+			(void)ui.set_text(profile_button,"Profile");
+			auto rows = debug ? debug->FinishProfiling() : std::vector<DebugFunctionProfile>{};
+			std::ranges::stable_sort(rows,std::greater{},&DebugFunctionProfile::self_wall_ns);
+			std::ostringstream output;
+			output << "[BitForge Scripting] Profile summary · " << rows.size() << " graph/backend rows";
+			output << std::fixed << std::setprecision(3);
+			for (const auto& row : rows | std::views::take(20))
+			{
+				output << "\n  " << row.function.asset << '/' << row.function.graph
+					<< (row.backend == TargetKind::Native ? " native" : " bytecode")
+					<< " · " << row.calls << " calls · " << row.faults << " faults · "
+					<< row.wall_ns / 1e6 << " ms wall · " << row.self_wall_ns / 1e6 << " ms self wall";
+			}
+			if (rows.size() > 20)
+				output << "\n  Showing the 20 rows with the highest self wall time.";
+			wi::backlog::post(output.str());
+		}
+
+		void ToggleProfile()
+		{
+			if (profile_requested)
+			{
+				FinishProfile();
+				Status("Profile stopped · see engine backlog");
+				return;
+			}
+			profile_requested = true;
+			(void)ui.set_text(profile_button,"Profile on");
+			if (world)
+				debug->StartProfiling();
+			Status(world ? "Script profiling started" : "Script profiling armed for play");
+		}
+#endif
+
 		void Stop()
 		{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			world.reset();
+			if (profile_requested)
+				FinishProfile();
 			debug.reset();
 			if (built)
 				(void)ui.set_enabled(debug_mode_list,true);
@@ -1177,6 +1228,8 @@ namespace bitforge::editor
 			play_scene = std::make_unique<wi::scene::Scene>();
 			play_scene->Serialize(archive);
 			world = std::make_unique<ScriptWorld>(*play_scene,registry);
+			if (profile_requested)
+				debug->StartProfiling();
 			if (!world->Start(debug->Lifecycle()))
 			{
 				const auto fault = world->FaultResult();
@@ -1305,6 +1358,11 @@ namespace bitforge::editor
 			case Action::SearchGraph:
 			case Action::SearchMember: Search(cmd); break;
 			case Action::OpenSearchHit: OpenSearchHit(); break;
+			case Action::ToggleProfile:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				ToggleProfile();
+#endif
+				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;

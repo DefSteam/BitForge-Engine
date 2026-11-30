@@ -162,6 +162,59 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckFunctionProfile(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto source = Read(samples / "Source" / "Answer.bf");
+		AddCaller(source);
+		const Source* input[]{&source};
+		DebugSession session(toolchain, {});
+		session.StartProfiling();
+		Require(session.ManualCompile(input), "compile profile fixture");
+		CheckValue(session, caller, 42);
+		CheckValue(session, caller, 42);
+		WaitForPatch(session);
+		CheckValue(session, caller, 42);
+		SetAnswer(source, "7");
+		Require(session.ManualCompile(input), "compile profiled edit");
+		CheckValue(session, caller, 7);
+
+		auto rows = session.FinishProfiling();
+		const auto check = [&](FunctionId id, TargetKind backend, std::uint64_t calls)
+		{
+			const auto row = std::find_if(rows.begin(), rows.end(), [=](const auto& entry) {
+				return entry.function == id && entry.backend == backend;
+			});
+			Require(row != rows.end() && row->calls == calls && row->faults == 0 &&
+				row->wall_ns > 0 && row->self_wall_ns <= row->wall_ns &&
+				(id == answer ? row->self_wall_ns == row->wall_ns : row->self_wall_ns < row->wall_ns),
+				"profile attributes calls and elapsed time to the actual backend and excludes callees from self time");
+		};
+		Require(rows.size() == 4, "profile keeps separate backend rows across patch activation");
+		check(caller, TargetKind::Bytecode, 2);
+		check(caller, TargetKind::Native, 2);
+		check(answer, TargetKind::Bytecode, 3);
+		check(answer, TargetKind::Native, 1);
+		CheckValue(session, caller, 7);
+		Require(session.FinishProfiling().empty(), "disabled profiling does not record calls");
+
+		WaitForPatch(session);
+		constexpr int repetitions = 20000;
+		const auto time_calls = [&]
+		{
+			const auto start = std::chrono::steady_clock::now();
+			for (int i = 0; i < repetitions; ++i)
+				CheckValue(session, answer, 7);
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		};
+		const auto unprofiled = time_calls();
+		session.StartProfiling();
+		const auto profiled = time_calls();
+		rows = session.FinishProfiling();
+		Require(rows.size() == 1 && rows.front().calls == repetitions, "fresh capture has only the new calls");
+		std::cout << "Profile fixture " << repetitions << " native calls: off " << unprofiled
+			<< " ms, on " << profiled << " ms\n";
+	}
+
 	void CheckNativeObjectCache(const std::filesystem::path& samples, NativePatch::Toolchain toolchain)
 	{
 		auto temporary = (std::filesystem::temp_directory_path() / "bitforge-cache-test.XXXXXX").string();
@@ -234,6 +287,7 @@ namespace
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile stack trace fixture");
 		WaitForPatch(session);
+		session.StartProfiling();
 
 		DebugFaultTrace trace;
 		const auto check = [](RunResult result, const DebugFaultTrace& captured)
@@ -268,6 +322,10 @@ namespace
 		Require(world.Start(session.Lifecycle()) && !world.Update(1.0f / 60.0f) && !world.Running(),
 			"fault stops the script world");
 		check(world.FaultResult(), session.LifecycleFaultTrace());
+		std::uint64_t profiled_faults = 0;
+		for (const auto& row : session.FinishProfiling())
+			profiled_faults += row.faults;
+		Require(profiled_faults == 6, "profiling counts each failing caller and callee");
 	}
 
 	void CheckSerializedLifecycle(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -687,6 +745,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckFunctionProfile(samples, toolchain);
 		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
