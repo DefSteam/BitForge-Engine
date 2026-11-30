@@ -26,10 +26,10 @@ option(USE_FMADD "Enable FMADD" ON)
 
 if (WICKED_DYNAMIC_LIBRARY)
     set(WICKED_LIBRARY_TYPE SHARED)
-    message(STATUS "Building WickedEngine as a shared library")
+    message(STATUS "Building BitForge Engine as a shared library")
 else()
     set(WICKED_LIBRARY_TYPE STATIC)
-    message(STATUS "Building WickedEngine as a static library")
+    message(STATUS "Building BitForge Engine as a static library")
 endif()
 
 if (WIN32)

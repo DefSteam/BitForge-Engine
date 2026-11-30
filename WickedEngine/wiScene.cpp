@@ -4027,9 +4027,10 @@ namespace wi::scene
 			SoftBodyPhysicsComponent& softbody = softbodies[args.jobIndex];
 			const uint32_t dataSize = uint32_t(softbody.boneData.size() * sizeof(ShaderTransform));
 			softbody.gpuBoneOffset = skinningAllocator.fetch_add(dataSize);
-			ShaderTransform* gpu_dst = (ShaderTransform*)((uint8_t*)skinningDataMapped + softbody.gpuBoneOffset);
-			if (((size_t)gpu_dst - (size_t)skinningDataMapped + (size_t)dataSize) <= skinningDataSize)
+			if (skinningDataMapped != nullptr && dataSize > 0 && softbody.gpuBoneOffset <= skinningDataSize
+				&& dataSize <= skinningDataSize - softbody.gpuBoneOffset)
 			{
+				auto* gpu_dst = static_cast<uint8_t*>(skinningDataMapped) + softbody.gpuBoneOffset;
 				std::memcpy(gpu_dst, softbody.boneData.data(), dataSize);
 			}
 		});

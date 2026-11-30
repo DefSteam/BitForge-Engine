@@ -1,31 +1,26 @@
 # BitForge Engine foundation progress
 
-Updated: 2026-11-29. Active objective: complete `instructions.txt`; preserve all existing user changes.
+## Repository and checkpoints
 
-## Repository state
-
-- Branch `master` tracks `origin/master`; `origin` is `git@github.com:DefSteam/BitForge-Engine.git` (BitForge fork) and `upstream` is Wicked Engine. No remote changes made.
-- Prior foundation commit: `873d960 Prepare BitForge Engine foundation`. Final checkpoints: `4d6203f Finalize Linux foundation validation and build options` and `61f69a2 Record completed foundation audit`; both pushed successfully to verified `origin/master` (latest full hash `61f69a2`). The committed work covers branding, C++20/CMake, gameplay handles/registration, tests, README/architecture notes, final validation record and this tracker.
-- At resume, preserved worktree changes: `CMakeLists.txt`, `Samples/Tests/CMakeLists.txt`, and `Content/Documentation/BitForge-Foundation.md`; untracked `instructions.txt` and ignored build/log artifacts are also present. Do not discard or sweep these into commits without review.
-- This progress file is newly created per the task instructions. No earlier progress file existed.
+- `master` tracks the BitForge fork at `git@github.com:DefSteam/BitForge-Engine.git`. The Wicked Engine `upstream` remote is retained. Push checkpoints to `origin/master`.
+- `25e3549` is the unmodified baseline. `873d960` established the foundation. `4d6203f` finished the Linux build options and recorded early validation. `61f69a2` and `50c4da2` recorded the prior audit.
+- Preserve the user-provided untracked `instructions.txt` and ignored build artifacts. Upstream MIT and third-party notices, sample scripts and models were checked against the baseline.
 
 ## Milestones
 
-| Milestone | Status | Evidence / next action |
+| Instruction | Status | Evidence |
 | --- | --- | --- |
-| Baseline repository, branch, remotes, build/platform review | completed | `instructions.txt`, `AGENTS.md`, current git state and committed diff inspected; baseline and platform results recorded in foundation document. |
-| BitForge rebranding, upstream attribution, license preservation | completed | README/application/editor/build branding and neutral icon assets are in HEAD; upstream MIT license and third-party notices remain. |
-| Linux C++20 build foundation and SDL3/SDL2 options | completed, current diff reviewed | CMake sets C++20 and SDL3 default with SDL2 fallback. Existing records show SDL3/SDL2, Debug, Release, IPO and shared builds. Reviewed PIC default and sanitizer option changes; `git diff --check` passed. |
-| Gameplay object handles, lifecycle, native registration | completed | `wiGameplay.h/.cpp`, Scene component integration and `GameplayFoundationTest`; direct test executables passed in RelWithDebInfo, Debug ASan+UBSan, Release and SDL2 build directories. |
-| Architecture, coordinate/precision, scripting boundary docs | completed | `Content/Documentation/BitForge-Foundation.md`; reports current RH/Z-up/cm/double target mismatch and defers conversion. |
-| Final test/build/regression evidence | completed with limitation | Foundation document records Linux builds and editor/Vulkan scene/input/Lua, physics Lua and OBJ importer smoke checks. Re-ran all four available configuration pairs of focused test binaries; all passed. A fresh incremental CMake build could not be started because `cmake` is absent from this turn's PATH; no new build claim is made. No matched frame-time/memory benchmark; non-Linux targets untested. |
-| Meaningful commits and push | completed | Checkpoints `4d6203f` and `61f69a2` pushed to verified `origin/master`; no push to upstream. |
-| Final completion audit and clean state | completed with preserved input | All task changes are committed and pushed. Worktree is clean except for untracked user-provided `instructions.txt` (preserved) and ignored pre-existing `Build/` and `log.txt`. |
+| Baseline and repository review | Completed | Unmodified Linux SDL2 Development build and Vulkan smoke. Matched three runs each of the baseline and BitForge on the same scene and settings. |
+| Branding and attribution | Completed | BitForge Engine and BitForge Editor names, Bitmark Systems attribution, neutral assets, build outputs, examples and platform metadata. The resumed audit updated remaining sample labels. |
+| C++20 and Linux build | Completed | SDL3 preferred, SDL2 fallback, static and optional shared builds, IPO, ASan+UBSan, independent exception policies. Rebuilt the shared engine and reran CTest 2/2 in the IPO tree. |
+| Gameplay foundation | Completed | `wiGameplay.h/.cpp` provides runtime handles, lifecycle and a native registry on Scene ECS. The resumed audit closed registration validation bypasses and added focused test cases. |
+| Scripting and coordinate audit | Completed | Foundation document records integration interfaces, threading, target coordinates, migration boundaries and Debug/Development/Release scripting separation. |
+| Final regression and benchmarks | Completed with reported limits | Both focused tests passed after rebuilding SDL3 Development, SDL2 Development, SDL3 Release and SDL3 sanitizer Debug. Release physics passed 4/4. OBJ importer returned 1 object, 1 mesh and 36 indices. |
+| Documentation and checkpoint | Completed | README and foundation report cover build options, final verification, matched timing and memory, unresolved shutdown diagnostics, and future scripting boundaries. This checkpoint contains the final audit. |
 
-## Recorded verification and limits
+## Reproduction and outstanding issues
 
-See `Content/Documentation/BitForge-Foundation.md` for detailed reported commands/configurations and results. The recorded evidence includes Linux SDL3 `RelWithDebInfo`, SDL2 fallback, Release, Debug ASan+UBSan, IPO/LTO and shared linking; focused CTest 2/2; Vulkan editor scene capture/input; existing Lua/Jolt physics cases; OBJ importer smoke. Startup samples exist, but there is no reliable matched frame-time or memory baseline. Non-Linux targets have not been validated.
-
-## Next actions
-
-No further task action is pending. If continuing later, restore CMake availability to rerun the incremental build; do not discard `instructions.txt` or ignored build/log artifacts.
+- Run `cmake --build <tree> --target BitForgeEditorTarget GameplayFoundationTest CustomShaderLifecycleTest`, then `ctest --test-dir <tree> --output-on-failure`. Development, SDL2, Release and sanitizer Debug used `Build`, `Build/SDL2`, `Build/Release` and `Build/Debug`, respectively. Recovered CMake 3.31.6 from the path recorded in the existing cache.
+- Debug editor smoke exposed an upstream null pointer passed to a zero-length soft body upload. The fix passed a native Wayland smoke with UBSan set to halt on error. The full editor reported shutdown leaks with LeakSanitizer enabled. Both focused tests passed with leak detection enabled.
+- Investigated an intermittent X11 exit abort. The unmodified SDL2 baseline and the fork reproduced it. A backtrace reached NVIDIA GLX. SDL3 Development and Release completed native Wayland smoke checks with exit status 0.
+- See `Content/Documentation/BitForge-Foundation.md` for the benchmark method and results, smoke evidence, non-Linux platform limits and deferred architecture work.

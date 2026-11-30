@@ -17,18 +17,35 @@ This document records the Linux baseline and the current foundation work for the
 | SDL2 fallback validation | A second C++20 `RelWithDebInfo` build under `./Build/SDL2` built `BitForgeEditor`, `Template_Linux`, and both focused tests; CTest passed 2/2. A warm-cache Vulkan smoke run executed Lua and requested the physics scene. Initialization took 381 ms; process RSS was 1,263,448 KiB about 9 seconds after launch while the scene was loaded. |
 | SDL2 physics regression | The same Lua/Jolt integration script passed all four cases: 4 passed, 0 failed. |
 | OBJ importer | An isolated smoke executable initialized Vulkan and called the existing editor OBJ importer on `Content/models/cube.obj`. It produced 1 object, 1 mesh, and 36 indices. The scene lacks the optional `cube2.mtl`, so the importer emitted its documented missing-material warning and used its default material. |
-| Release | Linux SDL3 C++20 `Release` built the editor, Linux template, and both focused tests; CTest passed 2/2. |
-| Debug sanitizers | Linux SDL3 C++20 `Debug` built the engine and focused tests with ASan+UBSan; CTest passed 2/2 with leak detection enabled. |
+| Release | Linux SDL3 C++20 `Release` built the editor, Linux template and both focused tests. CTest passed 2/2. The editor ran the Lua/Jolt integration script on native Wayland, reported 4 passed and 0 failed, and exited with status 0. |
+| Debug sanitizers | Linux SDL3 C++20 `Debug` built the editor, engine and focused tests with ASan+UBSan. CTest passed 2/2 with leak detection enabled. The editor scene smoke found a zero-byte soft body upload with null pointers. After guarding the upload, the editor smoke exited with status 0 with UBSan set to halt on error and leak detection disabled. The separate leak check reported the shutdown leaks described below. |
+| Sample builds | The rebranded graphical `Tests` sample built with SDL3 and SDL2. `Example_ImGui_Docking` built with SDL2. |
 | IPO/LTO | Linux SDL3 C++20 `RelWithDebInfo` engine and gameplay test built with `WICKED_ENABLE_IPO=ON`; CTest passed 2/2. |
 | Shared library | The optional Linux SDL3 shared-engine configuration linked successfully after correcting the PIC default for `WICKED_DYNAMIC_LIBRARY=ON`. |
-| Memory/performance | The SDL2 RSS sample has no comparable baseline. No reliable frame-time sample or matched baseline/final performance comparison was obtained, so no performance claim is made. |
+| Matched performance | See the SDL2 comparison below for warm initialization, frame intervals and peak process RSS. |
 
 Linux SDL3 is the preferred and validated configuration, and the final SDL2 fallback also builds and passes focused tests. A first desktop-wide X11 capture returned a black compositor surface; direct capture of the editor's X11 window confirmed the rendered scene. Windows, Apple/Metal, iOS, and console project files were retained and adjusted for C++20 where applicable, but were not built in this Linux environment. Existing C++20 compiler warnings include deprecated implicit `this` capture in editor lambdas; they did not prevent the Linux builds.
+
+### Matched SDL2 comparison
+
+Both editors used Linux `RelWithDebInfo`, SDL2/X11, Vulkan, the same 1280×720 graphics settings, warm shader caches, and `Content/models/physics_test.wiscene`. A temporary Lua startup script loaded the scene, disabled the frame rate cap, skipped 120 updates, sampled the next 300 frame intervals using `getDeltaTime()`, and requested exit. Peak process RSS was sampled from Linux `VmHWM` every 100 ms. Initialization time comes from the engine log. These measurements describe the editor on one machine and scene.
+
+| Median across three runs | Upstream baseline (`25e3549`) | BitForge |
+| --- | ---: | ---: |
+| Warm initialization | 492 ms | 457 ms |
+| Median frame interval | 4.188 ms | 4.174 ms |
+| 95th percentile frame interval | 8.385 ms | 6.354 ms |
+| Sampled peak RSS | 909,256 KiB | 902,748 KiB |
+
+All six runs loaded the scene and reported 300 intervals. The median frame interval and peak RSS remained within 1% of baseline. The slowest intervals varied between runs, and compilation or debugging also ran during part of this comparison, so the tail timings do not establish a performance improvement.
+
+**Known Linux shutdown issues.** After collecting the measurements, the X11 run sometimes reported allocator corruption on exit. This occurred on the unmodified SDL2 baseline and on BitForge with both SDL2 and SDL3. A debugger captured the abort inside `libGLX_nvidia` during an SDL2 fork run on NVIDIA driver 615.78.08, even though rendering used Vulkan. This identifies the stack at detection, and the origin of the corruption is unresolved. The affected samples were collected before exit. SDL3 Development on native Wayland completed the same scene smoke test with exit status 0. With leak detection enabled, the sanitizer Debug editor reported 956,476 bytes in 271 allocations on exit. Stacks include NVIDIA libraries, FAudio reverb setup, and Vulkan command list storage. The focused tests have clean LeakSanitizer runs. Full editor shutdown cleanup remains separate work.
 
 ## Lifecycle and update order
 
 - `WickedEngine/wiApplication.cpp`: `Application::Initialize()` begins asynchronous initializer work. The run loop displays its loading/splash path while initialization is incomplete. After engine initialization it runs the startup Lua file once, processes input and events, updates the active render path, and renders/presents. Per-frame logic includes path `PreUpdate`, fixed updates, `Update(dt)`, and path `Update`/`PostUpdate` work. `ActivatePath()` stops the old path before starting the new one.
 - `WickedEngine/wiInitializer.cpp`: initializes engine subsystems and exposes the async initialization entry point. Keep future scripting registration after prerequisites are ready and before script-driven gameplay starts; shutdown must stop gameplay callbacks before scene and subsystem teardown.
+- `Editor/main_SDL3.cpp` dispatches SDL events and calls `Editor::Exit()` on quit. After the loop, it shuts down jobs and deinitializes audio before the SDL owner leaves scope. Place future gameplay shutdown after the final update and before its scene or job dependencies are torn down.
 - `WickedEngine/wiRenderPath3D.cpp` and `WickedEngine/wiScene.cpp`: a 3D path updates its scene. Scene update runs script-component callbacks before the later scene/render update systems.
 - `WickedEngine/wiScene.h`: `Scene` owns component libraries, including the new `gameplay_actors` library. It is the owner of entities and gameplay component storage.
 - `WickedEngine/wiLua.cpp`, `WickedEngine/wiLua_Globals.cpp`, `WickedEngine/wiScene_BindLua.cpp`: existing Lua VM, globals, and scene bindings remain the current script integration. Existing scripts and serialized script components are preserved.
@@ -43,7 +60,8 @@ Gameplay foundation ownership remains deliberately narrow:
 - `wi::gameplay::ObjectRuntime` owns only runtime-scoped handle slots and lifecycle bookkeeping. It holds non-owning pointers to its `Scene` and frozen `TypeRegistry`, so it must not outlive either.
 - `ObjectHandle` contains a slot index, generation, and runtime ID. Destroying an actor, observing scene removal, or reusing a slot invalidates stale handles. A handle from another runtime cannot resolve.
 - `ObjectRuntime` and its lifecycle entry points are main/update-thread-only. Do not call them concurrently with scene mutation or from worker jobs. Registry mutation is startup-only; after `Freeze()`, descriptor lookup is read-only.
-- The registry uses explicit stable FNV-1a IDs and rejects duplicate type/property/function IDs or names. Current reflective access intentionally supports only float properties and a native function callback.
+- Lifecycle callbacks run synchronously. Queue runtime creation, removal and lifecycle requests for dispatch after the current callback. Remove actors through `DestroyActor()` before discarding their ECS data when a stop callback is required. External removal invalidates lookup as soon as the actor component is absent.
+- The registry uses explicit stable FNV-1a IDs and rejects duplicate type/property/function IDs or names. Register the type first, then add properties and functions through the validating registration methods. Current reflective access supports float properties and native function callbacks.
 - Runtime handles and lifecycle state are not serialized. Persist stable scene entity/component data, then recreate runtime handles after loading.
 
 The focused test in `Samples/Tests/GameplayFoundationTest.cpp` covers explicit registration/freeze behavior, property reads/writes, native invocation, lifecycle callbacks, stale and cross-runtime handles, external scene removal, and component serialization.
@@ -60,8 +78,9 @@ The target specification for BitForge is right-handed, Z-up, centimeters, and do
 
 - `WickedEngine/wiScene_Components.h` initializes camera up along Y; `wiScene_Components.cpp` constructs view and perspective matrices with DirectXMath left-handed helpers (`XMMatrixLookToLH`, `XMMatrixPerspectiveFovLH`).
 - `wiScene_Components.h` stores transforms and world matrices in `XMFLOAT3`/`XMFLOAT4` and `XMMATRIX`, so scene coordinates are single precision. Local composition is scale, rotation, translation.
-- `WickedEngine/Jolt/Jolt.cmake` enables Jolt double precision, but `WickedEngine/wiPhysics_Jolt.cpp` bridges scene `XMFLOAT3` positions and `XMFLOAT3` weather gravity into Jolt vectors. This does not make the scene world double precision.
-- `Editor/ModelImporter_FBX.cpp` contains an unimplemented/commented axis conversion area. Import/export unit and handedness handling therefore needs a measured audit per importer and format before changing behavior.
+- `WickedEngine/Jolt/Jolt.cmake` enables Jolt double precision when `DOUBLE_PRECISION` is set. The tested default uses single precision. `WickedEngine/wiPhysics_Jolt.cpp` bridges scene `XMFLOAT3` positions and weather gravity into Jolt vectors, so enabling the Jolt option alone would still leave the scene in single precision.
+- The current scene has meter conventions at some boundaries. The FBX importer sets `target_unit_meters = 1.0f` while its target axis conversion is commented out. `ModelImporter_GLTF.cpp` uses `FlipZAxis()` on import and export to convert handedness and adjusts triangle winding. The OBJ importer reads vertex coordinates directly. WISCENE stores engine coordinates, so asset metadata and format versioning matter for any future migration to centimeters.
+- `wiRenderer.cpp` consumes the scene's float transforms and camera eye. A large world path would need to subtract the camera origin in double precision before feeding float transforms to the GPU. Jolt gravity is passed from scene weather in the current scene convention.
 
 Do not convert existing assets or scene transforms as part of this foundation task. Preserve current content compatibility. For a later migration, define canonical double-precision world coordinates at a scene/physics boundary; convert to camera-relative floats for rendering; specify explicit handedness, up-axis, and centimeter conversion at each importer/exporter; and migrate/version serialized scenes with round-trip and physics tests. Validate Jolt's coordinate convention against scene transforms before changing the adapter.
 
@@ -84,4 +103,4 @@ The current CMake foundation keeps the legacy engine's exception policy target-l
 
 ## Remaining verification
 
-Before claiming broader platform or performance readiness, build the final SDL2 fallback and the Visual Studio/Xcode projects on their native hosts, exercise visible scene rendering and input, simulate physics, test representative model imports, and collect frame-time and resident-memory samples using the same scene and build settings for baseline and final versions. Resolve the current Z-up/right-handed/centimeter/double-precision mismatch through a separately scoped, versioned migration.
+Build the Visual Studio and Xcode projects on their native hosts before claiming support there. Plan the coordinate and precision changes as a versioned migration.

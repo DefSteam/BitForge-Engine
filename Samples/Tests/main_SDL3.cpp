@@ -72,7 +72,7 @@ int main(int argc, char *argv[])
     }
 
     sdl3::window_ptr_t window = sdl3::make_window(
-            "Wicked Engine Tests",
+            "BitForge Engine Tests",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             1280, 800,
             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);

@@ -24,14 +24,21 @@ namespace wi::gameplay
 
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
 	{
-		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr)
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr
+			|| !descriptor.properties.empty() || !descriptor.functions.empty())
 			return false;
+		for (const auto& entry : types)
+		{
+			if (entry.second.name == descriptor.name)
+				return false;
+		}
 		return types.emplace(descriptor.id, std::move(descriptor)).second;
 	}
 
 	bool TypeRegistry::RegisterProperty(TypeId type, PropertyDescriptor descriptor)
 	{
-		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.read_float == nullptr || descriptor.write_float == nullptr)
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.type != PropertyType::Float
+			|| descriptor.read_float == nullptr || descriptor.write_float == nullptr)
 			return false;
 
 		auto it = types.find(type);
@@ -251,7 +258,9 @@ namespace wi::gameplay
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
 		const FunctionDescriptor* descriptor = registry->FindFunction(actor->type_id, function);
-		return descriptor != nullptr && descriptor->invoke(*scene, entity);
+		const TypeDescriptor* type = registry->FindType(actor->type_id);
+		return descriptor != nullptr && type != nullptr && type->get_component(*scene, entity) != nullptr
+			&& descriptor->invoke(*scene, entity);
 	}
 
 	void ObjectRuntime::Start()

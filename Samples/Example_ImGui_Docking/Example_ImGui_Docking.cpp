@@ -1387,7 +1387,7 @@ void Example_ImGuiRenderer::Update(float dt)
 
 		if (lua_history.empty())
 		{
-			lua_history.push_back("backlog_post(\"Hello Wicked Engine :)\")");
+			lua_history.push_back("backlog_post(\"Hello BitForge Engine :)\")");
 		}
 
 		ImGui::PushItemWidth(24);
@@ -1566,7 +1566,7 @@ void Example_ImGuiRenderer::DisplayPerformanceData(bool* p_open)
 	ImGui::SetNextWindowBgAlpha(0.35f); // Transparent background
 	if (ImGui::Begin("##DisplayPerformanceData", p_open, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
 	{
-		ImGui::Text("Wicked Engine (%s) - FPS: %.1f", wi::version::GetVersionString(),ImGui::GetIO().Framerate);
+		ImGui::Text("BitForge Engine (%s) - FPS: %.1f", wi::version::GetVersionString(),ImGui::GetIO().Framerate);
 	}
 	ImGui::End();
 }

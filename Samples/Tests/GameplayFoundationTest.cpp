@@ -53,8 +53,16 @@ int main()
 	lifecycle_type.name = "bitforge.tests.LifecycleActor";
 	lifecycle_type.get_component = GetActorComponent;
 	lifecycle_type.lifecycle = { OnStart, OnUpdate, OnStop };
+	TypeDescriptor prepopulated_type = lifecycle_type;
+	prepopulated_type.name = "bitforge.tests.PrepopulatedType";
+	prepopulated_type.id = StableId(prepopulated_type.name);
+	prepopulated_type.properties.emplace_back();
+	TypeDescriptor duplicate_name = lifecycle_type;
+	duplicate_name.id = StableId("bitforge.tests.DuplicateName");
 	if (!Check(registry.RegisterType(lifecycle_type), "lifecycle type registration failed") ||
 		!Check(!registry.RegisterType(lifecycle_type), "duplicate type registration succeeded") ||
+		!Check(!registry.RegisterType(duplicate_name), "duplicate type name registration succeeded") ||
+		!Check(!registry.RegisterType(prepopulated_type), "prepopulated type bypassed member validation") ||
 		!Check(registry.Freeze(), "registry freeze failed") ||
 		!Check(!registry.RegisterType(lifecycle_type), "registration succeeded after freeze"))
 		return 1;

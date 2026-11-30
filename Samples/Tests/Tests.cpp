@@ -75,7 +75,7 @@ void TestsRenderer::Load()
 	wi::gui::GUI& gui = GetGUI();
 
 	label.Create("Label1");
-	label.SetText("Wicked Engine Test Framework");
+	label.SetText("BitForge Engine Test Framework");
 	label.font.params.h_align = wi::font::WIFALIGN_CENTER;
 	label.SetSize(XMFLOAT2(240,20));
 	gui.AddWidget(&label);

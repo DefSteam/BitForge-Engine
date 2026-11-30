@@ -20,6 +20,8 @@ Linux is the validated priority platform. The default CMake configuration uses S
 
 Prerequisites are CMake 3.19 or newer, a C++20-capable GCC or Clang toolchain, Ninja or Make, SDL3 development files, Vulkan headers/loader, and a working Vulkan driver. SDL2 development files are needed when selecting the fallback. OpenImageDenoise is optional. Dependencies are not downloaded by CMake.
 
+The Linux validation used GCC 16.2.1, CMake 3.31.6, SDL 3.4.18 or SDL 2.32.74, and Vulkan 1.4.350. See the [validation record](Content/Documentation/BitForge-Foundation.md) for test results and the observed NVIDIA/X11 shutdown issue. The SDL3 editor completed the scene smoke test and exited successfully with `SDL_VIDEODRIVER=wayland` on the test host.
+
 ```bash
 cmake -S . -B Build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build Build --target BitForgeEditorTarget --parallel
@@ -37,6 +39,7 @@ cmake --build Build --target BitForgeEditorTarget --parallel
 - `-DWICKED_EDITOR=OFF`: omit the editor.
 - `-DWICKED_TESTS=OFF`: omit tests.
 - `-DWICKED_DYNAMIC_LIBRARY=ON`: build the engine shared instead of static.
+- `WICKED_PIC`: controls position independent code and defaults to on for a new shared-library build tree.
 - `-DWICKED_ENABLE_IPO=ON`: enable supported LTO/IPO in non-Debug builds.
 - `-DWICKED_EMBED_SHADERS=ON`: embed compiled shaders.
 - `-DWICKED_ENABLE_RTTI=ON`: enable RTTI for legacy engine targets.
