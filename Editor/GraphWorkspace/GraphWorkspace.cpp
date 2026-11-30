@@ -864,7 +864,7 @@ namespace bitforge::editor
 			if (!debug)
 				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
 					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures);
-			if (!debug->ManualCompile(sources))
+			if (!debug->ManualCompile(sources, world.get()))
 			{
 				const auto error = debug->Diagnostic();
 				Stop();

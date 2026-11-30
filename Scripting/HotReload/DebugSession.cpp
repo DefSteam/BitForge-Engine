@@ -1,10 +1,13 @@
 #include "DebugSession.h"
 #include "CppBackend.h"
 #include "EngineBindingSignatures.h"
+#include "ScriptWorld.h"
+#include "wiScene.h"
 #include "wiJobSystem.h"
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <sstream>
 #include <utility>
 
@@ -99,13 +102,14 @@ namespace bitforge::scripting
 	{
 		NativePatch::Toolchain toolchain;
 		BindingSignatures bindings;
-		ScriptVariableDefinitions variable_definitions;
 		DebugMode mode;
 		ProgramIR last_compiled;
 		std::uint64_t generation = 0;
 		bool running = true;
 		CompileError error;
 		std::atomic<std::shared_ptr<const Targets>> active;
+		std::mutex invocation_gate;
+		std::atomic_size_t invocation_count{0};
 		std::unique_ptr<BuildJob> latest;
 		std::vector<std::unique_ptr<BuildJob>> retired;
 
@@ -142,7 +146,7 @@ namespace bitforge::scripting
 			wi::jobsystem::Wait(job->context);
 	}
 
-	bool DebugSession::ManualCompile(std::span<const Source* const> assets)
+	bool DebugSession::ManualCompile(std::span<const Source* const> assets, ScriptWorld* world)
 	{
 		auto& s = *state;
 		if (!s.running)
@@ -168,13 +172,27 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
-		auto variable_definitions = ir.class_variables;
-		if (s.generation && variable_definitions != s.variable_definitions)
+		const auto& variable_definitions = ir.class_variables;
+		const bool migrate = world && world->Running() && variable_definitions != s.last_compiled.class_variables;
+		std::unique_lock<std::mutex> migration_gate;
+		if (migrate)
 		{
-			s.error = {{{}, 0, 0}, "script variable IDs, types, or defaults changed during play"};
+			migration_gate = std::unique_lock(s.invocation_gate);
+			if (s.invocation_count.load() != 0 || s.mode == DebugMode::NativeOnly ||
+				world->backend.context != this)
+			{
+				s.error = {{}, "script fields cannot migrate with active calls or an incompatible play backend"};
+				Stop();
+				return false;
+			}
+		}
+		const auto migrate_fields = [&]()
+		{
+			if (!migrate || MigrateVariables(*world, variable_definitions))
+				return true;
 			Stop();
 			return false;
-		}
+		};
 		std::set<FunctionId> changed;
 		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
 			return structural_failure({});
@@ -188,7 +206,12 @@ namespace bitforge::scripting
 				changed.insert(id);
 		}
 		if (changed.empty())
+		{
+			if (!migrate_fields())
+				return false;
+			s.last_compiled.class_variables = std::move(ir.class_variables);
 			return true;
+		}
 		using Priority = wi::jobsystem::Priority;
 		const auto priority = wi::jobsystem::GetThreadCount(Priority::Low) ? Priority::Low : Priority::High;
 		if (s.mode != DebugMode::Interpreted &&
@@ -227,24 +250,31 @@ namespace bitforge::scripting
 			(*candidate)[id] = {fn.signature, fn.kind, bytecode, {}};
 		}
 
+		std::unique_ptr<BuildJob> next_job;
+		if (s.mode != DebugMode::Interpreted)
+		{
+			next_job = std::make_unique<BuildJob>();
+			next_job->generation = generation;
+			next_job->functions = std::move(affected);
+			next_job->candidate = candidate;
+			next_job->context.priority = priority;
+			next_job->toolchain = s.toolchain;
+			std::ostringstream source;
+			WritePatchCpp(source, ir, next_job->functions, generation);
+			next_job->source = std::move(source).str();
+		}
+
 		s.Retire();
+		if (!migrate_fields())
+			return false;
 		s.last_compiled = std::move(ir);
-		s.variable_definitions = std::move(variable_definitions);
 		if (s.mode != DebugMode::NativeOnly)
-			s.active.store(candidate, std::memory_order_release);
-		if (s.mode == DebugMode::Interpreted)
+			s.active.store(std::move(candidate), std::memory_order_release);
+		if (!next_job)
 			return true;
 
-		s.latest = std::make_unique<BuildJob>();
+		s.latest = std::move(next_job);
 		auto* job = s.latest.get();
-		job->generation = generation;
-		job->functions = std::move(affected);
-		job->candidate = std::move(candidate);
-		job->context.priority = priority;
-		job->toolchain = s.toolchain;
-		std::ostringstream source;
-		WritePatchCpp(source, s.last_compiled, job->functions, generation);
-		job->source = std::move(source).str();
 		// The engine's fixed-size job callback stores a trivial capture. The
 		// session owns the job until its engine context reaches zero.
 		wi::jobsystem::Execute(job->context, [job](wi::jobsystem::JobArgs) noexcept
@@ -264,6 +294,64 @@ namespace bitforge::scripting
 			}
 			job->ready.store(true, std::memory_order_release);
 		});
+		return true;
+	}
+
+	// Called on the scene owner thread with new invocations excluded. Stage
+	// every affected component before changing any live storage.
+	bool DebugSession::MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions)
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		const auto& previous = state->last_compiled.class_variables;
+		const std::vector<ScriptVariableDefinition> empty;
+		const auto fields = [&](const ScriptVariableDefinitions& schema, Id asset) -> const auto&
+		{
+			const auto found = schema.find(asset);
+			return found == schema.end() ? empty : found->second;
+		};
+		const auto fail = [&](Id asset, Id member, const char* message)
+		{
+			state->error = {{{asset, 0}, 0, 0},
+				std::string(message) + " (member " + std::to_string(member) + ")"};
+			return false;
+		};
+		std::vector<std::pair<Component*, Component>> prepared;
+		for (const auto& entry : world.entries)
+		{
+			const auto& old_fields = fields(previous, entry.asset);
+			const auto& new_fields = fields(definitions, entry.asset);
+			if (old_fields == new_fields)
+				continue;
+			const auto entity = world.objects->Resolve(entry.actor);
+			auto* current = world.scene.actor_scripts.GetComponent(entity);
+			if (entity == wi::ecs::INVALID_ENTITY || !current || current->asset != entry.asset)
+				return fail(entry.asset, 0, "script attachment changed during play");
+			auto next = *current;
+			for (const auto& old_field : old_fields)
+			{
+				const auto replacement = std::ranges::find(new_fields, old_field.member,
+					&ScriptVariableDefinition::member);
+				if (replacement == new_fields.end())
+				{
+					const auto end = std::remove_if(next.variables.begin(), next.variables.end(),
+						[&](const auto& variable) { return variable.id == old_field.member; });
+					while (next.variables.end() != end)
+						next.variables.pop_back();
+				}
+				else if (replacement->type != old_field.type)
+				{
+					return fail(entry.asset, old_field.member, "incompatible script field type change");
+				}
+			}
+			for (const auto& field : new_fields)
+			{
+				if (!ScriptWorld::InitializeActorScriptVariable(&next, field.member, field.type, field.initial))
+					return fail(entry.asset, field.member, "invalid stored script field during migration");
+			}
+			prepared.emplace_back(current, std::move(next));
+		}
+		for (auto& [current, next] : prepared)
+			current->variables = std::move(next.variables);
 		return true;
 	}
 
@@ -341,8 +429,8 @@ namespace bitforge::scripting
 				auto& session = *static_cast<DebugSession*>(context);
 				if (initializer.initialize == nullptr)
 					return false;
-				const auto found = session.state->variable_definitions.find(asset);
-				if (found == session.state->variable_definitions.end())
+				const auto found = session.state->last_compiled.class_variables.find(asset);
+				if (found == session.state->last_compiled.class_variables.end())
 					return true;
 				for (const auto& definition : found->second)
 				{
@@ -357,9 +445,17 @@ namespace bitforge::scripting
 
 	RunResult DebugSession::RunLifecycle(FunctionId id, std::span<const Scalar> parameters, NativeHost native) const
 	{
+		std::unique_lock gate(state->invocation_gate);
 		const auto snapshot = state->active.load(std::memory_order_acquire);
 		if (!snapshot)
 			return {Fault::InvalidEntry, 0, {id, 0, 0}};
+		struct CountInvocation
+		{
+			std::atomic_size_t& count;
+			explicit CountInvocation(std::atomic_size_t& count) : count(count) { ++count; }
+			~CountInvocation() { --count; }
+		} counted(state->invocation_count);
+		gate.unlock();
 		Invocation invocation{snapshot, native};
 		return Invocation::Call(&invocation, id, parameters.data(), parameters.size());
 	}

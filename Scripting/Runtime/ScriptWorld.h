@@ -25,6 +25,8 @@ namespace bitforge::scripting
 		const RunResult& FaultResult() const noexcept { return failure; }
 
 	private:
+		friend class DebugSession;
+		static bool InitializeActorScriptVariable(void* context, Id member, ValueType type, Scalar value) noexcept;
 		struct Entry
 		{
 			wi::gameplay::ObjectHandle actor;

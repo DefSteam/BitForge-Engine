@@ -280,7 +280,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
     )
     target_include_directories(BitForgeScriptDebug PUBLIC HotReload)
     target_link_libraries(BitForgeScriptDebug PUBLIC BitForgeScriptVM PRIVATE
-        BitForgeScriptCppBackend WickedEngine ${CMAKE_DL_LIBS})
+        BitForgeScriptCppBackend BitForgeScriptWorld WickedEngine ${CMAKE_DL_LIBS})
     bitforge_enable_exceptions(BitForgeScriptDebug)
 
     if(WICKED_TESTS)

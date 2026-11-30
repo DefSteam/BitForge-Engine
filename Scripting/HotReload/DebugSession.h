@@ -7,6 +7,8 @@
 
 namespace bitforge::scripting
 {
+	class ScriptWorld;
+
 	enum class DebugMode { Interpreted, Hybrid, NativeOnly };
 	enum class TargetKind { Missing, Bytecode, Native };
 
@@ -21,7 +23,8 @@ namespace bitforge::scripting
 		DebugSession(const DebugSession&) = delete;
 		DebugSession& operator=(const DebugSession&) = delete;
 
-		bool ManualCompile(std::span<const Source* const> assets);
+		// Supply the running world when compiling during play.
+		bool ManualCompile(std::span<const Source* const> assets, ScriptWorld* world = nullptr);
 		void Publish();
 		void Stop();
 		bool Running() const;
@@ -35,6 +38,7 @@ namespace bitforge::scripting
 		RunResult RunLifecycle(FunctionId id, std::span<const Scalar> parameters = {}, NativeHost native = {}) const;
 
 	private:
+		bool MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions);
 		struct State;
 		std::unique_ptr<State> state;
 	};

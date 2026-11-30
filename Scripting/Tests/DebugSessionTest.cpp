@@ -233,9 +233,72 @@ namespace
 			play.actor_scripts[0].ReadVariable(350, ActorScriptComponent::VariableType::F32, default_value) &&
 			std::bit_cast<float>(static_cast<uint32_t>(default_value)) == 1.5f,
 			"restart initializes missing instance values from stable class defaults");
-		actor_source.graphs.at(boost.graph).nodes.at(304).operation = "invalid";
-		Require(!session.ManualCompile(input) && !world.Update(1.0f / 60.0f) && !world.Running() &&
-			play.gameplay_actors[0].move_speed == 5.0f, "compile failure prevents further events in the play scene");
+		const auto play_entity = play.actor_scripts.GetEntity(0);
+		actor_source.members.at(350).default_value = "8.5";
+		actor_source.members.emplace(351, Member{MemberKind::Variable, "counter", "i32", "12", {}});
+		actor_source.members.emplace(352, Member{MemberKind::Variable, "enabled", "bool", "true", {}});
+		Require(session.ManualCompile(input, &world) && !session.WaitingForNative() &&
+			session.Target(boost) == TargetKind::Native && world.Running(), "migrate scalar fields without recompiling unchanged functions");
+		uint64_t value = 0;
+		Require(play.actor_scripts.GetEntity(0) == play_entity &&
+			play.actor_scripts[0].ReadVariable(350, ActorScriptComponent::VariableType::F32, value) &&
+			DecodeF32(std::bit_cast<int32_t>(static_cast<uint32_t>(value))) == 1.5f &&
+			play.actor_scripts[0].ReadVariable(351, ActorScriptComponent::VariableType::I32, value) && value == 12 &&
+			play.actor_scripts[0].ReadVariable(352, ActorScriptComponent::VariableType::Bool, value) && value == 1 &&
+			authored_script.variables.size() == 1, "migration preserves live values and installs new defaults only in play");
+		actor_source.members.erase(352);
+		Require(session.ManualCompile(input, &world) && play.actor_scripts[0].variables.size() == 2 &&
+			world.Update(1.0f / 60.0f) && play.gameplay_actors[0].move_speed == 6.0f,
+			"removed scalar field is cleaned up and the same actor keeps updating");
+
+		actor_source.members.at(351).type = "bool";
+		actor_source.members.at(351).default_value = "false";
+		actor_source.members.emplace(353, Member{MemberKind::Variable, "uncommitted", "i32", "3", {}});
+		Require(!session.ManualCompile(input, &world) && !session.Running() &&
+			session.Diagnostic().message.find("incompatible script field type change") != std::string::npos &&
+			play.actor_scripts[0].variables.size() == 2 &&
+			play.actor_scripts[0].ReadVariable(351, ActorScriptComponent::VariableType::I32, value) && value == 12 &&
+			!world.Update(1.0f / 60.0f) && !world.Running() &&
+			play.gameplay_actors[0].move_speed == 6.0f, "unsafe migration stops events without changing live state");
+
+		actor_source.members.at(351).type = "i32";
+		actor_source.members.at(351).default_value = "12";
+		actor_source.members.erase(353);
+		DebugSession busy(toolchain, bindings, DebugMode::Interpreted);
+		ScriptWorld busy_world(play, registry);
+		Require(busy.ManualCompile(input) && busy_world.Start(busy.Lifecycle()),
+			"start a fresh world for the quiescence check");
+		struct BusyCall
+		{
+			std::promise<void> entered;
+			std::promise<void> release;
+		} call;
+		auto entered = call.entered.get_future();
+		NativeHost host{&call, [](void* context, BindingId, std::span<const Scalar>, Scalar&) noexcept
+		{
+			auto& call = *static_cast<BusyCall*>(context);
+			call.entered.set_value();
+			call.release.get_future().wait();
+			return false;
+		}};
+		actor_source.members.emplace(353, Member{MemberKind::Variable, "blocked", "i32", "3", {}});
+		auto invocation = std::async(std::launch::async, [&] { return busy.RunLifecycle(boost, {}, host); });
+		bool rejected = false;
+		try
+		{
+			const bool active = entered.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+			rejected = active && !busy.ManualCompile(input, &busy_world);
+		}
+		catch (...)
+		{
+			call.release.set_value();
+			throw;
+		}
+		call.release.set_value();
+		Require(invocation.get().fault == Fault::Native && rejected && !busy.Running() &&
+			busy.Diagnostic().message.find("active calls") != std::string::npos &&
+			play.actor_scripts[0].variables.size() == 2, "migration rejects a live frame before touching actor storage");
+		busy_world.Stop();
 	}
 
 	void CheckInFlight(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
