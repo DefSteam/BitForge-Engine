@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <sstream>
 #include <utility>
 
@@ -169,13 +168,7 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
-		ScriptVariableDefinitions variable_definitions;
-		if (!CollectScriptVariableDefinitions(assets, variable_definitions))
-		{
-			s.error.message = "could not collect validated script variable defaults";
-			Stop();
-			return false;
-		}
+		auto variable_definitions = ir.class_variables;
 		if (s.generation && variable_definitions != s.variable_definitions)
 		{
 			s.error = {{{}, 0, 0}, "script variable IDs, types, or defaults changed during play"};
@@ -343,36 +336,18 @@ namespace bitforge::scripting
 			{
 				return static_cast<DebugSession*>(context)->RunLifecycle(id, {}, host);
 			},
-			[](void* context, Id asset, void* instance) noexcept
+			[](void* context, Id asset, VariableInitializer initializer) noexcept
 			{
 				auto& session = *static_cast<DebugSession*>(context);
-				if (instance == nullptr)
+				if (initializer.initialize == nullptr)
 					return false;
 				const auto found = session.state->variable_definitions.find(asset);
 				if (found == session.state->variable_definitions.end())
-					return false;
-				auto& component = *static_cast<wi::gameplay::ActorScriptComponent*>(instance);
+					return true;
 				for (const auto& definition : found->second)
 				{
-					wi::gameplay::ActorScriptComponent::VariableType type;
-					switch (definition.type)
-					{
-					case ValueType::Bool:
-						type = wi::gameplay::ActorScriptComponent::VariableType::Bool;
-						break;
-					case ValueType::I32:
-						type = wi::gameplay::ActorScriptComponent::VariableType::I32;
-						break;
-					case ValueType::F32:
-						type = wi::gameplay::ActorScriptComponent::VariableType::F32;
-						break;
-					default:
-						return false;
-					}
-					const uint64_t payload = definition.type == ValueType::Bool ?
-						static_cast<uint64_t>(definition.initial) :
-						static_cast<uint64_t>(std::bit_cast<uint32_t>(definition.initial));
-					if (!component.InitializeVariable(definition.member, type, payload))
+					if (!initializer.initialize(initializer.context, definition.member,
+						definition.type, definition.initial))
 						return false;
 				}
 				return true;

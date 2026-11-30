@@ -3,11 +3,33 @@
 #include "EngineBinding.h"
 #include "wiScene.h"
 
+#include <bit>
 #include <utility>
 #include <vector>
 
 namespace bitforge::scripting
 {
+	namespace
+	{
+		bool InitializeActorScriptVariable(void* context, Id member, ValueType type, Scalar value) noexcept
+		{
+			auto* component = static_cast<wi::gameplay::ActorScriptComponent*>(context);
+			if (component == nullptr)
+				return false;
+			wi::gameplay::ActorScriptComponent::VariableType component_type;
+			switch (type)
+			{
+			case ValueType::Bool: component_type = wi::gameplay::ActorScriptComponent::VariableType::Bool; break;
+			case ValueType::I32: component_type = wi::gameplay::ActorScriptComponent::VariableType::I32; break;
+			case ValueType::F32: component_type = wi::gameplay::ActorScriptComponent::VariableType::F32; break;
+			default: return false;
+			}
+			const uint64_t payload = type == ValueType::Bool ? static_cast<uint64_t>(value) :
+				static_cast<uint64_t>(std::bit_cast<uint32_t>(value));
+			return component->InitializeVariable(member, component_type, payload);
+		}
+	}
+
 	ScriptWorld::ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry)
 		: scene(scene), registry(registry)
 	{
@@ -70,7 +92,8 @@ namespace bitforge::scripting
 					return false;
 				}
 				auto initialized = *current;
-				if (!implementation.initialize(implementation.context, entry.asset, &initialized))
+				VariableInitializer initializer{&initialized, InitializeActorScriptVariable};
+				if (!implementation.initialize(implementation.context, entry.asset, initializer))
 				{
 					failure = {Fault::Runtime, 0, {{entry.asset, 0}, 0, 0}};
 					return false;

@@ -4,8 +4,10 @@
 #include "Execution.h"
 
 #include <iosfwd>
+#include <map>
 #include <optional>
 #include <span>
+#include <vector>
 
 namespace bitforge::scripting
 {
@@ -75,9 +77,21 @@ namespace bitforge::scripting
 		bool operator==(const FunctionIR&) const = default;
 	};
 
+	struct ScriptVariableDefinition
+	{
+		Id member = 0;
+		ValueType type = ValueType::Void;
+		Scalar initial = 0;
+		bool operator==(const ScriptVariableDefinition&) const = default;
+	};
+	using ScriptVariableDefinitions = std::map<Id, std::vector<ScriptVariableDefinition>>;
+
 	struct ProgramIR
 	{
 		std::map<FunctionId, FunctionIR> functions;
+		// Defaults belong to the compiled class shape and are shared by VM and
+		// native lifecycle initialization.
+		ScriptVariableDefinitions class_variables;
 	};
 
 	// Source models can also come from unsaved editor transactions. Validation

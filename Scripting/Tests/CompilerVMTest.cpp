@@ -245,6 +245,14 @@ namespace
 		CompileError error;
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 304, "reject missing native registration");
 		Require(Compile(inputs, signatures, ir, error), "compile registered native binding");
+		const auto defaults = ir.class_variables.find(boost.id);
+		Require(defaults != ir.class_variables.end() && defaults->second.size() == 1 &&
+			defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)},
+			"compiler retains validated class defaults for native and VM lifecycle setup");
+		std::ostringstream default_ir;
+		WriteIR(default_ir, ir);
+		Require(default_ir.view().find("class 300\n  variable 350 f32 = 1.5\n") != std::string_view::npos,
+			"IR reports the compiled class member default");
 		Require(!VerifiedBytecode::Verify(Encode(ir), {}, error), "reject unregistered binding in bytecode");
 		const auto verified = VerifiedBytecode::Verify(Encode(ir), signatures, error);
 		Require(verified.has_value(), "verify engine bytecode");

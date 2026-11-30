@@ -124,6 +124,13 @@ namespace bitforge::scripting
 		// Arguments and result use Scalar payloads interpreted by the registered signature.
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
 	};
+	// Class defaults are applied through the scene-owned component adapter. An
+	// existing value with a matching type is preserved by the adapter.
+	struct VariableInitializer
+	{
+		void* context = nullptr;
+		bool (*initialize)(void*, Id member, ValueType type, Scalar value) noexcept = nullptr;
+	};
 	// Internal bridge between engine actor lifecycle and the selected script
 	// backend. Only scene-bound event entries are passed to this bridge.
 	struct LifecycleBackend
@@ -132,6 +139,6 @@ namespace bitforge::scripting
 		bool (*contains)(void*, FunctionId) noexcept = nullptr;
 		RunResult (*invoke)(void*, FunctionId, NativeHost) noexcept = nullptr;
 		// Optional class-default initializer for a scene-owned actor-script instance.
-		bool (*initialize)(void*, Id, void*) noexcept = nullptr;
+		bool (*initialize)(void*, Id, VariableInitializer) noexcept = nullptr;
 	};
 }

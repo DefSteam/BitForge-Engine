@@ -712,6 +712,7 @@ namespace bitforge::scripting
 		bool Compiler::Build(std::span<const Source* const> assets, ProgramIR& output)
 		{
 			std::set<Id> asset_ids;
+			ProgramIR program;
 			for (const auto* asset : assets)
 			{
 				current = {asset ? asset->id : 0, 0};
@@ -719,6 +720,8 @@ namespace bitforge::scripting
 					return Fail("invalid or duplicate source asset");
 				if (!asset->members.empty() && asset->kind != AssetKind::Class)
 					return Fail("only class assets can declare instance variables");
+				auto* class_members = asset->kind == AssetKind::Class ?
+					&program.class_variables.emplace(asset->id, std::vector<ScriptVariableDefinition>{}).first->second : nullptr;
 				std::set<Id> ids{asset->id};
 				for (const auto& [member_id, member] : asset->members)
 				{
@@ -731,6 +734,7 @@ namespace bitforge::scripting
 					Scalar initial = 0;
 					if (!type || *type == ValueType::Void || !Literal(*type, member.default_value, initial))
 						return Fail("unsupported or invalid script variable type/default");
+					class_members->push_back({member_id, *type, initial});
 				}
 				for (const auto& [id, graph] : asset->graphs)
 				{
@@ -756,7 +760,6 @@ namespace bitforge::scripting
 						return Fail("actor lifecycle events require a void signature without parameters", fn.entry);
 				}
 			}
-			ProgramIR program;
 			for (auto& [id, function] : functions)
 			{
 				current = id;
@@ -777,6 +780,16 @@ namespace bitforge::scripting
 
 	void WriteIR(std::ostream& output, const ProgramIR& program)
 	{
+		for (const auto& [asset, variables] : program.class_variables)
+		{
+			output << "class " << asset << '\n';
+			for (const auto& variable : variables)
+			{
+				output << "  variable " << variable.member << ' ' << TypeName(variable.type) << " = ";
+				WriteValue(output, variable.type, variable.initial);
+				output << '\n';
+			}
+		}
 		for (const auto& [id, fn] : program.functions)
 		{
 			output << (fn.kind == GraphKind::Event ? "event " : "function ") << id.asset << '/' << id.graph << '(';

@@ -249,7 +249,27 @@ namespace bitforge::scripting
 				if (fn.kind == GraphKind::Event)
 					output << "    if (id == FunctionId{" << id.asset << "ULL," << id.graph << "ULL}) return "
 						<< Symbol(id) << "(host,0,0);\n";
-			output << "    return {Fault::InvalidEntry,0,{id,0,0}};\n  }\n}; }\n";
+			output << "    return {Fault::InvalidEntry,0,{id,0,0}};\n  },\n"
+				<< "  [](void*, Id asset, VariableInitializer defaults) noexcept {\n";
+			for (const auto& [asset_id, variables] : program.class_variables)
+			{
+				output << "    if (asset == " << asset_id << "ULL) return ";
+				if (variables.empty())
+				{
+					output << "true;\n";
+					continue;
+				}
+				output << "defaults.initialize != nullptr";
+				for (const auto& variable : variables)
+				{
+					const char* type = variable.type == ValueType::Bool ? "Bool" :
+						variable.type == ValueType::I32 ? "I32" : "F32";
+					output << "\n      && defaults.initialize(defaults.context," << variable.member << "ULL,"
+						<< "ValueType::" << type << ",static_cast<Scalar>(" << variable.initial << "))";
+				}
+				output << ";\n";
+			}
+			output << "    return true;\n  }\n}; }\n";
 		}
 
 	}

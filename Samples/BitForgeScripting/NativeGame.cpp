@@ -3,6 +3,7 @@
 #include "ScriptWorld.h"
 #include "wiScene.h"
 
+#include <bit>
 #include <cmath>
 #include <iostream>
 
@@ -27,8 +28,18 @@ int main()
 	attachment.start = boost.graph;
 	attachment.update = boost.graph;
 	attachment.stop = boost.graph;
-	if (!attachment.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
-		static_cast<uint32_t>(EncodeF32(1.5f))))
+	if (!attachment.variables.empty())
+		return 1; // The native package must initialize this from the compiled class default.
+	const auto overridden_actor = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Native sample override actor");
+	if (!overridden_actor)
+		return 1;
+	auto& overridden_attachment = source.actor_scripts.Create(setup.Resolve(overridden_actor));
+	overridden_attachment.asset = boost.asset;
+	overridden_attachment.start = boost.graph;
+	overridden_attachment.update = boost.graph;
+	overridden_attachment.stop = boost.graph;
+	if (!overridden_attachment.InitializeVariable(350, ActorScriptComponent::VariableType::F32,
+		static_cast<uint32_t>(EncodeF32(2.0f))))
 		return 1;
 	wi::Archive archive;
 	archive.SetReadModeAndResetPos(false);
@@ -38,7 +49,21 @@ int main()
 	wi::scene::Scene play;
 	play.Serialize(archive);
 	ScriptWorld world(play, registry);
-	if (!world.Start(generated::ActorLifecycle()) || !world.Update(1.0f / 60.0f))
+	if (!world.Start(generated::ActorLifecycle()))
+		return 1;
+	uint64_t default_member = 0;
+	const auto actor_entity = play.gameplay_actors.GetEntity(0);
+	const auto* actor_script = play.actor_scripts.GetComponent(actor_entity);
+	uint64_t override_member = 0;
+	const auto override_entity = play.gameplay_actors.GetEntity(1);
+	const auto* override_script = play.actor_scripts.GetComponent(override_entity);
+	if (actor_script == nullptr || !actor_script->ReadVariable(350,
+		ActorScriptComponent::VariableType::F32, default_member) ||
+		std::bit_cast<float>(static_cast<uint32_t>(default_member)) != 1.5f ||
+		override_script == nullptr || !override_script->ReadVariable(350,
+			ActorScriptComponent::VariableType::F32, override_member) ||
+		std::bit_cast<float>(static_cast<uint32_t>(override_member)) != 2.0f ||
+		!world.Update(1.0f / 60.0f))
 		return 1;
 	world.Stop();
 	ObjectRuntime inspect(play, registry);
@@ -72,7 +97,7 @@ int main()
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||
 		DecodeF32(member_updated.value) != 3.25f ||
-		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 1 ||
+		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 2 ||
 		play.gameplay_actors[0].move_speed != 4.0f || source.gameplay_actors[0].move_speed != 1.0f)
 		return 1;
 	std::cout << "Answer " << answer.value << ", sum " << sum.value <<
