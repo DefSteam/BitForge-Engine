@@ -211,4 +211,22 @@ if(NOT checked_base STREQUAL base_text OR NOT checked_ours STREQUAL ours_text OR
     message(FATAL_ERROR "graph merge modified its inputs")
 endif()
 
+file(READ "${diff_base}" wired_text)
+string(REPLACE "  edge 812 814\n" "" unwired_text "${wired_text}")
+string(REPLACE "edge 812 814" "edge 812 817" rewired_text "${wired_text}")
+file(WRITE "${merge_base}" "${unwired_text}")
+file(WRITE "${merge_ours}" "${wired_text}")
+file(WRITE "${merge_theirs}" "${rewired_text}")
+execute_process(COMMAND "${CLI}" merge "${merge_base}" "${merge_ours}" "${merge_theirs}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 3 OR NOT output STREQUAL "" OR
+    NOT error MATCHES "conflict${tab}edge${tab}801${tab}810${tab}811${tab}812${tab}0${tab}0${tab}0${tab}connection${tab}-${tab}=812 → 814${tab}=812 → 817")
+    message(FATAL_ERROR "competing wiring did not report a selectable conflict: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" merge "${merge_base}" "${merge_ours}" "${merge_theirs}" --favor theirs
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output STREQUAL rewired_text OR NOT error STREQUAL "")
+    message(FATAL_ERROR "preferred-side wiring resolution failed: ${output}${error}")
+endif()
+
 message(STATUS "bitforge create, semantic validate, graph test, AOT source generation, search, references, diff and merge passed")

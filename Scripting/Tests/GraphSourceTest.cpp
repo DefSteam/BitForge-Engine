@@ -242,11 +242,36 @@ namespace
 		ours = theirs = base;
 		ours.graphs.at(101).edges.front().destination = 111;
 		theirs.graphs.at(101).edges.front().destination = 113;
-		const auto rewire = MergeGraphSources(base, ours, theirs, GraphMergePreference::Theirs);
+		ours.graphs.at(101).nodes.at(110).pins.emplace(116, Pin{PinKind::ExecOut, "then", "", "", {}});
+		ours.graphs.at(101).edges.push_back({116, 105});
+		theirs.graphs.at(101).nodes.at(112).pins.emplace(118, Pin{PinKind::ExecOut, "then", "", "", {}});
+		theirs.graphs.at(101).edges.push_back({118, 111});
+		const auto rewire = MergeGraphSources(base, ours, theirs);
 		Require(!rewire.source && rewire.conflicts.size() == 1 &&
 			rewire.conflicts.front().record == GraphChangeRecord::Edge &&
-			rewire.conflicts.front().location == SourceLocation{{100, 101}, 0, 103},
-			"independent edges to the same single-link pin are a structural conflict");
+			rewire.conflicts.front().location == SourceLocation{{100, 101}, 102, 103} &&
+			rewire.conflicts.front().can_choose_side && rewire.conflicts.front().base == "103 → 105" &&
+			rewire.conflicts.front().ours == "103 → 111" && rewire.conflicts.front().theirs == "103 → 113",
+			"competing execution rewires report the shared output and three endpoint pairs");
+		const auto use_incoming = MergeGraphSources(base, ours, theirs, GraphMergePreference::Theirs);
+		Require(use_incoming.source &&
+			use_incoming.source->graphs.at(101).edges == std::vector<Edge>{{103, 113}, {116, 105}, {118, 111}},
+			"side selection settles the rewire and keeps independent connections");
+		ours.graphs.at(101).edges.erase(ours.graphs.at(101).edges.begin());
+		const auto disconnected = MergeGraphSources(base, ours, theirs, GraphMergePreference::Ours);
+		Require(disconnected.source &&
+			disconnected.source->graphs.at(101).edges == std::vector<Edge>{{116, 105}, {118, 111}},
+			"choosing the disconnected branch removes only the disputed connection");
+
+		ours = theirs = base;
+		ours.graphs.at(101).nodes.at(110).pins.emplace(116, Pin{PinKind::DataOut, "value", "i32", "", {}});
+		theirs.graphs.at(101).nodes.at(112).pins.emplace(118, Pin{PinKind::DataOut, "value", "i32", "", {}});
+		ours.graphs.at(101).edges.push_back({116, 106});
+		theirs.graphs.at(101).edges.push_back({118, 106});
+		const auto data = MergeGraphSources(base, ours, theirs);
+		Require(!data.source && data.conflicts.size() == 1 &&
+			data.conflicts.front().location == SourceLocation{{100, 101}, 104, 106} &&
+			!data.conflicts.front().base, "data wiring conflicts are keyed by their shared input");
 
 		ours = theirs = base;
 		ours.graphs.at(101).nodes.erase(110);

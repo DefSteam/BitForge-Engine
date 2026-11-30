@@ -1,7 +1,6 @@
 #include "GraphMerge.h"
 
 #include <algorithm>
-#include <iterator>
 #include <set>
 #include <sstream>
 #include <type_traits>
@@ -170,16 +169,51 @@ namespace bitforge::scripting
 							[&](Id id, const auto* ancestor, const auto* current, const auto* incoming) {
 								return MergeNode(graph, id, ancestor, current, incoming);
 							});
-						std::vector<Edge> retained;
-						std::vector<Edge> additions;
-						std::ranges::set_intersection(local.edges, remote.edges, std::back_inserter(retained));
-						std::ranges::set_union(local.edges, remote.edges, std::back_inserter(additions));
-						// Keep a base edge only if both sides kept it. Keep every independent addition.
-						std::vector<Edge> added;
-						std::ranges::set_difference(additions, left.edges, std::back_inserter(added));
-						std::ranges::set_union(retained, added, std::back_inserter(result.edges));
+						result.edges = MergeConnections(graph, result, left, local, remote);
 						return result;
 					});
+			}
+
+			std::vector<Edge> MergeConnections(FunctionId scope, const Graph& merged, const Graph& base,
+				const Graph& ours, const Graph& theirs)
+			{
+				if (ours.edges == theirs.edges && base.edges == ours.edges)
+					return ours.edges;
+				const auto index = [](const Graph& graph)
+				{
+					std::set<Id> execution_outputs;
+					for (const auto& [node_id, node] : graph.nodes)
+						for (const auto& [pin_id, pin] : node.pins)
+							if (pin.kind == PinKind::ExecOut)
+								execution_outputs.insert(pin_id);
+					// Execution outputs have one destination. Data inputs have one source.
+					std::map<Id, Edge> connections;
+					for (const auto edge : graph.edges)
+						connections.emplace(execution_outputs.contains(edge.source) ? edge.source : edge.destination, edge);
+					return connections;
+				};
+				std::map<Id, Id> owners;
+				for (const auto& [node_id, node] : merged.nodes)
+					for (const auto& [pin_id, pin] : node.pins)
+						owners.emplace(pin_id, node_id);
+				const auto format = [](const Edge& edge) {
+					return std::to_string(edge.source) + " → " + std::to_string(edge.destination);
+				};
+				const auto combined = MergeMap(index(base), index(ours), index(theirs),
+					[&](Id pin, const Edge* ancestor, const Edge* local, const Edge* incoming) -> std::optional<Edge> {
+						const auto owner = owners.find(pin);
+						const GraphMergeConflict site{.record = GraphChangeRecord::Edge,
+							.location = {scope, owner == owners.end() ? 0 : owner->second, pin}};
+						const auto* selected = Choose(site, "connection", ancestor, local, incoming, format,
+							"revisions disagree on the connection at this single-link pin");
+						return selected ? std::optional(*selected) : std::nullopt;
+					});
+				std::vector<Edge> result;
+				result.reserve(combined.size());
+				for (const auto& [pin, edge] : combined)
+					result.push_back(edge);
+				std::ranges::sort(result);
+				return result;
 			}
 
 			std::optional<Node> MergeNode(FunctionId graph, Id node, const Node* base, const Node* ours, const Node* theirs)
