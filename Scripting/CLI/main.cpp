@@ -4,6 +4,7 @@
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "GraphDiff.h"
+#include "GraphMerge.h"
 #include "GraphSource.h"
 #include "GraphSearch.h"
 #include "Project.h"
@@ -199,26 +200,38 @@ namespace
 		}
 	}
 
+	bool ReadComparisonSource(const std::filesystem::path& path, Source& source, Diagnostic& diagnostic)
+	{
+		if (path.extension() != ".bf")
+		{
+			diagnostic = {0, "graph comparison expects .bf source files"};
+			return false;
+		}
+		std::ifstream input(path, std::ios::binary);
+		if (!input)
+		{
+			diagnostic = {0, "could not open graph source"};
+			return false;
+		}
+		return ReadSource(input, source, diagnostic);
+	}
+
+	void WriteOptionalTabField(std::ostream& output, const std::optional<std::string>& value)
+	{
+		output << (value ? '=' : '-');
+		if (value)
+			WriteTabField(output, *value);
+	}
+
 	int DiffCommand(const std::filesystem::path& base, const std::filesystem::path& edited)
 	{
 		Source before, after;
 		for (const auto& [path, source] : {std::pair{&base, &before}, std::pair{&edited, &after}})
 		{
-			if (path->extension() != ".bf")
-				return Report(*path, {0, "graph diff expects .bf source files"});
-			std::ifstream input(*path, std::ios::binary);
-			if (!input)
-				return Report(*path, {0, "could not open graph source"});
 			Diagnostic diagnostic;
-			if (!ReadSource(input, *source, diagnostic))
+			if (!ReadComparisonSource(*path, *source, diagnostic))
 				return Report(*path, std::move(diagnostic));
 		}
-		const auto write_value = [](const std::optional<std::string>& value)
-		{
-			std::cout << (value ? '=' : '-');
-			if (value)
-				WriteTabField(std::cout, *value);
-		};
 		for (const auto& change : DiffGraphSources(before, after))
 		{
 			const auto& where = change.location;
@@ -227,12 +240,49 @@ namespace
 				<< '\t' << change.member << '\t' << change.edge.source << '\t' << change.edge.destination << '\t';
 			WriteTabField(std::cout, change.field);
 			std::cout << '\t';
-			write_value(change.before);
+			WriteOptionalTabField(std::cout, change.before);
 			std::cout << '\t';
-			write_value(change.after);
+			WriteOptionalTabField(std::cout, change.after);
 			std::cout << '\n';
 		}
 		return 0;
+	}
+
+	int MergeCommand(const std::filesystem::path& base, const std::filesystem::path& ours,
+		const std::filesystem::path& theirs, GraphMergePreference preference)
+	{
+		Source ancestor, local, incoming;
+		for (const auto& [path, source] : {std::pair{&base, &ancestor}, std::pair{&ours, &local}, std::pair{&theirs, &incoming}})
+		{
+			Diagnostic diagnostic;
+			if (!ReadComparisonSource(*path, *source, diagnostic))
+				return Report(*path, std::move(diagnostic));
+		}
+
+		const auto merged = MergeGraphSources(ancestor, local, incoming, preference);
+		if (merged.source)
+		{
+			WriteSource(std::cout, *merged.source);
+			std::cout.flush();
+			return std::cout ? 0 : Report({}, {0, "could not write merged graph source"});
+		}
+		for (const auto& conflict : merged.conflicts)
+		{
+			const auto& where = conflict.location;
+			std::cerr << "conflict\t" << GraphChangeName(conflict.record) << '\t' << where.function.asset << '\t'
+				<< where.function.graph << '\t' << where.node << '\t' << where.pin << '\t' << conflict.member << '\t'
+				<< conflict.edge.source << '\t' << conflict.edge.destination << '\t';
+			WriteTabField(std::cerr, conflict.field);
+			for (const auto* value : {&conflict.base, &conflict.ours, &conflict.theirs})
+			{
+				std::cerr << '\t';
+				WriteOptionalTabField(std::cerr, *value);
+			}
+			std::cerr << '\t';
+			WriteTabField(std::cerr, conflict.reason);
+			std::cerr << '\n';
+		}
+		return 3;
 	}
 
 	int SearchCommand(const std::filesystem::path& path, std::string_view query, GraphSymbol symbol)
@@ -416,6 +466,7 @@ namespace
 			"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
 			"       bitforge fingerprint <asset.bf>\n"
 			"       bitforge diff <base.bf> <edited.bf>\n"
+			"       bitforge merge <base.bf> <ours.bf> <theirs.bf> [--favor ours|theirs]\n"
 			"       bitforge search <asset.bf|project.bfproj> <text>\n"
 			"       bitforge references <asset.bf|project.bfproj> <asset-id> <graph|member> <id>\n";
 	}
@@ -488,6 +539,20 @@ int main(int argc, char** argv)
 				return 2;
 			}
 			return DiffCommand(argv[2], argv[3]);
+		}
+		if (command == "merge")
+		{
+			if (argc == 5)
+				return MergeCommand(argv[2], argv[3], argv[4], GraphMergePreference::None);
+			if (argc == 7 && std::string_view(argv[5]) == "--favor")
+			{
+				const std::string_view side = argv[6];
+				if (side == "ours" || side == "theirs")
+					return MergeCommand(argv[2], argv[3], argv[4],
+						side == "ours" ? GraphMergePreference::Ours : GraphMergePreference::Theirs);
+			}
+			Usage();
+			return 2;
 		}
 
 		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";

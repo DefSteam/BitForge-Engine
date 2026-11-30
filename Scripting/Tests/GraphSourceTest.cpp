@@ -1,4 +1,5 @@
 #include "GraphDiff.h"
+#include "GraphMerge.h"
 #include "GraphSource.h"
 #include "Project.h"
 
@@ -183,6 +184,74 @@ namespace
 			replacement[0].location.function.asset == before.id &&
 			replacement[1].location.function.asset == after.id, "different asset IDs report replacement");
 	}
+
+	void TestMerge(const std::filesystem::path& samples)
+	{
+		std::istringstream input(ReadFile(samples / "Source" / "Answer.bf"));
+		Diagnostic diagnostic;
+		Source base;
+		Require(ReadSource(input, base, diagnostic), diagnostic.message);
+		const auto add_return = [](Source& source, Id node, Id pin) {
+			source.graphs.at(101).nodes.emplace(node, Node{"return", {{pin, {PinKind::ExecIn, "in", "", "", {}}}}, {}});
+		};
+		add_return(base, 110, 111);
+		add_return(base, 112, 113);
+		auto ours = base;
+		auto theirs = base;
+		const auto value_pin = [](auto& source) -> auto& { return source.graphs.at(101).nodes.at(104).pins.at(106); };
+		value_pin(ours).default_value = "unfinished";
+		value_pin(theirs).metadata["review"] = "";
+		theirs.graphs.at(101).name = "Renamed";
+		const auto clean = MergeGraphSources(base, ours, theirs);
+		Require(clean.source && clean.conflicts.empty() && value_pin(*clean.source).default_value == "unfinished" &&
+			value_pin(*clean.source).metadata.at("review").empty() && clean.source->graphs.at(101).name == "Renamed",
+			"independent nested edits merge before semantic compilation");
+		Require(value_pin(base).default_value == "42", "merge does not mutate the input");
+
+		value_pin(theirs).default_value = "27";
+		const auto conflict = MergeGraphSources(base, ours, theirs);
+		Require(!conflict.source && conflict.conflicts.size() == 1 &&
+			conflict.conflicts.front().location == SourceLocation{{100, 101}, 104, 106} &&
+			conflict.conflicts.front().field == "default" && conflict.conflicts.front().base == "42" &&
+			conflict.conflicts.front().ours == "unfinished" && conflict.conflicts.front().theirs == "27",
+			"competing pin defaults report all three values and stable location");
+		const auto favored = MergeGraphSources(base, ours, theirs, GraphMergePreference::Ours);
+		Require(favored.source && value_pin(*favored.source).default_value == "unfinished" &&
+			value_pin(*favored.source).metadata.contains("review"), "explicit resolution preserves independent edits");
+
+		ours = base;
+		ours.graphs.at(101).nodes.at(104).pins.erase(106);
+		const auto deletion = MergeGraphSources(base, ours, theirs);
+		Require(!deletion.source && deletion.conflicts.size() == 1 &&
+			deletion.conflicts.front().record == GraphChangeRecord::Pin && !deletion.conflicts.front().ours &&
+			deletion.conflicts.front().field == "record", "deletion conflicts with an edit to the record");
+
+		ours = theirs = base;
+		ours.graphs.at(101).edges.front().destination = 111;
+		theirs.graphs.at(101).edges.front().destination = 113;
+		const auto rewire = MergeGraphSources(base, ours, theirs, GraphMergePreference::Theirs);
+		Require(!rewire.source && rewire.conflicts.size() == 1 &&
+			rewire.conflicts.front().record == GraphChangeRecord::Edge &&
+			rewire.conflicts.front().location == SourceLocation{{100, 101}, 0, 103},
+			"independent edges to the same single-link pin are a structural conflict");
+
+		ours = theirs = base;
+		ours.graphs.at(101).nodes.erase(110);
+		theirs.graphs.at(101).edges.front().destination = 111;
+		const auto dangling = MergeGraphSources(base, ours, theirs);
+		Require(!dangling.source && dangling.conflicts.size() == 1 &&
+			dangling.conflicts.front().edge == Edge{103, 111}, "merge cannot publish an edge to a deleted node");
+
+		ours = theirs = base;
+		ours.graphs.at(101).nodes.at(110).pins.emplace(120, Pin{PinKind::ExecIn, "in", "", "", {}});
+		theirs.graphs.at(101).nodes.at(112).pins.emplace(120, Pin{PinKind::ExecIn, "in", "", "", {}});
+		const auto id_collision = MergeGraphSources(base, ours, theirs);
+		Require(!id_collision.source && id_collision.conflicts.size() == 1 &&
+			id_collision.conflicts.front().field == "id" && id_collision.conflicts.front().location.pin == 120,
+			"merge detects stable ID reuse across records");
+		theirs.id += 1;
+		Require(!MergeGraphSources(base, ours, theirs).source, "merge rejects different asset IDs");
+	}
 }
 
 int main(int argc, char** argv)
@@ -195,6 +264,7 @@ int main(int argc, char** argv)
 		TestMalformed();
 		TestProject(samples);
 		TestDiff(samples);
+		TestMerge(samples);
 	}
 	catch (const std::exception& error)
 	{

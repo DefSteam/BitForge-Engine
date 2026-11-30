@@ -41,15 +41,6 @@ namespace bitforge::scripting
 				output << indent << "meta " << std::quoted(key) << ' ' << std::quoted(value) << '\n';
 		}
 
-		bool IsOutput(PinKind kind)
-		{
-			return kind == PinKind::DataOut || kind == PinKind::ExecOut;
-		}
-
-		bool IsExecution(PinKind kind)
-		{
-			return kind == PinKind::ExecIn || kind == PinKind::ExecOut;
-		}
 	}
 
 	std::string_view SourceKindName(AssetKind kind) { return asset_names[static_cast<std::size_t>(kind)]; }
@@ -143,8 +134,8 @@ namespace bitforge::scripting
 					!record.Text(value.name) || value.name.empty() || !record.Text(value.type) ||
 					!record.Text(value.default_value) || !record.Done())
 					return reader.Fail("invalid pin record or duplicate ID");
-				if (IsExecution(value.kind) ? (!value.type.empty() || !value.default_value.empty()) :
-					(value.type.empty() || (IsOutput(value.kind) && !value.default_value.empty())))
+				if (IsExecPin(value.kind) ? (!value.type.empty() || !value.default_value.empty()) :
+					(value.type.empty() || (IsOutputPin(value.kind) && !value.default_value.empty())))
 					return reader.Fail("pin type or default is inconsistent with its direction");
 				endpoints.emplace(id, value.kind);
 				pin = &node->pins.emplace(id, std::move(value)).first->second;
@@ -173,10 +164,10 @@ namespace bitforge::scripting
 					const auto from = endpoints.find(edge.source);
 					const auto to = endpoints.find(edge.destination);
 					if (from == endpoints.end() || to == endpoints.end() ||
-						!IsOutput(from->second) || IsOutput(to->second) ||
-						IsExecution(from->second) != IsExecution(to->second) ||
-						(!IsExecution(to->second) && !connected_inputs.insert(edge.destination).second) ||
-						(IsExecution(from->second) && !connected_outputs.insert(edge.source).second))
+						!IsOutputPin(from->second) || IsOutputPin(to->second) ||
+						IsExecPin(from->second) != IsExecPin(to->second) ||
+						(!IsExecPin(to->second) && !connected_inputs.insert(edge.destination).second) ||
+						(IsExecPin(from->second) && !connected_outputs.insert(edge.source).second))
 					{
 						reader.line = *line;
 						return reader.Fail("invalid edge endpoints or multiple connections to a single-link pin");

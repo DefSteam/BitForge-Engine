@@ -46,6 +46,12 @@ Press **Ctrl+Shift+D** in the graph workspace to compare the working asset with 
 
 Run `bitforge diff base.bf edited.bf` to compare two saved assets. Each tab-separated row contains the change kind, record kind, asset, graph, node, pin, member, source pin, destination pin, field, before value, and after value. ID zero means the column does not apply. Values use `-` for absent and `=` followed by escaped text for present, including empty strings. A successful comparison exits with status zero, including when there are differences. Added and removed records summarize their descendants. The comparison uses source parsing and can report changes in a graph with unresolved calls or unfinished wiring.
 
+## Merge graph source
+
+Run `bitforge merge base.bf ours.bf theirs.bf` to combine three revisions of the same asset. Independent changes merge by stable ID, including changes to different properties of the same node or pin. The command writes canonical logic to standard output and leaves the input files and layout untouched.
+
+Unresolved conflicts exit with status 3 and produce no merged source. Each tab-separated row on standard error begins with `conflict`, the record kind, asset, graph, node, pin, member, source pin, and destination pin. The remaining fields contain the property, base, ours, theirs, and reason. Values use the same escaping and absent marker as `diff`. Add `--favor ours` or `--favor theirs` to choose a side for overlapping source edits. Independent changes from both sides still merge. Structural conflicts such as two connections to a single-link pin or duplicate stable IDs require fixing the input revisions. The output passes source-format validation. Use **Compile** or `bitforge validate` for semantic validation.
+
 ## Debug fault call stacks
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by up to 128 caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault, including faults after continuing or stepping past a breakpoint. The editor selects and centers the failing node when its asset is open.

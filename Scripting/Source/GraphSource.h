@@ -24,6 +24,8 @@ namespace bitforge::scripting
 	std::string_view SourceKindName(GraphKind kind);
 	std::string_view SourceKindName(PinKind kind);
 	std::string_view SourceKindName(MemberKind kind);
+	constexpr bool IsOutputPin(PinKind kind) { return kind == PinKind::DataOut || kind == PinKind::ExecOut; }
+	constexpr bool IsExecPin(PinKind kind) { return kind == PinKind::ExecIn || kind == PinKind::ExecOut; }
 
 	struct Member
 	{
@@ -32,6 +34,7 @@ namespace bitforge::scripting
 		std::string type;
 		std::string default_value;
 		std::map<std::string, std::string> metadata;
+		bool operator==(const Member&) const = default;
 	};
 
 	struct Pin
@@ -41,6 +44,7 @@ namespace bitforge::scripting
 		std::string type;
 		std::string default_value;
 		std::map<std::string, std::string> metadata;
+		bool operator==(const Pin&) const = default;
 	};
 
 	struct Node
@@ -48,6 +52,7 @@ namespace bitforge::scripting
 		std::string operation;
 		std::map<Id, Pin> pins;
 		std::map<std::string, std::string> metadata;
+		bool operator==(const Node&) const = default;
 	};
 
 	struct Edge
@@ -64,6 +69,7 @@ namespace bitforge::scripting
 		std::map<Id, Node> nodes;
 		std::vector<Edge> edges;
 		std::map<std::string, std::string> metadata;
+		bool operator==(const Graph&) const = default;
 	};
 
 	struct Source
