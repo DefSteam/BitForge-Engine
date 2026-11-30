@@ -5,6 +5,7 @@
 #include "wiJobSystem.h"
 #include "wiScene.h"
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -274,6 +275,51 @@ namespace
 		Require(!native_failure.Running() && native_failure.Target(answer) == TargetKind::Missing &&
 			native_failure.Diagnostic().message.starts_with("native compilation failed"), "native failure stops play");
 	}
+
+	void CheckF32Hybrid(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto source = Read(samples / "Source" / "FloatingPoint.bf");
+		const Source* input[]{&source};
+		constexpr FunctionId scale{500, 540};
+		constexpr FunctionId call_scale{500, 580};
+		DebugSession session(toolchain, {}, DebugMode::Hybrid);
+		Require(session.ManualCompile(input) && session.Target(scale) == TargetKind::Bytecode &&
+			session.Target(call_scale) == TargetKind::Bytecode,
+			"f32 bytecode activates before native compilation");
+		const std::array<Scalar, 1> arguments{EncodeF32(1.25f)};
+		const auto interpreted = session.RunLifecycle(scale, arguments);
+		Require(interpreted.fault == Fault::None && DecodeF32(interpreted.value) == 2.5f,
+			"f32 patch ABI decodes bytecode arguments and result");
+		const auto called = session.RunLifecycle(call_scale, arguments);
+		Require(called.fault == Fault::None && DecodeF32(called.value) == 2.5f,
+			"f32 calls and locals cross the bytecode patch ABI");
+		WaitForPatch(session);
+		Require(session.Target(scale) == TargetKind::Native, "f32 native patch activates");
+		const auto native = session.RunLifecycle(scale, arguments);
+		Require(native.fault == Fault::None && DecodeF32(native.value) == 2.5f,
+			"f32 patch ABI decodes native arguments and result");
+		const auto native_call = session.RunLifecycle(call_scale, arguments);
+		Require(native_call.fault == Fault::None && DecodeF32(native_call.value) == 2.5f,
+			"f32 function calls pass through a native typed local");
+
+		source.graphs.at(scale.graph).nodes.at(544).pins.at(548).default_value = "3.0";
+		Require(session.ManualCompile(input) && session.Target(scale) == TargetKind::Bytecode,
+			"f32 edit immediately activates as bytecode");
+		const auto edited = session.RunLifecycle(scale, arguments);
+		Require(edited.fault == Fault::None && DecodeF32(edited.value) == 3.75f,
+			"f32 edit changes the result before native compilation");
+		const auto edited_call = session.RunLifecycle(call_scale, arguments);
+		Require(edited_call.fault == Fault::None && DecodeF32(edited_call.value) == 3.75f,
+			"f32 callers observe the edited bytecode target");
+		WaitForPatch(session);
+		Require(session.Target(scale) == TargetKind::Native, "edited f32 native patch activates");
+		const auto replaced = session.RunLifecycle(scale, arguments);
+		Require(replaced.fault == Fault::None && DecodeF32(replaced.value) == 3.75f,
+			"edited f32 result remains consistent after native activation");
+		const auto replaced_call = session.RunLifecycle(call_scale, arguments);
+		Require(replaced_call.fault == Fault::None && DecodeF32(replaced_call.value) == 3.75f,
+			"f32 callers observe the edited native target");
+	}
 }
 
 int main(int argc, char** argv)
@@ -296,6 +342,7 @@ int main(int argc, char** argv)
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);
 		CheckModes(samples, toolchain);
+		CheckF32Hybrid(samples, toolchain);
 	}
 	catch (const std::exception& error)
 	{

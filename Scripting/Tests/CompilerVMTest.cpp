@@ -1,10 +1,11 @@
 #include "Bytecode.h"
-#include "DemoGraphs.h"
+#include "BitForgeGraphs.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "wiScene.h"
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -150,6 +151,66 @@ namespace
 		Require(IntegerArithmetic(Binary::Divide, -7, 2, result) && result == -3, "division rounds toward zero");
 	}
 
+	void CheckFloatingPoint(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "Source" / "FloatingPoint.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile f32 graph source");
+		std::ostringstream output;
+		WriteIR(output, ir);
+		Require(output.view().find("const f32 3.5") != std::string_view::npos,
+			"IR prints f32 constants as readable values");
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), "verify f32 bytecode");
+		const auto compare = [](RunResult vm, RunResult native)
+		{
+			Require(vm.fault == native.fault && vm.value == native.value &&
+				vm.location.function == native.location.function && vm.location.node == native.location.node,
+				"f32 VM/native behavior differs");
+		};
+
+		const auto added = Execute(*verified, {500, 501});
+		compare(added, generated::graph_500_501({}));
+		Require(added.fault == Fault::None && DecodeF32(added.value) == 3.5f, "f32 constant folding and return");
+
+		const std::array<Scalar, 1> call_arguments{EncodeF32(1.25f)};
+		const auto called = Execute(*verified, {500, 580}, call_arguments);
+		compare(called, generated::graph_500_580({}, 1.25f));
+		Require(called.fault == Fault::None && DecodeF32(called.value) == 2.5f,
+			"f32 function call result passes through a typed local");
+
+		for (const auto [left, right] : {std::pair{1.5f, 2.0f}, std::pair{2.0f, 1.5f}, std::pair{2.0f, 2.0f}})
+		{
+			const std::array<Scalar, 2> arguments{EncodeF32(left), EncodeF32(right)};
+			const auto less = Execute(*verified, {500, 520}, arguments);
+			compare(less, generated::graph_500_520({}, left, right));
+			Require(less.fault == Fault::None && less.value == (left < right), "f32 comparison");
+		}
+
+		std::mt19937 random(0x463332);
+		std::uniform_real_distribution<float> values(-1000.0f, 1000.0f);
+		for (int attempt = 0; attempt < 125; ++attempt)
+		{
+			const float input = values(random);
+			const std::array<Scalar, 1> arguments{EncodeF32(input)};
+			compare(Execute(*verified, {500, 540}, arguments), generated::graph_500_540({}, input));
+		}
+
+		const std::array<Scalar, 2> divide_by_zero{EncodeF32(1.0f), EncodeF32(0.0f)};
+		const auto quotient = Execute(*verified, {500, 560}, divide_by_zero);
+		compare(quotient, generated::graph_500_560({}, 1.0f, 0.0f));
+		Require(quotient.fault == Fault::None && std::isinf(DecodeF32(quotient.value)) &&
+			!std::signbit(DecodeF32(quotient.value)), "f32 division by positive zero follows IEEE-754");
+
+		auto invalid = source;
+		invalid.graphs.at(501).nodes.at(504).pins.at(507).default_value = "inf";
+		const Source* invalid_inputs[]{&invalid};
+		Require(!Compile(invalid_inputs, {}, ir, error) && error.location.pin == 507,
+			"reject non-finite f32 source literals");
+	}
+
 	void CheckEngineBinding(const std::filesystem::path& samples)
 	{
 		using namespace wi::gameplay;
@@ -198,6 +259,7 @@ int main(int argc, char** argv)
 		const std::filesystem::path samples = argv[1];
 		CheckCompile(samples);
 		CheckExecution(samples);
+		CheckFloatingPoint(samples);
 		CheckEngineBinding(samples);
 	}
 	catch (const std::exception& error)

@@ -2,6 +2,7 @@
 #include "ScriptWorld.h"
 #include "wiScene.h"
 
+#include <cmath>
 #include <iostream>
 
 int main()
@@ -36,12 +37,23 @@ int main()
 	const auto answer = generated::graph_100_101({});
 	const auto sum = generated::graph_200_201({}, 10);
 	const auto factorial = generated::graph_200_240({}, 10);
+	const auto float_add = generated::graph_500_501({});
+	const auto float_less = generated::graph_500_520({}, 1.5f, 2.0f);
+	const auto float_scale = generated::graph_500_540({}, 1.25f);
+	const auto float_divide = generated::graph_500_560({}, 1.0f, 0.0f);
+	const auto float_call = generated::graph_500_580({}, 1.25f);
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
 		factorial.fault != Fault::None || factorial.value != 3628800 ||
+		float_add.fault != Fault::None || DecodeF32(float_add.value) != 3.5f ||
+		float_less.fault != Fault::None || float_less.value != 1 ||
+		float_scale.fault != Fault::None || DecodeF32(float_scale.value) != 2.5f ||
+		float_divide.fault != Fault::None || !std::isinf(DecodeF32(float_divide.value)) ||
+		float_call.fault != Fault::None || DecodeF32(float_call.value) != 2.5f ||
 		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 1 ||
 		play.gameplay_actors[0].move_speed != 4.0f || source.gameplay_actors[0].move_speed != 1.0f)
 		return 1;
 	std::cout << "Answer " << answer.value << ", sum " << sum.value <<
-		", factorial " << factorial.value << ", actor speed " << play.gameplay_actors[0].move_speed << '\n';
+		", factorial " << factorial.value << ", f32 " << DecodeF32(float_scale.value) <<
+		", actor speed " << play.gameplay_actors[0].move_speed << '\n';
 }

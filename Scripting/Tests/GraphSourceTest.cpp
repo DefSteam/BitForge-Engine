@@ -151,10 +151,10 @@ namespace
 		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
 		std::filesystem::path problem;
-		Require(LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 1 &&
+		Require(LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 2 &&
 			assets.at(100).file.filename() == "Answer.bf", "asset discovery deduplicates overlapping roots");
 		project.source_roots.emplace_back("nonexistent");
-		Require(!LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 1 &&
+		Require(!LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 2 &&
 			problem.filename() == "nonexistent", "missing root leaves previous index intact");
 	}
 }

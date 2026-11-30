@@ -8,8 +8,20 @@ namespace bitforge::scripting
 {
 	namespace
 	{
-		Opcode EncodeBinary(Binary op)
+		Opcode EncodeBinary(Binary op, ValueType type)
 		{
+			if (type == ValueType::F32)
+			{
+				switch (op)
+				{
+				case Binary::Add: return Opcode::F32Add;
+				case Binary::Subtract: return Opcode::F32Subtract;
+				case Binary::Multiply: return Opcode::F32Multiply;
+				case Binary::Divide: return Opcode::F32Divide;
+				case Binary::Equal: return Opcode::F32Equal;
+				case Binary::Less: return Opcode::F32Less;
+				}
+			}
 			switch (op)
 			{
 			case Binary::Add: return Opcode::I32Add;
@@ -24,12 +36,13 @@ namespace bitforge::scripting
 
 		bool IsScalar(ValueType type)
 		{
-			return type == ValueType::Bool || type == ValueType::I32;
+			return type == ValueType::Bool || type == ValueType::I32 || type == ValueType::F32;
 		}
 
 		bool ValidScalar(ValueType type, Scalar value)
 		{
-			return type == ValueType::I32 || (type == ValueType::Bool && (value == 0 || value == 1));
+			return type == ValueType::I32 || type == ValueType::F32 ||
+				(type == ValueType::Bool && (value == 0 || value == 1));
 		}
 
 		bool CheckSignature(const Signature& signature)
@@ -145,6 +158,8 @@ namespace bitforge::scripting
 				return write(op.x, ValueType::I32);
 			case Opcode::BoolConstant:
 				return ValidScalar(ValueType::Bool, op.immediate) && write(op.x, ValueType::Bool);
+			case Opcode::F32Constant:
+				return write(op.x, ValueType::F32);
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -153,6 +168,10 @@ namespace bitforge::scripting
 				return read(op.y, ValueType::I32) && read(op.z, ValueType::I32) && write(op.x, ValueType::I32);
 			case Opcode::I32Equal: case Opcode::I32Less:
 				return read(op.y, ValueType::I32) && read(op.z, ValueType::I32) && write(op.x, ValueType::Bool);
+			case Opcode::F32Add: case Opcode::F32Subtract: case Opcode::F32Multiply: case Opcode::F32Divide:
+				return read(op.y, ValueType::F32) && read(op.z, ValueType::F32) && write(op.x, ValueType::F32);
+			case Opcode::F32Equal: case Opcode::F32Less:
+				return read(op.y, ValueType::F32) && read(op.z, ValueType::F32) && write(op.x, ValueType::Bool);
 			case Opcode::Call:
 			{
 				const auto target = program.find(op.callee);
@@ -194,13 +213,19 @@ namespace bitforge::scripting
 					switch (step.kind)
 					{
 					case Instruction::Kind::Constant:
-						op.opcode = fn.registers[step.destination] == ValueType::Bool ?
-							Opcode::BoolConstant : Opcode::I32Constant;
+						switch (fn.registers[step.destination])
+						{
+						case ValueType::Bool: op.opcode = Opcode::BoolConstant; break;
+						case ValueType::F32: op.opcode = Opcode::F32Constant; break;
+						default: op.opcode = Opcode::I32Constant; break;
+						}
 						op.immediate = step.constant;
 						break;
 					case Instruction::Kind::LoadLocal: op.opcode = Opcode::LoadLocal; break;
 					case Instruction::Kind::StoreLocal: op.opcode = Opcode::StoreLocal; break;
-					case Instruction::Kind::Binary: op.opcode = EncodeBinary(step.binary); break;
+					case Instruction::Kind::Binary:
+						op.opcode = EncodeBinary(step.binary, fn.registers[step.a]);
+						break;
 					case Instruction::Kind::Call:
 						op.opcode = Opcode::Call;
 						op.callee = step.callee;
@@ -315,7 +340,9 @@ namespace bitforge::scripting
 			bool success = true;
 			switch (op.opcode)
 			{
-			case Opcode::I32Constant: case Opcode::BoolConstant: r[op.x] = op.immediate; break;
+			case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant:
+				r[op.x] = op.immediate;
+				break;
 			case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
 			case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
 			case Opcode::I32Add: success = binary(Binary::Add); break;
@@ -324,6 +351,12 @@ namespace bitforge::scripting
 			case Opcode::I32Divide: success = binary(Binary::Divide); break;
 			case Opcode::I32Equal: r[op.x] = r[op.y] == r[op.z]; break;
 			case Opcode::I32Less: r[op.x] = r[op.y] < r[op.z]; break;
+			case Opcode::F32Add: success = FloatArithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
+			case Opcode::F32Subtract: success = FloatArithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
+			case Opcode::F32Multiply: success = FloatArithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
+			case Opcode::F32Divide: success = FloatArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
+			case Opcode::F32Equal: r[op.x] = DecodeF32(r[op.y]) == DecodeF32(r[op.z]); break;
+			case Opcode::F32Less: r[op.x] = DecodeF32(r[op.y]) < DecodeF32(r[op.z]); break;
 			case Opcode::Jump: frame.ip = op.x; break;
 			case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
 			case Opcode::Call:

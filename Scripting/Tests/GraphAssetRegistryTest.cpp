@@ -35,7 +35,7 @@ int main(int argc, char** argv)
 		bitforge::scripting::Diagnostic diagnostic;
 		const auto project_file = sample_dir / "NativeDemo.bfproj";
 		Require(registry.LoadProject(project_file, problem_file, diagnostic), "sample project indexing failed");
-		Require(registry.Size() == 3, "project did not index each graph source");
+		Require(registry.Size() == 4, "project did not index each graph source");
 		Require(registry.ProjectResource().IsValid(), "project is not retained as an engine resource");
 
 		const auto* answer = registry.Find(100);
@@ -61,7 +61,7 @@ int main(int argc, char** argv)
 		}
 		const bool invalid_loaded = registry.LoadProject(invalid_project, problem_file, diagnostic);
 		std::filesystem::remove(invalid_project);
-		Require(!invalid_loaded && !diagnostic.message.empty() && registry.Size() == 3 && registry.Find(100),
+		Require(!invalid_loaded && !diagnostic.message.empty() && registry.Size() == 4 && registry.Find(100),
 			"failed project load changed the previously valid index");
 
 		std::cout << "Project stable asset IDs resolve to retained engine graph resources\n";

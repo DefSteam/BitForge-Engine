@@ -1,6 +1,8 @@
 #include "Compiler.h"
 
 #include <charconv>
+#include <cmath>
+#include <limits>
 #include <ostream>
 #include <set>
 #include <string_view>
@@ -31,6 +33,8 @@ namespace bitforge::scripting
 				return ValueType::I32;
 			if (type == "bool")
 				return ValueType::Bool;
+			if (type == "f32")
+				return ValueType::F32;
 			return std::nullopt;
 		}
 
@@ -38,6 +42,18 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::I32)
 				return ParseInteger(text, value);
+			if (type == ValueType::F32)
+			{
+				if (text.empty())
+					return false;
+				float parsed = 0;
+				const auto end = text.data() + text.size();
+				const auto result = std::from_chars(text.data(), end, parsed, std::chars_format::general);
+				if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed))
+					return false;
+				value = EncodeF32(parsed);
+				return true;
+			}
 			if (type != ValueType::Bool || (text != "true" && text != "false"))
 				return false;
 			value = text == "true" ? 1 : 0;
@@ -51,6 +67,7 @@ namespace bitforge::scripting
 			case ValueType::I32: return "i32";
 			case ValueType::Bool: return "bool";
 			case ValueType::Void: return "void";
+			case ValueType::F32: return "f32";
 			}
 			return "?";
 		}
@@ -67,6 +84,20 @@ namespace bitforge::scripting
 			case Binary::Less: return "less";
 			}
 			return "?";
+		}
+
+		void WriteValue(std::ostream& output, ValueType type, Scalar value)
+		{
+			if (type != ValueType::F32)
+			{
+				output << value;
+				return;
+			}
+			char text[64];
+			const auto result = std::to_chars(text, text + sizeof(text), DecodeF32(value),
+				std::chars_format::general, std::numeric_limits<float>::max_digits10);
+			if (result.ec == std::errc{})
+				output.write(text, result.ptr - text);
 		}
 
 		std::optional<Binary> ParseBinary(std::string_view op)
@@ -394,9 +425,24 @@ namespace bitforge::scripting
 				{
 					info.kind = Kind::Binary;
 					info.binary = *binary;
-					const auto type = *binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : ValueType::I32;
-					if (!data("left", ValueType::I32) || !data("right", ValueType::I32) || !output("value", type))
-						return false;
+					const auto left = ports.Take(PinKind::DataIn, "left");
+					const auto right = ports.Take(PinKind::DataIn, "right");
+					const auto result = ports.Take(PinKind::DataOut, "value");
+					if (!left.pin || !right.pin || !result.pin ||
+						(left.type != ValueType::I32 && left.type != ValueType::F32) ||
+						right.type != left.type ||
+						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
+						return Fail("binary node requires matching i32 or f32 inputs and a compatible output", id);
+					for (const auto pin : {left, right})
+					{
+						if (!fn.links.contains(pin.id))
+						{
+							Scalar literal = 0;
+							if (!Literal(pin.type, pin.pin->default_value, literal))
+								return Fail("missing input or invalid default literal", id, pin.id);
+						}
+						info.inputs.push_back(pin);
+					}
 				}
 				else
 					return Fail("unsupported node operation: " + op, id);
@@ -498,7 +544,7 @@ namespace bitforge::scripting
 			}
 			if (step.kind == Instruction::Kind::Binary)
 			{
-				// Fold only known values and retain operations that can fail.
+				// Fold known values; retain checked integer operations that can fail.
 				// Fault timing and source location remain observable.
 				const auto defining_constant = [&](Slot slot) -> std::optional<Scalar>
 				{
@@ -515,11 +561,26 @@ namespace bitforge::scripting
 				{
 					Scalar folded = 0;
 					bool valid = true;
-					switch (step.binary)
+					const auto type = output.registers[step.a];
+					if (type == ValueType::F32)
 					{
-					case Binary::Equal: folded = *left == *right; break;
-					case Binary::Less: folded = *left < *right; break;
-					default: valid = IntegerArithmetic(step.binary, *left, *right, folded); break;
+						const float a = DecodeF32(*left);
+						const float b = DecodeF32(*right);
+						switch (step.binary)
+						{
+						case Binary::Equal: folded = a == b; break;
+						case Binary::Less: folded = a < b; break;
+						default: valid = FloatArithmetic(step.binary, *left, *right, folded); break;
+						}
+					}
+					else
+					{
+						switch (step.binary)
+						{
+						case Binary::Equal: folded = *left == *right; break;
+						case Binary::Less: folded = *left < *right; break;
+						default: valid = IntegerArithmetic(step.binary, *left, *right, folded); break;
+						}
 					}
 					if (valid)
 					{
@@ -687,7 +748,11 @@ namespace bitforge::scripting
 				output << (i == 0 ? "" : ", ") << TypeName(fn.signature.parameters[i]);
 			output << ") -> " << TypeName(fn.signature.result) << '\n';
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
-				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = " << fn.locals[i].initial << '\n';
+			{
+				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = ";
+				WriteValue(output, fn.locals[i].type, fn.locals[i].initial);
+				output << '\n';
+			}
 			for (std::size_t i = 0; i < fn.blocks.size(); ++i)
 			{
 				const auto& block = fn.blocks[i];
@@ -698,7 +763,8 @@ namespace bitforge::scripting
 					switch (step.kind)
 					{
 					case Instruction::Kind::Constant:
-						output << '%' << step.destination << " = const " << TypeName(fn.registers[step.destination]) << ' ' << step.constant;
+						output << '%' << step.destination << " = const " << TypeName(fn.registers[step.destination]) << ' ';
+						WriteValue(output, fn.registers[step.destination], step.constant);
 						break;
 					case Instruction::Kind::LoadLocal:
 						output << '%' << step.destination << " = load local " << step.a;

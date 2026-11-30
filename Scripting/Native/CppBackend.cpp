@@ -13,7 +13,38 @@ namespace bitforge::scripting
 
 		const char* Typed(ValueType type)
 		{
-			return type == ValueType::Bool ? "bool" : "Scalar";
+			switch (type)
+			{
+			case ValueType::Bool: return "bool";
+			case ValueType::F32: return "float";
+			default: return "Scalar";
+			}
+		}
+
+		void WritePacked(std::ostream& output, ValueType type, std::string_view expression)
+		{
+			if (type == ValueType::F32)
+				output << "EncodeF32(" << expression << ')';
+			else
+				output << expression;
+		}
+
+		void WriteFromScalar(std::ostream& output, ValueType type, std::string_view expression)
+		{
+			if (type == ValueType::F32)
+				output << "DecodeF32(" << expression << ')';
+			else if (type == ValueType::Bool)
+				output << '(' << expression << " != 0)";
+			else
+				output << expression;
+		}
+
+		void WriteLiteral(std::ostream& output, ValueType type, Scalar value)
+		{
+			if (type == ValueType::F32)
+				output << "DecodeF32(static_cast<Scalar>(" << value << "))";
+			else
+				output << value;
 		}
 
 		void At(std::ostream& output, SourceLocation source)
@@ -49,7 +80,9 @@ namespace bitforge::scripting
 			switch (step.kind)
 			{
 			case Kind::Constant:
-				output << "  r" << step.destination << " = " << step.constant << ";\n";
+				output << "  r" << step.destination << " = ";
+				WriteLiteral(output, fn.registers[step.destination], step.constant);
+				output << ";\n";
 				break;
 			case Kind::LoadLocal:
 				output << "  r" << step.destination << " = l" << step.a << ";\n";
@@ -63,6 +96,12 @@ namespace bitforge::scripting
 					output << "  r" << step.destination << " = r" << step.a
 						<< (step.binary == Binary::Equal ? " == " : " < ") << 'r' << step.b << ";\n";
 				}
+				else if (fn.registers[step.a] == ValueType::F32)
+				{
+					output << "  if (!FloatArithmetic(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
+						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";
+					FaultAt(output, "Arithmetic", step.source);
+				}
 				else
 				{
 					output << "  if (!IntegerArithmetic(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
@@ -75,7 +114,10 @@ namespace bitforge::scripting
 				{
 					output << "  { const std::array<Scalar," << step.arguments.size() << "> args{";
 					for (Slot arg : step.arguments)
-						output << 'r' << arg << ',';
+					{
+						WritePacked(output, fn.registers[arg], "r" + std::to_string(arg));
+						output << ',';
+					}
 					output << "};\n    auto result = host.script(host.context,{" << step.callee.asset << "ULL,"
 						<< step.callee.graph << "ULL},args.data(),args.size());\n";
 				}
@@ -88,13 +130,20 @@ namespace bitforge::scripting
 				}
 				output << "    if (result.fault != Fault::None) return result;\n";
 				if (step.destination != NoSlot)
-					output << "    l" << step.destination << " = result.value;\n";
+				{
+					output << "    l" << step.destination << " = ";
+					WriteFromScalar(output, fn.locals[step.destination].type, "result.value");
+					output << ";\n";
+				}
 				output << "  }\n";
 				break;
 			case Kind::Native:
 				output << "  { Scalar value = 0;\n    const std::array<Scalar," << step.arguments.size() << "> args{";
 				for (Slot arg : step.arguments)
-					output << 'r' << arg << ',';
+				{
+					WritePacked(output, fn.registers[arg], "r" + std::to_string(arg));
+					output << ',';
+				}
 				output << "};\n    if (";
 				if (patch)
 					output << "!host.native(host.context,{" << step.binding.type << "ULL," << step.binding.member
@@ -110,7 +159,9 @@ namespace bitforge::scripting
 						output << "    if (value != 0 && value != 1) ";
 						FaultAt(output, "Native", step.source);
 					}
-					output << "    l" << step.destination << " = value;\n";
+					output << "    l" << step.destination << " = ";
+					WriteFromScalar(output, fn.locals[step.destination].type, "value");
+					output << ";\n";
 				}
 				output << "  }\n";
 				break;
@@ -126,7 +177,11 @@ namespace bitforge::scripting
 					<< "  if (count != " << fn.signature.parameters.size() << ") ";
 				FaultAt(output, "InvalidArguments", fn.blocks.front().end.source);
 				for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
-					output << "  " << Typed(fn.signature.parameters[i]) << " r" << i << " = arguments[" << i << "];\n";
+				{
+					output << "  " << Typed(fn.signature.parameters[i]) << " r" << i << " = ";
+					WriteFromScalar(output, fn.signature.parameters[i], "arguments[" + std::to_string(i) + "]");
+					output << ";\n";
+				}
 			}
 			else
 			{
@@ -138,7 +193,11 @@ namespace bitforge::scripting
 			for (std::size_t i = fn.signature.parameters.size(); i < fn.registers.size(); ++i)
 				output << "  " << Typed(fn.registers[i]) << " r" << i << "{};\n";
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
-				output << "  " << Typed(fn.locals[i].type) << " l" << i << " = " << fn.locals[i].initial << ";\n";
+			{
+				output << "  " << Typed(fn.locals[i].type) << " l" << i << " = ";
+				WriteLiteral(output, fn.locals[i].type, fn.locals[i].initial);
+				output << ";\n";
+			}
 			output << "  goto b0;\n";
 			for (std::size_t i = 0; i < fn.blocks.size(); ++i)
 			{
@@ -161,7 +220,7 @@ namespace bitforge::scripting
 					if (end.value == NoSlot)
 						output << '0';
 					else
-						output << 'r' << end.value;
+						WritePacked(output, fn.registers[end.value], "r" + std::to_string(end.value));
 					output << ',';
 					At(output, end.source);
 					output << "};\n";

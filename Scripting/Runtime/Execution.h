@@ -24,9 +24,6 @@ namespace bitforge::scripting
 		bool operator==(const SourceLocation&) const = default;
 	};
 
-	// A scalar holds an i32 or the canonical bool bits 0/1. The enclosing
-	// register, argument, or immediate supplies its static type.
-	using Scalar = std::int32_t;
 	using Slot = std::uint32_t;
 	inline constexpr Slot NoSlot = UINT32_MAX;
 
@@ -45,13 +42,14 @@ namespace bitforge::scripting
 	struct RunResult
 	{
 		Fault fault = Fault::None;
-		Scalar value = 0;
+		Scalar value = 0; // i32, canonical bool 0/1, or an f32 IEEE-754 bit pattern.
 		SourceLocation location;
 	};
 
 	struct NativeHost
 	{
 		void* context = nullptr;
+		// Arguments and result use Scalar payloads interpreted by the registered signature.
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
 	};
 	// Internal bridge between engine actor lifecycle and the selected script
