@@ -1,6 +1,7 @@
 #include "DebugSession.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
+#include "ScriptWorld.h"
 #include "wiJobSystem.h"
 #include "wiScene.h"
 
@@ -134,11 +135,76 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckSerializedLifecycle(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto actor_source = Read(samples / "Actor" / "Boost.bf");
+		const Source* input[]{&actor_source};
+		DebugSession session(toolchain, bindings);
+		Require(session.ManualCompile(input), "compile lifecycle source");
+
+		wi::scene::Scene authored;
+		ObjectRuntime setup(authored, registry);
+		const auto actor = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Serialized graph actor");
+		Require(actor.IsValid(), "create serialized actor");
+		const auto entity = setup.Resolve(actor);
+		Require(setup.TrackActor(entity) == actor, "tracking the same actor reuses its handle");
+		authored.actor_scripts.Create(entity) = {boost.asset, boost.graph, boost.graph, boost.graph};
+		struct TemporaryScene
+		{
+			std::filesystem::path directory;
+			~TemporaryScene()
+			{
+				std::error_code ignored;
+				std::filesystem::remove_all(directory, ignored);
+			}
+		};
+		auto workspace = (std::filesystem::temp_directory_path() / "bitforge-scene-test.XXXXXX").string();
+		Require(mkdtemp(workspace.data()) != nullptr, "create temporary scene workspace");
+		const TemporaryScene owner{workspace};
+		const auto path = (owner.directory / "actor.wiscene").string();
+		wi::Archive archive;
+		archive.SetReadModeAndResetPos(false);
+		authored.Serialize(archive);
+		Require(archive.SaveFile(path), "save actor scene to disk");
+
+		wi::Archive reopened(path);
+		Require(reopened.IsOpen(), "reopen actor scene from disk");
+		wi::scene::Scene play;
+		play.Serialize(reopened);
+		Require(play.actor_scripts.GetCount() == 1 && play.actor_scripts[0].asset == boost.asset &&
+			play.actor_scripts.GetEntity(0) == play.gameplay_actors.GetEntity(0) &&
+			play.actor_scripts.GetEntity(0) != entity, "archives preserve graph and remap entity references");
+		ScriptWorld world(play, registry);
+		play.actor_scripts[0].update = 9999;
+		Require(!world.Start(session.Lifecycle()) && !world.Running() &&
+			world.FaultResult().location.function == FunctionId{boost.asset, 9999} &&
+			play.gameplay_actors[0].move_speed == 1.0f, "unresolved graph rejected before lifecycle effects");
+		play.actor_scripts[0].update = boost.graph;
+		Require(world.Start(session.Lifecycle()) && play.gameplay_actors[0].move_speed == 2.0f,
+			"serialized start runs in bytecode");
+		WaitForPatch(session);
+		Require(session.Target(boost) == TargetKind::Native && world.Update(1.0f / 60.0f) &&
+			play.gameplay_actors[0].move_speed == 3.0f, "same play world updates with native patch");
+		world.Stop();
+		world.Stop();
+		Require(play.gameplay_actors[0].move_speed == 4.0f && authored.gameplay_actors[0].move_speed == 1.0f,
+			"stop runs once and authored scene is unchanged by play");
+
+		Require(world.Start(session.Lifecycle()) && play.gameplay_actors[0].move_speed == 5.0f,
+			"restart creates a fresh runtime in the play scene");
+		actor_source.graphs.at(boost.graph).nodes.at(304).operation = "invalid";
+		Require(!session.ManualCompile(input) && !world.Update(1.0f / 60.0f) && !world.Running() &&
+			play.gameplay_actors[0].move_speed == 5.0f, "compile failure prevents further events in the play scene");
+	}
+
 	void CheckInFlight(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const BindingSignatures& bindings)
 	{
 		auto source = Read(samples / "Actor" / "Boost.bf");
-		auto& return_pins = source.graphs.at(boost.graph).nodes.at(307).pins;
+		auto& fixture = source.graphs.at(boost.graph);
+		fixture.kind = GraphKind::Function;
+		auto& return_pins = fixture.nodes.at(307).pins;
 		return_pins[309] = {PinKind::DataIn, "value", "i32", "12", {}};
 		const Source* input[]{&source};
 		DebugSession session(toolchain, bindings);
@@ -227,6 +293,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);
 		CheckModes(samples, toolchain);
 	}

@@ -67,6 +67,7 @@ namespace bitforge::scripting
 
 	struct FunctionIR
 	{
+		GraphKind kind = GraphKind::Function;
 		Signature signature;
 		std::vector<ValueType> registers;
 		std::vector<LocalSlot> locals;

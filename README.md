@@ -8,6 +8,7 @@ The source retains the upstream MIT license in [`LICENSE.txt`](LICENSE.txt) and 
 
 - [Feature overview](features.txt)
 - [Architecture and scripting-readiness notes](Content/Documentation/BitForge-Foundation.md)
+- [BitForge Scripting implementation and samples](Content/Documentation/BitForge-Scripting.md)
 - [Editor manual](Content/Documentation/WickedEditor-Manual.pdf) (upstream documentation)
 - [C++ API documentation](Content/Documentation/WickedEngine-Documentation.md) (upstream API names are retained)
 - [Existing Lua API documentation](Content/Documentation/ScriptingAPI-Documentation.md)

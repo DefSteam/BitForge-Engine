@@ -54,4 +54,12 @@ namespace bitforge::scripting
 		void* context = nullptr;
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
 	};
+	// Internal bridge between engine actor lifecycle and the selected script
+	// backend. Only scene-bound event entries are passed to this bridge.
+	struct LifecycleBackend
+	{
+		void* context = nullptr;
+		bool (*contains)(void*, FunctionId) noexcept = nullptr;
+		RunResult (*invoke)(void*, FunctionId, NativeHost) noexcept = nullptr;
+	};
 }

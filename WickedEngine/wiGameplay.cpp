@@ -22,6 +22,14 @@ namespace wi::gameplay
 		}
 	}
 
+	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
+	{
+		if (archive.IsReadMode())
+			archive >> asset >> start >> update >> stop;
+		else
+			archive << asset << start << update << stop;
+	}
+
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
 	{
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr
@@ -151,6 +159,36 @@ namespace wi::gameplay
 	{
 		if (scene == nullptr || registry == nullptr || runtime_id == 0)
 			return {};
+		if (registry->FindType(type) == nullptr)
+			return {};
+		const wi::ecs::Entity entity = scene->Entity_CreateTransform(name);
+		scene->gameplay_actors.Create(entity).type_id = type;
+
+		const auto handle = TrackActor(entity);
+		if (!handle)
+			scene->Entity_Remove(entity);
+		return handle;
+	}
+
+	ObjectHandle ObjectRuntime::TrackActor(wi::ecs::Entity entity)
+	{
+		if (scene == nullptr || registry == nullptr || runtime_id == 0)
+			return {};
+
+		const auto previous = tracked_entities.find(entity);
+		if (previous != tracked_entities.end())
+		{
+			const uint32_t index = previous->second;
+			const ObjectHandle handle{index, slots[index].generation, runtime_id};
+			if (Resolve(handle) != wi::ecs::INVALID_ENTITY)
+				return handle;
+			Invalidate(index);
+		}
+
+		const ActorComponent* component = scene->gameplay_actors.GetComponent(entity);
+		if (component == nullptr)
+			return {};
+		const TypeId type = component->type_id;
 		const TypeDescriptor* descriptor = registry->FindType(type);
 		if (descriptor == nullptr)
 			return {};
@@ -169,10 +207,7 @@ namespace wi::gameplay
 			free_slots.pop_back();
 		}
 
-		const wi::ecs::Entity entity = scene->Entity_CreateTransform(name);
-		ActorComponent& component = scene->gameplay_actors.Create(entity);
-		component.type_id = type;
-
+		tracked_entities.emplace(entity, index);
 		Slot& slot = slots[index];
 		slot.entity = entity;
 		slot.type = type;
@@ -192,6 +227,7 @@ namespace wi::gameplay
 	void ObjectRuntime::Invalidate(uint32_t index)
 	{
 		Slot& slot = slots[index];
+		tracked_entities.erase(slot.entity);
 		slot.entity = wi::ecs::INVALID_ENTITY;
 		slot.type = 0;
 		slot.active = false;

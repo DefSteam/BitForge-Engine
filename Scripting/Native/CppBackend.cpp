@@ -170,6 +170,29 @@ namespace bitforge::scripting
 			}
 			output << "}\n";
 		}
+		void Lifecycle(std::ostream& output, const ProgramIR& program, bool declarations)
+		{
+			output << "LifecycleBackend ActorLifecycle() noexcept";
+			if (declarations)
+			{
+				output << ";\n";
+				return;
+			}
+
+			output << " { return { nullptr,\n"
+				<< "  [](void*, FunctionId id) noexcept {\n";
+			for (const auto& [id, fn] : program.functions)
+				if (fn.kind == GraphKind::Event)
+					output << "    if (id == FunctionId{" << id.asset << "ULL," << id.graph << "ULL}) return true;\n";
+			output << "    return false;\n"
+				<< "  },\n  [](void*, FunctionId id, NativeHost host) noexcept -> RunResult {\n";
+			for (const auto& [id, fn] : program.functions)
+				if (fn.kind == GraphKind::Event)
+					output << "    if (id == FunctionId{" << id.asset << "ULL," << id.graph << "ULL}) return "
+						<< Symbol(id) << "(host,0,0);\n";
+			output << "    return {Fault::InvalidEntry,0,{id,0,0}};\n  }\n}; }\n";
+		}
+
 	}
 
 	void WriteCpp(std::ostream& output, const ProgramIR& program, bool declarations)
@@ -188,6 +211,7 @@ namespace bitforge::scripting
 		if (!declarations)
 			for (const auto& [id, fn] : program.functions)
 				Body(output, id, fn, false);
+		Lifecycle(output, program, declarations);
 		output << "}\n";
 	}
 	void WritePatchCpp(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>& functions,

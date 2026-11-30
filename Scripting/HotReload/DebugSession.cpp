@@ -14,6 +14,7 @@ namespace bitforge::scripting
 		struct TargetEntry
 		{
 			Signature signature;
+			GraphKind kind;
 			std::shared_ptr<const VerifiedBytecode> bytecode;
 			std::shared_ptr<const NativePatch> module;
 		};
@@ -164,7 +165,8 @@ namespace bitforge::scripting
 		for (const auto& [id, function] : ir.functions)
 		{
 			const auto prior = s.last_compiled.functions.find(id);
-			if (s.generation && (prior == s.last_compiled.functions.end() || prior->second.signature != function.signature))
+			if (s.generation && (prior == s.last_compiled.functions.end() ||
+				prior->second.signature != function.signature || prior->second.kind != function.kind))
 				return structural_failure(id);
 			if (!s.generation || prior->second != function)
 				changed.insert(id);
@@ -204,7 +206,10 @@ namespace bitforge::scripting
 		if (s.latest)
 			affected.insert(s.latest->functions.begin(), s.latest->functions.end());
 		for (const auto id : affected)
-			(*candidate)[id] = {ir.functions.at(id).signature, bytecode, {}};
+		{
+			const auto& fn = ir.functions.at(id);
+			(*candidate)[id] = {fn.signature, fn.kind, bytecode, {}};
+		}
 
 		s.Retire();
 		s.last_compiled = std::move(ir);
@@ -296,6 +301,26 @@ namespace bitforge::scripting
 	}
 
 	const CompileError& DebugSession::Diagnostic() const { return state->error; }
+
+	LifecycleBackend DebugSession::Lifecycle() noexcept
+	{
+		return {
+			this,
+			[](void* context, FunctionId id) noexcept
+			{
+				const auto& session = *static_cast<DebugSession*>(context);
+				const auto targets = session.state->active.load(std::memory_order_acquire);
+				if (!targets)
+					return false;
+				const auto found = targets->find(id);
+				return found != targets->end() && found->second.kind == GraphKind::Event;
+			},
+			[](void* context, FunctionId id, NativeHost host) noexcept
+			{
+				return static_cast<DebugSession*>(context)->RunLifecycle(id, {}, host);
+			}
+		};
+	}
 
 	RunResult DebugSession::RunLifecycle(FunctionId id, std::span<const Scalar> parameters, NativeHost native) const
 	{

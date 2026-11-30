@@ -57,6 +57,7 @@ namespace wi::scene
 		wi::ecs::ComponentManager<ColliderComponent>& colliders = componentLibrary.Register<ColliderComponent>("wi::scene::Scene::colliders", 2); // version = 2
 		wi::ecs::ComponentManager<ScriptComponent>& scripts = componentLibrary.Register<ScriptComponent>("wi::scene::Scene::scripts");
 		wi::ecs::ComponentManager<wi::gameplay::ActorComponent>& gameplay_actors = componentLibrary.Register<wi::gameplay::ActorComponent>("bitforge::scene::Scene::gameplay_actors", 1);
+		wi::ecs::ComponentManager<wi::gameplay::ActorScriptComponent>& actor_scripts = componentLibrary.Register<wi::gameplay::ActorScriptComponent>("bitforge::scene::Scene::actor_scripts", 1);
 		wi::ecs::ComponentManager<ExpressionComponent>& expressions = componentLibrary.Register<ExpressionComponent>("wi::scene::Scene::expressions");
 		wi::ecs::ComponentManager<HumanoidComponent>& humanoids = componentLibrary.Register<HumanoidComponent>("wi::scene::Scene::humanoids", 3); // version = 3
 		wi::ecs::ComponentManager<wi::terrain::Terrain>& terrains = componentLibrary.Register<wi::terrain::Terrain>("wi::scene::Scene::terrains", 9); // version = 9

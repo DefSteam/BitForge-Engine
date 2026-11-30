@@ -375,7 +375,7 @@ namespace bitforge::scripting
 					const auto asset = Reference(node, "asset");
 					info.callee = {node.metadata.contains("asset") ? asset : current.asset, Reference(node, "graph")};
 					const auto target = functions.find(info.callee);
-					if (target == functions.end())
+					if (target == functions.end() || target->second.graph->kind != GraphKind::Function)
 						return Fail("unresolved function call", id);
 					if (!incoming() || !arguments(target->second.signature) || !next("then"))
 						return false;
@@ -542,6 +542,7 @@ namespace bitforge::scripting
 		bool Compiler::Lower(const Function& fn, FunctionIR& output)
 		{
 			using Kind = SemanticNode::Kind;
+			output.kind = fn.graph->kind;
 			output.signature = fn.signature;
 			output.registers = fn.signature.parameters;
 			output.locals = fn.initial;
@@ -638,8 +639,9 @@ namespace bitforge::scripting
 				for (const auto& [id, graph] : asset->graphs)
 				{
 					current.graph = id;
-					if (id == 0 || !ids.insert(id).second || graph.kind != GraphKind::Function)
-						return Fail("expected a function graph with a unique ID");
+					if (id == 0 || !ids.insert(id).second ||
+						(graph.kind != GraphKind::Function && graph.kind != GraphKind::Event))
+						return Fail("expected a function or event graph with a unique ID");
 					for (const auto& [node_id, node] : graph.nodes)
 					{
 						if (node_id == 0 || !ids.insert(node_id).second)
@@ -652,6 +654,9 @@ namespace bitforge::scripting
 					fn.graph = &graph;
 					if (!Index(fn))
 						return false;
+					if (graph.kind == GraphKind::Event &&
+						(!fn.signature.parameters.empty() || fn.signature.result != ValueType::Void))
+						return Fail("actor lifecycle events require a void signature without parameters", fn.entry);
 				}
 			}
 			ProgramIR program;
@@ -677,7 +682,7 @@ namespace bitforge::scripting
 	{
 		for (const auto& [id, fn] : program.functions)
 		{
-			output << "function " << id.asset << '/' << id.graph << '(';
+			output << (fn.kind == GraphKind::Event ? "event " : "function ") << id.asset << '/' << id.graph << '(';
 			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
 				output << (i == 0 ? "" : ", ") << TypeName(fn.signature.parameters[i]);
 			output << ") -> " << TypeName(fn.signature.result) << '\n';

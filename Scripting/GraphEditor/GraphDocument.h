@@ -1,0 +1,59 @@
+#pragma once
+
+#include "GraphSource.h"
+
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <vector>
+
+namespace bitforge::scripting
+{
+	// The graph canvas and the surrounding UI share this authoring model.
+	// Revisions do not include transient selection, drag previews, or play state.
+	struct GraphRevision
+	{
+		Source logic;
+		Layout layout;
+	};
+
+	class GraphDocument
+	{
+	public:
+		static std::optional<GraphDocument> Open(const std::filesystem::path& path, Diagnostic& diagnostic);
+		static std::optional<GraphDocument> Create(Source source, Diagnostic& diagnostic);
+
+		const GraphRevision& Current() const { return *history[position]; }
+		const std::filesystem::path& Path() const { return path; }
+		bool IsDirty() const { return CurrentRevision() != saved; }
+		Id NewId();
+
+		bool AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic);
+		bool AddNode(Id graph, Id id, Node node, NodePosition position, Diagnostic& diagnostic);
+		bool RemoveNode(Id graph, Id node, Diagnostic& diagnostic);
+		bool Connect(Id graph, Id source_pin, Id destination_pin, Diagnostic& diagnostic);
+		bool Disconnect(Id graph, Edge edge, Diagnostic& diagnostic);
+		bool SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic);
+		bool MoveNode(Id graph, Id node, NodePosition position, Diagnostic& diagnostic);
+		bool Undo();
+		bool Redo();
+
+		// Save replaces each file atomically beside its destination. An
+		// interrupted save can leave stale layout records, which Open drops.
+		// An existing document refuses saves over external modifications.
+		bool Save(const std::filesystem::path& destination, Diagnostic& diagnostic);
+
+	private:
+		GraphDocument(GraphRevision revision, std::filesystem::path path);
+		std::shared_ptr<const GraphRevision> CurrentRevision() const { return history[position]; }
+		void Commit(GraphRevision revision);
+		bool GraphEdit(GraphRevision revision, Diagnostic& diagnostic);
+		Id next_id = 0;
+		std::filesystem::path path;
+		std::vector<std::shared_ptr<const GraphRevision>> history;
+		std::size_t position = 0;
+		std::shared_ptr<const GraphRevision> saved;
+		std::optional<std::string> disk_source;
+		std::optional<std::string> disk_layout;
+	};
+}

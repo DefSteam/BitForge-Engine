@@ -1,0 +1,108 @@
+#include "GraphDocument.h"
+#include "Compiler.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+using namespace bitforge::scripting;
+
+namespace
+{
+	void Require(bool condition, std::string_view message)
+	{
+		if (!condition)
+			throw std::runtime_error(std::string(message));
+	}
+
+	struct TemporaryProject
+	{
+		std::filesystem::path path;
+
+		TemporaryProject()
+		{
+			const auto timestamp = std::chrono::steady_clock::now().time_since_epoch().count();
+			path = std::filesystem::temp_directory_path() / ("bitforge-graph-document-" + std::to_string(timestamp));
+			Require(std::filesystem::create_directory(path), "create temporary project");
+		}
+
+		~TemporaryProject()
+		{
+			std::error_code ignored;
+			std::filesystem::remove_all(path, ignored);
+		}
+	};
+}
+
+int main(int argc, char** argv)
+{
+	try
+	{
+		Require(argc == 2, "expected sample source");
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(argv[1], diagnostic);
+		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");
+		auto& document = *loaded;
+		const auto semantic = SemanticFingerprint(document.Current().logic);
+		Require(document.MoveNode(101, 102, {-32, 64}, diagnostic) && document.IsDirty() &&
+			SemanticFingerprint(document.Current().logic) == semantic, "layout drag commits independently");
+		Require(document.SetDefault(101, 104, 106, "7", diagnostic), "edit pin default");
+		Require(!document.Connect(101, 105, 103, diagnostic), "reject reversed wire");
+		Require(document.SetDefault(101, 104, 106, "invalid integer", diagnostic),
+			"authoring can hold an invalid intermediate value");
+		const Source* authored[]{&document.Current().logic};
+		ProgramIR program;
+		CompileError compile_error;
+		Require(!Compile(authored, {}, program, compile_error) && compile_error.location.pin == 106,
+			"manual compilation reports the edited pin");
+		Require(document.Undo(), "undo invalid intermediate edit");
+		Require(document.Undo() && document.Current().logic.graphs.at(101).nodes.at(104).pins.at(106).default_value == "42",
+			"undo preserves graph identities");
+		Require(document.Redo() && document.Current().logic.graphs.at(101).nodes.at(104).pins.at(106).default_value == "7",
+			"redo restores the authored value");
+
+		const Id node_id = document.NewId();
+		const Id in = document.NewId();
+		Require(node_id > 106 && in > node_id, "allocate stable new IDs");
+		Node node{"return", {{in, {PinKind::ExecIn, "in", "", "", {}}}}, {}};
+		Require(document.AddNode(101, node_id, std::move(node), {10, 30}, diagnostic), "add node and position");
+		Require(document.Disconnect(101, {103, 105}, diagnostic) && document.Connect(101, 103, in, diagnostic),
+			"edit execution connections");
+		Require(document.RemoveNode(101, node_id, diagnostic) && document.Current().logic.graphs.at(101).edges.empty() &&
+			!document.Current().layout.nodes.at(101).contains(node_id), "delete associated wires and position");
+		Require(document.Undo() && document.Current().logic.graphs.at(101).edges.size() == 1, "undo restores wires");
+		Require(document.Undo() && document.Connect(101, 103, 105, diagnostic) &&
+			!document.Redo(), "new edits discard old redo history");
+		Require(document.RemoveNode(101, node_id, diagnostic), "remove unused node");
+
+		TemporaryProject project;
+		const auto path = project.path / "Edited.bf";
+		Require(document.Save(path, diagnostic) && !document.IsDirty(), "save logic and layout");
+		Require(document.MoveNode(101, 102, {12, 17}, diagnostic) && document.Undo() && !document.IsDirty(),
+			"undo returns to the saved revision");
+		auto reopened = GraphDocument::Open(path, diagnostic);
+		Require(reopened && reopened->Current().layout.nodes.at(101).at(102).x == -32 &&
+			reopened->Current().logic.graphs.at(101).nodes.at(104).pins.at(106).default_value == "7",
+			"round trip saved graph and layout");
+		const auto past = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+		std::filesystem::last_write_time(path, past);
+		const auto write_time = std::filesystem::last_write_time(path);
+		Require(document.MoveNode(101, 102, {400, 300}, diagnostic) && document.Save(path, diagnostic) &&
+			std::filesystem::last_write_time(path) == write_time, "layout-only save preserves the logic file");
+		{
+			std::ofstream external(path, std::ios::app);
+			external << "meta \"external\" \"edit\"\n";
+		}
+		Require(!document.Save(path, diagnostic) && diagnostic.message.find("changed on disk") != std::string::npos,
+			"protect external edits from a stale editor save");
+		reopened = GraphDocument::Open(path, diagnostic);
+		Require(reopened && reopened->Current().logic.metadata.at("external") == "edit", "external edit preserved");
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+}

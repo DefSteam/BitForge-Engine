@@ -182,6 +182,11 @@ namespace
 		Require(stale.fault == Fault::Native && stale.location.node == 304 &&
 			runtime.ReadFloat(replacement, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 1.0f,
 			"stale receiver cannot mutate replacement");
+
+		boost.graphs.at(301).nodes.at(307).pins[309] = {PinKind::DataIn, "value", "i32", "1", {}};
+		Require(!Compile(inputs, signatures, ir, error) && error.location.node == 302 &&
+			error.message == "actor lifecycle events require a void signature without parameters",
+			"event signature validation");
 	}
 }
 

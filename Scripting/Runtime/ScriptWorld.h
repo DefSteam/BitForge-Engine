@@ -1,0 +1,45 @@
+#pragma once
+
+#include "Execution.h"
+#include "wiGameplay.h"
+
+#include <memory>
+
+namespace bitforge::scripting
+{
+	class ScriptWorld
+	{
+	public:
+		ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry);
+		~ScriptWorld();
+		ScriptWorld(const ScriptWorld&) = delete;
+		ScriptWorld& operator=(const ScriptWorld&) = delete;
+
+		// Start snapshots bindings from the scene before any lifecycle callback.
+		// Runtime edits to attachments take effect at the next start. Engine
+		// and backend owners must outlive the running world.
+		bool Start(LifecycleBackend backend);
+		bool Update(float delta_seconds);
+		void Stop();
+		bool Running() const noexcept { return running; }
+		const RunResult& FaultResult() const noexcept { return failure; }
+
+	private:
+		struct Entry
+		{
+			wi::gameplay::ObjectHandle actor;
+			wi::gameplay::ActorScriptComponent script;
+		};
+
+		bool Run(wi::gameplay::ObjectHandle actor, Id asset, Id graph);
+
+		wi::scene::Scene& scene;
+		const wi::gameplay::TypeRegistry& registry;
+		std::unique_ptr<wi::gameplay::ObjectRuntime> objects;
+		LifecycleBackend backend;
+		std::vector<Entry> entries;
+		std::size_t started = 0;
+		bool running = false;
+		RunResult failure;
+	};
+}

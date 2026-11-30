@@ -68,8 +68,13 @@ add_library(BitForgeNativeDemoCode STATIC EXCLUDE_FROM_ALL "${bitforge_sample_ge
 target_include_directories(BitForgeNativeDemoCode PUBLIC Runtime "${bitforge_sample_generated}")
 bitforge_enable_exceptions(BitForgeNativeDemoCode)
 
+add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL Runtime/ScriptWorld.cpp)
+target_include_directories(BitForgeScriptWorld PUBLIC Runtime)
+target_link_libraries(BitForgeScriptWorld PUBLIC WickedEngine)
+bitforge_enable_exceptions(BitForgeScriptWorld)
+
 add_executable(BitForgeNativeDemo EXCLUDE_FROM_ALL "${bitforge_sample_dir}/NativeGame.cpp")
-target_link_libraries(BitForgeNativeDemo PRIVATE BitForgeNativeDemoCode WickedEngine)
+target_link_libraries(BitForgeNativeDemo PRIVATE BitForgeNativeDemoCode BitForgeScriptWorld)
 bitforge_enable_exceptions(BitForgeNativeDemo)
 
 if(WICKED_TESTS)
@@ -113,10 +118,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 
     if(WICKED_TESTS)
         add_executable(BitForgeScriptDebugTest Tests/DebugSessionTest.cpp)
-        target_link_libraries(BitForgeScriptDebugTest PRIVATE BitForgeScriptDebug WickedEngine)
+        target_link_libraries(BitForgeScriptDebugTest PRIVATE BitForgeScriptDebug BitForgeScriptWorld)
         bitforge_enable_exceptions(BitForgeScriptDebugTest)
         add_test(NAME BitForgeScriptDebugTest COMMAND BitForgeScriptDebugTest
             "${bitforge_sample_dir}" "${CMAKE_CXX_COMPILER}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Runtime" "${CMAKE_CURRENT_SOURCE_DIR}/HotReload")
     endif()
+endif()
+
+add_library(BitForgeGraphDocument STATIC EXCLUDE_FROM_ALL GraphEditor/GraphDocument.cpp)
+target_include_directories(BitForgeGraphDocument PUBLIC GraphEditor)
+target_link_libraries(BitForgeGraphDocument PUBLIC BitForgeScriptSource)
+bitforge_enable_exceptions(BitForgeGraphDocument)
+
+if(WICKED_TESTS)
+    add_executable(BitForgeGraphDocumentTest Tests/GraphDocumentTest.cpp)
+    target_link_libraries(BitForgeGraphDocumentTest PRIVATE BitForgeGraphDocument BitForgeScriptCompiler)
+    bitforge_enable_exceptions(BitForgeGraphDocumentTest)
+    add_test(NAME BitForgeGraphDocumentTest COMMAND BitForgeGraphDocumentTest
+        "${bitforge_sample_dir}/Source/Answer.bf")
 endif()

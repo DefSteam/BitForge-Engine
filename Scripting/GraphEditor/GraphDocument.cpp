@@ -1,0 +1,371 @@
+#include "GraphDocument.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <fstream>
+#include <sstream>
+#include <utility>
+
+namespace bitforge::scripting
+{
+	namespace
+	{
+		bool Fail(Diagnostic& diagnostic, std::string message)
+		{
+			diagnostic = {0, std::move(message)};
+			return false;
+		}
+
+		bool ReadFile(const std::filesystem::path& file, std::optional<std::string>& content, Diagnostic& diagnostic)
+		{
+			content.reset();
+			std::error_code error;
+			const auto status = std::filesystem::symlink_status(file, error);
+			if (status.type() == std::filesystem::file_type::not_found)
+				return true;
+			if (error)
+				return Fail(diagnostic, "could not check " + file.string() + ": " + error.message());
+			if (!std::filesystem::is_regular_file(status))
+				return Fail(diagnostic, "expected a regular graph file: " + file.string());
+			std::ifstream input(file, std::ios::binary);
+			if (!input)
+				return Fail(diagnostic, "could not open " + file.string());
+			std::string text;
+			char buffer[4096];
+			while (input.read(buffer, sizeof(buffer)) || input.gcount())
+			{
+				text.append(buffer, static_cast<std::size_t>(input.gcount()));
+				if (text.size() > MaxSourceBytes)
+					return Fail(diagnostic, "graph file exceeds 32 MiB: " + file.string());
+			}
+			if (input.bad() || !input.eof())
+				return Fail(diagnostic, "could not read " + file.string());
+			content = std::move(text);
+			return true;
+		}
+
+		struct TemporaryFiles
+		{
+			std::filesystem::path directory;
+
+			~TemporaryFiles()
+			{
+				if (!directory.empty())
+				{
+					std::error_code ignored;
+					std::filesystem::remove_all(directory, ignored);
+				}
+			}
+
+			bool Create(const std::filesystem::path& parent, Diagnostic& diagnostic)
+			{
+				static std::atomic<unsigned> serial{0};
+				const auto time = std::chrono::steady_clock::now().time_since_epoch().count();
+				for (int attempt = 0; attempt < 32; ++attempt)
+				{
+					auto candidate = parent / (".bitforge-save-" + std::to_string(time) +
+						"-" + std::to_string(serial.fetch_add(1, std::memory_order_relaxed)));
+					std::error_code error;
+					if (std::filesystem::create_directory(candidate, error))
+					{
+						directory = std::move(candidate);
+						return true;
+					}
+					if (error && error != std::errc::file_exists)
+						return Fail(diagnostic, "could not stage graph save: " + error.message());
+				}
+				return Fail(diagnostic, "could not reserve a graph save workspace");
+			}
+		};
+
+		bool WriteFile(const std::filesystem::path& path, const std::string& data, Diagnostic& diagnostic)
+		{
+			std::ofstream file(path, std::ios::binary);
+			file.write(data.data(), static_cast<std::streamsize>(data.size()));
+			file.close();
+			return file.good() || Fail(diagnostic, "could not write graph save data");
+		}
+
+		bool Replace(const std::filesystem::path& temporary, const std::filesystem::path& destination,
+			Diagnostic& diagnostic)
+		{
+			std::error_code error;
+			std::filesystem::rename(temporary, destination, error);
+			return !error || Fail(diagnostic, "could not replace " + destination.string() + ": " + error.message());
+		}
+
+		std::filesystem::path LayoutPath(std::filesystem::path logic)
+		{
+			return logic.replace_extension(".bflayout");
+		}
+
+		Id LastId(const Source& source)
+		{
+			Id last = source.id;
+			for (const auto& [id, member] : source.members)
+				last = std::max(last, id);
+			for (const auto& [id, graph] : source.graphs)
+			{
+				last = std::max(last, id);
+				for (const auto& [node_id, node] : graph.nodes)
+				{
+					last = std::max(last, node_id);
+					for (const auto& [pin_id, pin] : node.pins)
+						last = std::max(last, pin_id);
+				}
+			}
+			return last;
+		}
+
+		std::string CanonicalLogic(const Source& source)
+		{
+			std::ostringstream output;
+			WriteSource(output, source);
+			return std::move(output).str();
+		}
+	}
+
+	GraphDocument::GraphDocument(GraphRevision revision, std::filesystem::path path)
+		: next_id(LastId(revision.logic) + 1), path(std::move(path))
+	{
+		history.push_back(std::make_shared<const GraphRevision>(std::move(revision)));
+	}
+
+	std::optional<GraphDocument> GraphDocument::Open(const std::filesystem::path& path, Diagnostic& diagnostic)
+	{
+		diagnostic = {};
+		if (path.extension() != ".bf")
+		{
+			Fail(diagnostic, "graph path must end in .bf");
+			return std::nullopt;
+		}
+		std::optional<std::string> logic_data;
+		std::optional<std::string> layout_data;
+		if (!ReadFile(path, logic_data, diagnostic) || !ReadFile(LayoutPath(path), layout_data, diagnostic))
+			return std::nullopt;
+		if (!logic_data)
+		{
+			Fail(diagnostic, "graph source file does not exist");
+			return std::nullopt;
+		}
+		GraphRevision revision;
+		std::istringstream logic(*logic_data);
+		if (!ReadSource(logic, revision.logic, diagnostic))
+			return std::nullopt;
+		revision.layout.source = revision.logic.id;
+		if (layout_data)
+		{
+			std::istringstream layout(*layout_data);
+			if (!ReadLayout(layout, revision.layout, diagnostic))
+				return std::nullopt;
+			if (revision.layout.source != revision.logic.id)
+			{
+				Fail(diagnostic, "layout belongs to a different asset");
+				return std::nullopt;
+			}
+			// Layout metadata can lag independently when the graph has been
+			// edited outside the workspace or between file replacements.
+			std::erase_if(revision.layout.nodes, [&](const auto& item)
+			{
+				return !revision.logic.graphs.contains(item.first);
+			});
+			for (auto& [id, nodes] : revision.layout.nodes)
+			{
+				const auto& graph = revision.logic.graphs.at(id);
+				std::erase_if(nodes, [&](const auto& item) { return !graph.nodes.contains(item.first); });
+			}
+		}
+		GraphDocument document(std::move(revision), path);
+		document.saved = document.CurrentRevision();
+		document.disk_source = std::move(logic_data);
+		document.disk_layout = std::move(layout_data);
+		return document;
+	}
+
+	std::optional<GraphDocument> GraphDocument::Create(Source source, Diagnostic& diagnostic)
+	{
+		Source validated;
+		std::istringstream input(CanonicalLogic(source));
+		if (!ReadSource(input, validated, diagnostic))
+			return std::nullopt;
+		const Id id = validated.id;
+		return GraphDocument({std::move(validated), {id, {}}}, {});
+	}
+
+	Id GraphDocument::NewId()
+	{
+		return next_id == 0 ? 0 : next_id++;
+	}
+
+	void GraphDocument::Commit(GraphRevision revision)
+	{
+		constexpr std::size_t history_limit = 32;
+		const Id highest = LastId(revision.logic);
+		if (next_id && highest >= next_id)
+			next_id = highest + 1;
+		auto snapshot = std::make_shared<const GraphRevision>(std::move(revision));
+		history.resize(position + 1);
+		history.push_back(std::move(snapshot));
+		if (history.size() > history_limit)
+			history.erase(history.begin());
+		position = history.size() - 1;
+	}
+
+	bool GraphDocument::GraphEdit(GraphRevision revision, Diagnostic& diagnostic)
+	{
+		std::istringstream output(CanonicalLogic(revision.logic));
+		if (!ReadSource(output, revision.logic, diagnostic))
+			return false;
+		Commit(std::move(revision));
+		return true;
+	}
+
+	bool GraphDocument::AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		if (!revision.logic.graphs.emplace(id, Graph{kind, std::move(name), {}, {}, {}}).second)
+			return Fail(diagnostic, "graph ID already exists");
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::AddNode(Id graph, Id id, Node node, NodePosition location, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end() || !parent->second.nodes.emplace(id, std::move(node)).second)
+			return Fail(diagnostic, "unknown graph or duplicate node ID");
+		revision.layout.nodes[graph][id] = location;
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::RemoveNode(Id graph, Id node, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		auto removed = parent->second.nodes.extract(node);
+		if (removed.empty())
+			return Fail(diagnostic, "unknown node");
+		const auto& pins = removed.mapped().pins;
+		std::erase_if(parent->second.edges, [&pins](Edge edge)
+		{
+			return pins.contains(edge.source) || pins.contains(edge.destination);
+		});
+		revision.layout.nodes[graph].erase(node);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::Connect(Id graph, Id source_pin, Id destination_pin, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		parent->second.edges.push_back({source_pin, destination_pin});
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::Disconnect(Id graph, Edge edge, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end() || std::erase(parent->second.edges, edge) == 0)
+			return Fail(diagnostic, "unknown wire");
+		diagnostic = {};
+		Commit(std::move(revision));
+		return true;
+	}
+
+	bool GraphDocument::SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		const auto item = parent->second.nodes.find(node);
+		if (item == parent->second.nodes.end())
+			return Fail(diagnostic, "unknown node");
+		const auto port = item->second.pins.find(pin);
+		if (port == item->second.pins.end() || port->second.kind != PinKind::DataIn)
+			return Fail(diagnostic, "expected a data input");
+		port->second.default_value = std::move(value);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::MoveNode(Id graph, Id node, NodePosition location, Diagnostic& diagnostic)
+	{
+		const auto parent = Current().logic.graphs.find(graph);
+		if (parent == Current().logic.graphs.end() || !parent->second.nodes.contains(node))
+			return Fail(diagnostic, "unknown node");
+		auto revision = Current();
+		revision.layout.nodes[graph][node] = location;
+		diagnostic = {};
+		Commit(std::move(revision));
+		return true;
+	}
+
+	bool GraphDocument::Undo()
+	{
+		if (position == 0)
+			return false;
+		--position;
+		return true;
+	}
+
+	bool GraphDocument::Redo()
+	{
+		if (position + 1 == history.size())
+			return false;
+		++position;
+		return true;
+	}
+
+	bool GraphDocument::Save(const std::filesystem::path& destination, Diagnostic& diagnostic)
+	{
+		diagnostic = {};
+		if (destination.extension() != ".bf")
+			return Fail(diagnostic, "graph path must end in .bf");
+		const auto layout_path = LayoutPath(destination);
+		std::optional<std::string> existing_source;
+		std::optional<std::string> existing_layout;
+		if (!ReadFile(destination, existing_source, diagnostic) ||
+			!ReadFile(layout_path, existing_layout, diagnostic))
+			return false;
+		if (destination == path)
+		{
+			if (existing_source != disk_source || existing_layout != disk_layout)
+				return Fail(diagnostic, "graph source or layout changed on disk");
+		}
+		else if (existing_source || existing_layout)
+			return Fail(diagnostic, "save destination already exists");
+
+		auto logic = CanonicalLogic(Current().logic);
+		std::ostringstream positions;
+		WriteLayout(positions, Current().layout);
+		auto layout = std::move(positions).str();
+		const bool write_source = existing_source != logic;
+		const bool write_layout = existing_layout != layout;
+		TemporaryFiles temp;
+		if (write_source || write_layout)
+		{
+			const auto parent = destination.has_parent_path() ? destination.parent_path() : std::filesystem::path(".");
+			if (!temp.Create(parent, diagnostic) ||
+				(write_source && !WriteFile(temp.directory / "source", logic, diagnostic)) ||
+				(write_layout && !WriteFile(temp.directory / "layout", layout, diagnostic)))
+				return false;
+			if (write_source && !Replace(temp.directory / "source", destination, diagnostic))
+				return false;
+		}
+
+		path = destination;
+		disk_source = std::move(logic);
+		disk_layout = std::move(existing_layout);
+		if (write_layout && !Replace(temp.directory / "layout", layout_path, diagnostic))
+			return false;
+		disk_layout = std::move(layout);
+		saved = CurrentRevision();
+		return true;
+	}
+}

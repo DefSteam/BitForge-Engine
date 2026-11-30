@@ -1,6 +1,6 @@
 bitforge-source 2
 asset 300 class "Speed Boost"
-graph 301 function "BoostActor"
+graph 301 event "BoostActor"
   node 302 "entry"
     pin 303 exec-out "then" "" ""
     endpin

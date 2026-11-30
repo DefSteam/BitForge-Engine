@@ -28,6 +28,7 @@ namespace bitforge::scripting
 		bool WaitingForNative() const;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
+		LifecycleBackend Lifecycle() noexcept;
 
 		// Called by the play-session host for configured lifecycle entries.
 		// Native/VM calls inside the invocation share the captured target table.

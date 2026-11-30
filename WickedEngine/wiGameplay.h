@@ -52,6 +52,18 @@ namespace wi::gameplay
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
 	};
 
+	// Persistent references to source assets and graph entries. Runtime
+	// handles and compiled code are owned by the active play world.
+	struct ActorScriptComponent
+	{
+		uint64_t asset = 0;
+		uint64_t start = 0;
+		uint64_t update = 0;
+		uint64_t stop = 0;
+
+		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
+	};
+
 	enum class PropertyType
 	{
 		Float,
@@ -122,6 +134,9 @@ namespace wi::gameplay
 		ObjectRuntime& operator=(const ObjectRuntime&) = delete;
 
 		ObjectHandle CreateActor(TypeId type, const std::string& name);
+		// Register an actor already present in the scene, such as after loading
+		// its components from an archive. Tracking does not transfer ownership.
+		ObjectHandle TrackActor(wi::ecs::Entity entity);
 		bool DestroyActor(ObjectHandle handle);
 		wi::ecs::Entity Resolve(ObjectHandle handle) const;
 		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
@@ -149,6 +164,7 @@ namespace wi::gameplay
 		uint64_t runtime_id = 0;
 		std::vector<Slot> slots;
 		std::vector<uint32_t> free_slots;
+		std::unordered_map<wi::ecs::Entity, uint32_t> tracked_entities;
 		bool started = false;
 
 		bool Matches(ObjectHandle handle) const;
