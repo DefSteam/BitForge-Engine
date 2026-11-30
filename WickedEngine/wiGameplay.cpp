@@ -1,0 +1,379 @@
+#include "wiGameplay.h"
+
+#include "wiScene.h"
+
+#include <atomic>
+#include <cmath>
+#include <limits>
+
+namespace wi::gameplay
+{
+	void ActorComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
+	{
+		if (archive.IsReadMode())
+		{
+			archive >> type_id;
+			archive >> move_speed;
+		}
+		else
+		{
+			archive << type_id;
+			archive << move_speed;
+		}
+	}
+
+	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
+	{
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr)
+			return false;
+		return types.emplace(descriptor.id, std::move(descriptor)).second;
+	}
+
+	bool TypeRegistry::RegisterProperty(TypeId type, PropertyDescriptor descriptor)
+	{
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.read_float == nullptr || descriptor.write_float == nullptr)
+			return false;
+
+		auto it = types.find(type);
+		if (it == types.end())
+			return false;
+
+		for (const auto& property : it->second.properties)
+		{
+			if (property.id == descriptor.id || property.name == descriptor.name)
+				return false;
+		}
+		it->second.properties.push_back(std::move(descriptor));
+		return true;
+	}
+
+	bool TypeRegistry::RegisterFunction(TypeId type, FunctionDescriptor descriptor)
+	{
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.invoke == nullptr)
+			return false;
+
+		auto it = types.find(type);
+		if (it == types.end())
+			return false;
+
+		for (const auto& function : it->second.functions)
+		{
+			if (function.id == descriptor.id || function.name == descriptor.name)
+				return false;
+		}
+		it->second.functions.push_back(std::move(descriptor));
+		return true;
+	}
+
+	bool TypeRegistry::Freeze()
+	{
+		if (frozen)
+			return false;
+		frozen = true;
+		return true;
+	}
+
+	const TypeDescriptor* TypeRegistry::FindType(TypeId type) const
+	{
+		auto it = types.find(type);
+		return it == types.end() ? nullptr : &it->second;
+	}
+
+	const PropertyDescriptor* TypeRegistry::FindProperty(TypeId type, MemberId property) const
+	{
+		const TypeDescriptor* descriptor = FindType(type);
+		if (descriptor == nullptr)
+			return nullptr;
+		for (const PropertyDescriptor& candidate : descriptor->properties)
+		{
+			if (candidate.id == property)
+				return &candidate;
+		}
+		return nullptr;
+	}
+
+	const FunctionDescriptor* TypeRegistry::FindFunction(TypeId type, MemberId function) const
+	{
+		const TypeDescriptor* descriptor = FindType(type);
+		if (descriptor == nullptr)
+			return nullptr;
+		for (const FunctionDescriptor& candidate : descriptor->functions)
+		{
+			if (candidate.id == function)
+				return &candidate;
+		}
+		return nullptr;
+	}
+
+	ObjectRuntime::ObjectRuntime(wi::scene::Scene& scene_in, const TypeRegistry& registry_in)
+		: scene(&scene_in), registry(&registry_in)
+	{
+		static std::atomic<uint64_t> next_runtime_id{ 1 };
+		if (registry_in.IsFrozen())
+		{
+			runtime_id = next_runtime_id.fetch_add(1, std::memory_order_relaxed);
+			if (runtime_id == 0)
+				runtime_id = next_runtime_id.fetch_add(1, std::memory_order_relaxed);
+		}
+	}
+
+	ObjectRuntime::~ObjectRuntime()
+	{
+		Stop();
+	}
+
+	bool ObjectRuntime::Matches(ObjectHandle handle) const
+	{
+		return handle.IsValid() && handle.runtime == runtime_id && handle.index < slots.size()
+			&& slots[handle.index].active && slots[handle.index].generation == handle.generation;
+	}
+
+	wi::ecs::Entity ObjectRuntime::Resolve(ObjectHandle handle) const
+	{
+		if (!Matches(handle) || scene == nullptr)
+			return wi::ecs::INVALID_ENTITY;
+
+		const Slot& slot = slots[handle.index];
+		const ActorComponent* component = scene->gameplay_actors.GetComponent(slot.entity);
+		if (component == nullptr || component->type_id != slot.type)
+			return wi::ecs::INVALID_ENTITY;
+		return slot.entity;
+	}
+
+	ObjectHandle ObjectRuntime::CreateActor(TypeId type, const std::string& name)
+	{
+		if (scene == nullptr || registry == nullptr || runtime_id == 0)
+			return {};
+		const TypeDescriptor* descriptor = registry->FindType(type);
+		if (descriptor == nullptr)
+			return {};
+
+		uint32_t index;
+		if (free_slots.empty())
+		{
+			if (slots.size() >= std::numeric_limits<uint32_t>::max())
+				return {};
+			index = static_cast<uint32_t>(slots.size());
+			slots.emplace_back();
+		}
+		else
+		{
+			index = free_slots.back();
+			free_slots.pop_back();
+		}
+
+		const wi::ecs::Entity entity = scene->Entity_CreateTransform(name);
+		ActorComponent& component = scene->gameplay_actors.Create(entity);
+		component.type_id = type;
+
+		Slot& slot = slots[index];
+		slot.entity = entity;
+		slot.type = type;
+		slot.active = true;
+		slot.started = false;
+		const ObjectHandle handle{ index, slot.generation, runtime_id };
+
+		if (started)
+		{
+			if (descriptor->lifecycle.start != nullptr)
+				descriptor->lifecycle.start(*scene, entity);
+			slots[index].started = true;
+		}
+		return handle;
+	}
+
+	void ObjectRuntime::Invalidate(uint32_t index)
+	{
+		Slot& slot = slots[index];
+		slot.entity = wi::ecs::INVALID_ENTITY;
+		slot.type = 0;
+		slot.active = false;
+		slot.started = false;
+		++slot.generation;
+		if (slot.generation == 0)
+			++slot.generation;
+		free_slots.push_back(index);
+	}
+
+	bool ObjectRuntime::DestroyActor(ObjectHandle handle)
+	{
+		if (!Matches(handle))
+			return false;
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+		{
+			Invalidate(handle.index);
+			return false;
+		}
+
+		Slot& slot = slots[handle.index];
+		const TypeDescriptor* descriptor = registry->FindType(slot.type);
+		if (slot.started && descriptor != nullptr && descriptor->lifecycle.stop != nullptr)
+			descriptor->lifecycle.stop(*scene, entity);
+
+		scene->Entity_Remove(entity);
+		Invalidate(handle.index);
+		return true;
+	}
+
+	bool ObjectRuntime::ReadFloat(ObjectHandle handle, MemberId property, float& value) const
+	{
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
+		const TypeDescriptor* type = registry->FindType(actor->type_id);
+		if (descriptor == nullptr || type == nullptr)
+			return false;
+		void* component = type->get_component(*scene, entity);
+		return component != nullptr && descriptor->read_float(component, value);
+	}
+
+	bool ObjectRuntime::WriteFloat(ObjectHandle handle, MemberId property, float value)
+	{
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
+		const TypeDescriptor* type = registry->FindType(actor->type_id);
+		if (descriptor == nullptr || type == nullptr)
+			return false;
+		void* component = type->get_component(*scene, entity);
+		return component != nullptr && descriptor->write_float(component, value);
+	}
+
+	bool ObjectRuntime::Invoke(ObjectHandle handle, MemberId function)
+	{
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		const FunctionDescriptor* descriptor = registry->FindFunction(actor->type_id, function);
+		return descriptor != nullptr && descriptor->invoke(*scene, entity);
+	}
+
+	void ObjectRuntime::Start()
+	{
+		if (started || scene == nullptr || registry == nullptr || runtime_id == 0)
+			return;
+		started = true;
+		const size_t count = slots.size();
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			Slot& slot = slots[i];
+			if (!slot.active || slot.started)
+				continue;
+			const wi::ecs::Entity entity = Resolve({ i, slot.generation, runtime_id });
+			if (entity == wi::ecs::INVALID_ENTITY)
+			{
+				Invalidate(i);
+				continue;
+			}
+			const TypeDescriptor* descriptor = registry->FindType(slot.type);
+			if (descriptor != nullptr && descriptor->lifecycle.start != nullptr)
+				descriptor->lifecycle.start(*scene, entity);
+			slots[i].started = true;
+		}
+	}
+
+	void ObjectRuntime::Update(float dt)
+	{
+		if (!started || scene == nullptr || registry == nullptr)
+			return;
+		const size_t count = slots.size();
+		for (size_t i = 0; i < count; ++i)
+		{
+			Slot& slot = slots[i];
+			if (!slot.active || !slot.started)
+				continue;
+			const uint32_t generation = slot.generation;
+			const wi::ecs::Entity entity = Resolve({ static_cast<uint32_t>(i), generation, runtime_id });
+			if (entity == wi::ecs::INVALID_ENTITY)
+			{
+				Invalidate(static_cast<uint32_t>(i));
+				continue;
+			}
+			const TypeDescriptor* descriptor = registry->FindType(slot.type);
+			if (descriptor != nullptr && descriptor->lifecycle.update != nullptr)
+				descriptor->lifecycle.update(*scene, entity, dt);
+		}
+	}
+
+	void ObjectRuntime::Stop()
+	{
+		if (!started || scene == nullptr || registry == nullptr)
+			return;
+		started = false;
+		for (uint32_t i = 0; i < slots.size(); ++i)
+		{
+			Slot& slot = slots[i];
+			if (!slot.active || !slot.started)
+				continue;
+			const wi::ecs::Entity entity = Resolve({ i, slot.generation, runtime_id });
+			const TypeDescriptor* descriptor = registry->FindType(slot.type);
+			slot.started = false;
+			if (entity != wi::ecs::INVALID_ENTITY && descriptor != nullptr && descriptor->lifecycle.stop != nullptr)
+				descriptor->lifecycle.stop(*scene, entity);
+		}
+	}
+
+	namespace
+	{
+		void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity)
+		{
+			return scene.gameplay_actors.GetComponent(entity);
+		}
+
+		bool ReadMoveSpeed(void* component, float& value)
+		{
+			value = static_cast<ActorComponent*>(component)->move_speed;
+			return true;
+		}
+
+		bool WriteMoveSpeed(void* component, float value)
+		{
+			if (!std::isfinite(value))
+				return false;
+			static_cast<ActorComponent*>(component)->move_speed = value;
+			return true;
+		}
+
+		bool BoostMoveSpeed(wi::scene::Scene& scene, wi::ecs::Entity entity)
+		{
+			ActorComponent* component = scene.gameplay_actors.GetComponent(entity);
+			if (component == nullptr || !std::isfinite(component->move_speed))
+				return false;
+			const float boosted_speed = component->move_speed + 1.0f;
+			if (!std::isfinite(boosted_speed))
+				return false;
+			component->move_speed = boosted_speed;
+			return true;
+		}
+	}
+
+	bool RegisterExampleActorType(TypeRegistry& registry)
+	{
+		TypeDescriptor actor;
+		actor.id = ACTOR_COMPONENT_TYPE;
+		actor.name = "bitforge.gameplay.ActorComponent";
+		actor.get_component = GetActorComponent;
+		if (!registry.RegisterType(std::move(actor)))
+			return false;
+
+		PropertyDescriptor speed;
+		speed.id = ACTOR_MOVE_SPEED_PROPERTY;
+		speed.name = "move_speed";
+		speed.read_float = ReadMoveSpeed;
+		speed.write_float = WriteMoveSpeed;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(speed)))
+			return false;
+
+		FunctionDescriptor boost;
+		boost.id = ACTOR_BOOST_SPEED_FUNCTION;
+		boost.name = "BoostSpeed";
+		boost.invoke = BoostMoveSpeed;
+		return registry.RegisterFunction(ACTOR_COMPONENT_TYPE, std::move(boost));
+	}
+}

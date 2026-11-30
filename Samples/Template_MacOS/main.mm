@@ -23,7 +23,7 @@ int main( int argc, char* argv[] )
 																  NSWindowStyleMaskResizable)
 														 backing:NSBackingStoreBuffered
 														   defer:NO];
-		[window setTitle:@"Wicked Engine Mac OS Template"];
+		[window setTitle:@"BitForge Engine Mac OS Template"];
 		[window center];
 		[window makeKeyAndOrderFront:nil];
 		

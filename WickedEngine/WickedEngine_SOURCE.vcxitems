@@ -481,6 +481,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)wiRenderer.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)wiRenderer_BindLua.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)wiResourceManager.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)wiGameplay.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)wiScene.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)wiScene_BindLua.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)wiScene_Decl.h" />
@@ -852,6 +853,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)wiRenderer.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)wiRenderer_BindLua.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)wiResourceManager.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)wiGameplay.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)wiScene.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)wiScene_BindLua.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)wiScene_Serializers.cpp" />

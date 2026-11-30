@@ -146,6 +146,8 @@
 		1E50AEA22FCEFF2E000EE545 /* wiAudio_BindLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7A672EE1DFE300210D41 /* wiAudio_BindLua.cpp */; };
 		1E50AEA32FCEFF2E000EE545 /* wiRenderPath2D.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7AC92EE1DFE300210D41 /* wiRenderPath2D.cpp */; };
 		1E50AEA42FCEFF2E000EE545 /* wiRenderPath3D_BindLua.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7ACF2EE1DFE300210D41 /* wiRenderPath3D_BindLua.cpp */; };
+		BF0000000000000000000001 /* wiGameplay.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000003 /* wiGameplay.cpp */; };
+		BF0000000000000000000002 /* wiGameplay.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000003 /* wiGameplay.cpp */; };
 		1E50AEA52FCEFF2E000EE545 /* wiScene.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7AD52EE1DFE300210D41 /* wiScene.cpp */; };
 		1E50AEA62FCEFF2E000EE545 /* wiFFTGenerator.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7A7B2EE1DFE300210D41 /* wiFFTGenerator.cpp */; };
 		1E50AEA72FCEFF2E000EE545 /* wiGUI.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 1EDA7A862EE1DFE300210D41 /* wiGUI.cpp */; };
@@ -865,6 +867,8 @@
 		1EDA7AD12EE1DFE300210D41 /* wiRenderPath3D_PathTracing.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wiRenderPath3D_PathTracing.cpp; sourceTree = "<group>"; };
 		1EDA7AD22EE1DFE300210D41 /* wiResourceManager.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = wiResourceManager.h; sourceTree = "<group>"; };
 		1EDA7AD32EE1DFE300210D41 /* wiResourceManager.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wiResourceManager.cpp; sourceTree = "<group>"; };
+		BF0000000000000000000004 /* wiGameplay.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = wiGameplay.h; sourceTree = "<group>"; };
+		BF0000000000000000000003 /* wiGameplay.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wiGameplay.cpp; sourceTree = "<group>"; };
 		1EDA7AD42EE1DFE300210D41 /* wiScene.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = wiScene.h; sourceTree = "<group>"; };
 		1EDA7AD52EE1DFE300210D41 /* wiScene.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = wiScene.cpp; sourceTree = "<group>"; };
 		1EDA7AD62EE1DFE300210D41 /* wiScene_BindLua.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = wiScene_BindLua.h; sourceTree = "<group>"; };
@@ -1814,6 +1818,8 @@
 				1EDA7AD12EE1DFE300210D41 /* wiRenderPath3D_PathTracing.cpp */,
 				1EDA7AD22EE1DFE300210D41 /* wiResourceManager.h */,
 				1EDA7AD32EE1DFE300210D41 /* wiResourceManager.cpp */,
+				BF0000000000000000000004 /* wiGameplay.h */,
+				BF0000000000000000000003 /* wiGameplay.cpp */,
 				1EDA7AD42EE1DFE300210D41 /* wiScene.h */,
 				1EDA7AD52EE1DFE300210D41 /* wiScene.cpp */,
 				1EDA7AD62EE1DFE300210D41 /* wiScene_BindLua.h */,
@@ -2318,6 +2324,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BF0000000000000000000001 /* wiGameplay.cpp in Sources */,
 				1E50AD9D2FCEFF2E000EE545 /* wiPhysics_Jolt.cpp in Sources */,
 				1E50AD9E2FCEFF2E000EE545 /* wiArchive.cpp in Sources */,
 				1E50AD9F2FCEFF2E000EE545 /* wiNetwork_Linux.cpp in Sources */,
@@ -2587,6 +2594,7 @@
 				1EDA7B3B2EE1DFE300210D41 /* wiScene_Serializers.cpp in Sources */,
 				1EDA7B3C2EE1DFE300210D41 /* wiArguments.cpp in Sources */,
 				1EDA7B3D2EE1DFE300210D41 /* wiShaderCompiler.cpp in Sources */,
+				BF0000000000000000000002 /* wiGameplay.cpp in Sources */,
 				1EDA7B3E2EE1DFE300210D41 /* wiRenderPath3D_PathTracing.cpp in Sources */,
 				1EDA7B3F2EE1DFE300210D41 /* wiVideo.cpp in Sources */,
 				1EDA7B402EE1DFE300210D41 /* wiResourceManager.cpp in Sources */,

@@ -6,6 +6,7 @@ file(GLOB SOURCE_FILES CONFIGURE_DEPENDS "*.cpp" "*.h")
 set(LIB_DXCOMPILER "dxcompiler.dll")
 
 add_executable(${PROJECT_NAME} ${SOURCE_FILES})
+bitforge_disable_exceptions(${PROJECT_NAME})
 
 set_property(TARGET ${PROJECT_NAME} PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 

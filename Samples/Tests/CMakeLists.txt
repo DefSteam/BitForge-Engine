@@ -12,6 +12,7 @@ if (WIN32)
 	)
 
 	add_executable(Tests WIN32 ${SOURCE_FILES})
+    bitforge_disable_exceptions(Tests)
 
 	target_link_libraries(Tests PUBLIC
 		WickedEngine_Windows
@@ -24,6 +25,7 @@ else()
 	)
 
 	add_executable(Tests ${SOURCE_FILES})
+    bitforge_disable_exceptions(Tests)
 
 	target_link_libraries(Tests PUBLIC
 		WickedEngine
@@ -44,9 +46,16 @@ target_precompile_headers(Tests PRIVATE stdafx.h)
 add_executable(CustomShaderLifecycleTest
 	CustomShaderLifecycleTest.cpp
 )
+bitforge_disable_exceptions(CustomShaderLifecycleTest)
 target_link_libraries(CustomShaderLifecycleTest PRIVATE WickedEngine)
 add_test(NAME CustomShaderLifecycleTest COMMAND CustomShaderLifecycleTest)
 set_target_properties(CustomShaderLifecycleTest PROPERTIES FOLDER "Tests")
+
+add_executable(GameplayFoundationTest GameplayFoundationTest.cpp)
+target_link_libraries(GameplayFoundationTest PRIVATE WickedEngine)
+bitforge_disable_exceptions(GameplayFoundationTest)
+add_test(NAME GameplayFoundationTest COMMAND GameplayFoundationTest)
+set_target_properties(GameplayFoundationTest PROPERTIES FOLDER "Tests")
 
 
 if (MSVC)

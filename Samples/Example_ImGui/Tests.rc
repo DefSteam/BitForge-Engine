@@ -73,11 +73,11 @@ END
 
 IDD_ABOUTBOX DIALOGEX 0, 0, 170, 62
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "About WickedEngineTests"
+CAPTION "About BitForge Engine ImGui Example"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     ICON            IDR_MAINFRAME,IDC_STATIC,14,14,21,20
-    LTEXT           "WickedEngineTests, Version 1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
+    LTEXT           "BitForge Engine ImGui Example, Version 1.0",IDC_STATIC,42,14,114,8,SS_NOPREFIX
     LTEXT           "Copyright (C) 2017",IDC_STATIC,42,26,114,8
     DEFPUSHBUTTON   "OK",IDOK,113,41,50,14,WS_GROUP
 END
@@ -140,7 +140,7 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_APP_TITLE           "Wicked Engine ImGui Example"
+    IDS_APP_TITLE           "BitForge Engine ImGui Example"
     IDC_WICKEDENGINETESTS   "WICKEDENGINETESTS"
 END
 

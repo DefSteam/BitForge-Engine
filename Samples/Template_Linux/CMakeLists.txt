@@ -8,6 +8,7 @@ set(SOURCE_FILES
 set(LIB_DXCOMPILER "libdxcompiler.so")
 
 add_executable(Template_Linux ${SOURCE_FILES})
+bitforge_disable_exceptions(Template_Linux)
 
 target_link_libraries(Template_Linux PUBLIC
     WickedEngine

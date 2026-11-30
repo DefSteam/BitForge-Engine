@@ -1,0 +1,163 @@
+#pragma once
+
+#include "wiECS.h"
+
+#include <functional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace wi::scene
+{
+	struct Scene;
+}
+
+namespace wi::gameplay
+{
+	using TypeId = uint64_t;
+	using MemberId = uint64_t;
+
+	// IDs are derived from stable, explicitly named identifiers. Registration
+	// rejects collisions within each registry instead of silently replacing data.
+	constexpr uint64_t StableId(std::string_view name)
+	{
+		uint64_t value = 14695981039346656037ull;
+		for (char character : name)
+		{
+			value ^= static_cast<uint8_t>(character);
+			value *= 1099511628211ull;
+		}
+		return value;
+	}
+
+	struct ObjectHandle
+	{
+		uint32_t index = ~0u;
+		uint32_t generation = 0;
+		uint64_t runtime = 0;
+
+		constexpr bool IsValid() const { return index != ~0u && generation != 0 && runtime != 0; }
+		constexpr explicit operator bool() const { return IsValid(); }
+		constexpr bool operator==(const ObjectHandle&) const = default;
+	};
+
+	// Stored by Scene's existing ComponentLibrary and serialized by the normal
+	// scene format. Runtime handles and lifecycle state are deliberately absent.
+	struct ActorComponent
+	{
+		TypeId type_id = 0;
+		float move_speed = 1.0f;
+
+		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
+	};
+
+	enum class PropertyType
+	{
+		Float,
+	};
+
+	struct PropertyDescriptor
+	{
+		MemberId id = 0;
+		std::string name;
+		PropertyType type = PropertyType::Float;
+		bool (*read_float)(void* component, float& value) = nullptr;
+		bool (*write_float)(void* component, float value) = nullptr;
+	};
+
+	struct FunctionDescriptor
+	{
+		MemberId id = 0;
+		std::string name;
+		bool (*invoke)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+	};
+
+	struct LifecycleCallbacks
+	{
+		void (*start)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+		void (*update)(wi::scene::Scene& scene, wi::ecs::Entity entity, float dt) = nullptr;
+		void (*stop)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+	};
+
+	struct TypeDescriptor
+	{
+		TypeId id = 0;
+		std::string name;
+		void* (*get_component)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+		LifecycleCallbacks lifecycle;
+		std::vector<PropertyDescriptor> properties;
+		std::vector<FunctionDescriptor> functions;
+	};
+
+	// Register types explicitly during startup, then Freeze() before runtime use.
+	// The registry is immutable after freezing and safe for concurrent reads.
+	class TypeRegistry
+	{
+	public:
+		bool RegisterType(TypeDescriptor descriptor);
+		bool RegisterProperty(TypeId type, PropertyDescriptor descriptor);
+		bool RegisterFunction(TypeId type, FunctionDescriptor descriptor);
+		bool Freeze();
+		bool IsFrozen() const { return frozen; }
+		const TypeDescriptor* FindType(TypeId type) const;
+		const PropertyDescriptor* FindProperty(TypeId type, MemberId property) const;
+		const FunctionDescriptor* FindFunction(TypeId type, MemberId function) const;
+
+	private:
+		bool frozen = false;
+		std::unordered_map<TypeId, TypeDescriptor> types;
+	};
+
+	// A runtime-scoped adapter over wi::scene::Scene. Scene owns entities and
+	// components; this class owns only its handle slots and lifecycle state.
+	// It must be used on the scene's main/update thread and must not outlive Scene.
+	class ObjectRuntime
+	{
+	public:
+		ObjectRuntime(wi::scene::Scene& scene, const TypeRegistry& registry);
+		~ObjectRuntime();
+
+		ObjectRuntime(const ObjectRuntime&) = delete;
+		ObjectRuntime& operator=(const ObjectRuntime&) = delete;
+
+		ObjectHandle CreateActor(TypeId type, const std::string& name);
+		bool DestroyActor(ObjectHandle handle);
+		wi::ecs::Entity Resolve(ObjectHandle handle) const;
+		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
+		bool WriteFloat(ObjectHandle handle, MemberId property, float value);
+		bool Invoke(ObjectHandle handle, MemberId function);
+
+		void Start();
+		void Update(float dt);
+		void Stop();
+
+	private:
+		struct Slot
+		{
+			wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;
+			TypeId type = 0;
+			uint32_t generation = 1;
+			bool active = false;
+			bool started = false;
+		};
+
+		wi::scene::Scene* scene = nullptr;
+		const TypeRegistry* registry = nullptr;
+		uint64_t runtime_id = 0;
+		std::vector<Slot> slots;
+		std::vector<uint32_t> free_slots;
+		bool started = false;
+
+		bool Matches(ObjectHandle handle) const;
+		void Invalidate(uint32_t index);
+	};
+
+	inline constexpr TypeId ACTOR_COMPONENT_TYPE = StableId("bitforge.gameplay.ActorComponent");
+	inline constexpr MemberId ACTOR_MOVE_SPEED_PROPERTY = StableId("bitforge.gameplay.ActorComponent.move_speed");
+	inline constexpr MemberId ACTOR_BOOST_SPEED_FUNCTION = StableId("bitforge.gameplay.ActorComponent.BoostSpeed");
+
+	// Explicitly registers the example native actor type, float property, and
+	// native function. Call before freezing the registry.
+	bool RegisterExampleActorType(TypeRegistry& registry);
+}

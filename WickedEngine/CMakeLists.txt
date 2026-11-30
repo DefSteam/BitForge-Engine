@@ -10,7 +10,7 @@ set(MIN_OpenImageDenoise_VERSION "2.0")
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 set(INSTALL_LOCAL_CONFIGDIR "${CMAKE_BINARY_DIR}/cmake")
-set(INSTALL_CONFIGDIR "${CMAKE_INSTALL_LIBDIR}/cmake/WickedEngine")
+set(INSTALL_CONFIGDIR "${CMAKE_INSTALL_LIBDIR}/cmake/BitForgeEngine")
 
 # Use same options as Jolt
 # Select X86 processor features to use (if everything is off it will be SSE2 compatible)
@@ -76,9 +76,11 @@ endif()
 
 add_subdirectory(LUA)
 add_subdirectory(Utility)
+bitforge_disable_exceptions(Utility)
 
 set(PHYSICS_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 include(${PHYSICS_REPO_ROOT}/Jolt/Jolt.cmake)
+bitforge_disable_exceptions(Jolt)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # Jolt triggers a bug in some GCC versions, so we need to disable the warning
     target_compile_options(Jolt PRIVATE -Wno-stringop-overflow)
@@ -105,11 +107,13 @@ file(GLOB SHADER_FILES CONFIGURE_DEPENDS shaders/*.hlsl shaders/*.hlsli)
 # the shaders depends on the wicked library as well, so we have a chicken-and-egg
 # problem.
 add_library(WickedEngine_common OBJECT ${SOURCE_FILES} ${HEADER_FILES})
+bitforge_disable_exceptions(WickedEngine_common)
 
 # the version without embedded shaders
 add_library(WickedEngine_ext_shaders ${WICKED_LIBRARY_TYPE}
     wiRenderer.cpp
 )
+bitforge_disable_exceptions(WickedEngine_ext_shaders)
 
 # the version with embedded shaders. This target might not end up being
 # used if WICKED_EMBED_SHADERS is not set, though it could still be
@@ -125,6 +129,7 @@ add_library(WickedEngine_emb_shaders EXCLUDE_FROM_ALL ${WICKED_LIBRARY_TYPE}
     wiRenderer.cpp
 	${CMAKE_CURRENT_BINARY_DIR}/wiShaderDump.h
 )
+bitforge_disable_exceptions(WickedEngine_emb_shaders)
 
 # all the flag does is define what the WickedEngine target refers to
 if(WICKED_EMBED_SHADERS)
@@ -134,6 +139,7 @@ else()
 endif()
 
 add_library(WickedEngine ALIAS ${TARGET_NAME})
+add_library(BitForgeEngine::BitForgeEngine ALIAS ${TARGET_NAME})
 
 # aliases for backwards compatibility
 if(WIN32)
@@ -143,8 +149,9 @@ else()
 endif()
 
 set_target_properties(${TARGET_NAME} PROPERTIES
-    OUTPUT_NAME "WickedEngine"
+    OUTPUT_NAME "BitForgeEngine"
 )
+add_custom_target(BitForgeEngine DEPENDS ${TARGET_NAME})
 
 target_precompile_headers(WickedEngine_common PRIVATE WickedEngine.h)
 target_precompile_headers(WickedEngine_emb_shaders REUSE_FROM WickedEngine_common)
@@ -286,6 +293,7 @@ set_property(TARGET dxcompiler PROPERTY
 add_executable(offlineshadercompiler
     offlineshadercompiler.cpp
 )
+bitforge_disable_exceptions(offlineshadercompiler)
 
 # Ninja workaround: toggling WICKED_EMBED_SHADERS moves the libWickedEngine.a filename to the
 # other variant, but ninja's deps log still holds the old linker depfile entry, creating a

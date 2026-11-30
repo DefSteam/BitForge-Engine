@@ -9,6 +9,10 @@ elseif (PLATFORM MATCHES "SDL3")
 	target_compile_definitions(FAudio PRIVATE FAUDIO_SDL3_PLATFORM)
 endif()
 
+if(TARGET FAudio)
+	bitforge_disable_exceptions(FAudio)
+endif()
+
 file(GLOB_RECURSE HEADER_FILES CONFIGURE_DEPENDS
 	*.h
 	*.hpp

@@ -16,6 +16,7 @@ if (WIN32)
     )
 
     add_executable(Editor WIN32 ${SOURCE_FILES})
+    bitforge_disable_exceptions(Editor)
 
     target_link_libraries(Editor PUBLIC
         WickedEngine
@@ -32,6 +33,7 @@ if (WIN32)
     set(LIB_DXCOMPILER "dxcompiler.dll")
 else ()
     add_executable(Editor ${SOURCE_FILES})
+    bitforge_disable_exceptions(Editor)
 
     target_link_libraries(Editor PUBLIC
         WickedEngine
@@ -45,6 +47,9 @@ else ()
     )
 
 endif ()
+
+set_target_properties(Editor PROPERTIES OUTPUT_NAME "BitForgeEditor")
+add_custom_target(BitForgeEditorTarget DEPENDS Editor)
 
 if(WICKED_ENABLE_IPO)
     set_target_properties(Editor PROPERTIES

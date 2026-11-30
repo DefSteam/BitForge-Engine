@@ -1,4 +1,4 @@
-// WickedEngineTests.cpp : Defines the entry point for the application.
+// BitForgeImGuiExample.cpp : Defines the entry point for the application.
 //
 
 #include "stdafx.h"
@@ -77,7 +77,7 @@ int main(int argc, char *argv[])
     }
 
     sdl2::window_ptr_t window = sdl2::make_window(
-            "Wicked Engine Tests",
+            "BitForge Engine ImGui Example",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             1280, 800,
             SDL_WINDOW_SHOWN | SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);

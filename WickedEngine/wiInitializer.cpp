@@ -60,7 +60,7 @@ namespace wi::initializer
 		static constexpr const char* compiler_string = "UNKNOWN";
 #endif
 
-		wilog("\n[wi::initializer] Initializing Wicked Engine, please wait...\nVersion: %s\nPlatform: %s\nCompiler: %s", wi::version::GetVersionString(), platform_string, compiler_string);
+		wilog("\n[wi::initializer] Initializing BitForge Engine, please wait...\nVersion: %s\nPlatform: %s\nCompiler: %s", wi::version::GetVersionString(), platform_string, compiler_string);
 
 		StackString<1024> cpustring;
 #ifdef CPUINFO_AVAILABLE
@@ -186,7 +186,7 @@ namespace wi::initializer
 
 		std::thread([] {
 			wi::jobsystem::Wait(ctx);
-			wilog("\n[wi::initializer] Wicked Engine Initialized (%d ms)", (int)std::round(timer.elapsed()));
+		wilog("\n[wi::initializer] BitForge Engine Initialized (%d ms)", (int)std::round(timer.elapsed()));
 		}).detach();
 
 	}

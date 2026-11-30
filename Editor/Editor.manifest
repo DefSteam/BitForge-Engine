@@ -3,10 +3,10 @@
   <assemblyIdentity
     version="1.0.0.0"
     processorArchitecture="*"
-    name="WickedEngine.Editor"
+    name="BitForgeEngine.Editor"
     type="win32"
   />
-  <description>Wicked Engine Editor</description>
+  <description>BitForge Editor by Bitmark Systems, derived from Wicked Engine</description>
 
   <!-- Windows 10/11 Compatibility -->
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">

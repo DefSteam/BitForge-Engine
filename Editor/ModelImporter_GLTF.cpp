@@ -3094,11 +3094,11 @@ void Import_Extension_VRMC(LoaderState& state)
 		}
 		if (ext_vrma->second.Has("expressions"))
 		{
-			wilog_warning("VRMC_vrm_animation.expressions not implemented yet! Please provide a sample model which contains this data in Github issue: https://github.com/turanszkij/WickedEngine/issues/new/");
+			wilog_warning("VRMC_vrm_animation.expressions not implemented yet! Please provide a sample model which contains this data in Github issue: https://github.com/DefSteam/BitForge-Engine/issues/new/");
 		}
 		if (ext_vrma->second.Has("lookAt"))
 		{
-			wilog_warning("VRMC_vrm_animation.lookAt not implemented yet! Please provide a sample model which contains this data in Github issue: https://github.com/turanszkij/WickedEngine/issues/new/");
+			wilog_warning("VRMC_vrm_animation.lookAt not implemented yet! Please provide a sample model which contains this data in Github issue: https://github.com/DefSteam/BitForge-Engine/issues/new/");
 		}
 	}
 }
@@ -5350,7 +5350,7 @@ void ExportModel_GLTF(const std::string& filename, Scene& scene)
 	state.gltfModel.defaultScene = (int)state.gltfModel.scenes.size();
 	state.gltfModel.scenes.push_back(scene_builder);
 	state.gltfModel.asset.version = "2.0";
-	state.gltfModel.asset.generator = "WickedEngine";
+	state.gltfModel.asset.generator = "BitForgeEngine";
 
 	// Merge all buffers into one: a GLB can only store buffer 0 in its binary chunk, the others would become base64 data URIs
 	if (state.gltfModel.buffers.size() > 1)

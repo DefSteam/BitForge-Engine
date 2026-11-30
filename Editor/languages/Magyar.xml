@@ -2837,7 +2837,7 @@ Hotkey: 3</entry>
 	</section>
 	<section name="Bug report" hint="Button">
 		<entry id="1" hint="tooltip">Egy böngészőablak megnyitása hibajelentés gyanánt.
-URL: https://github.com/turanszkij/WickedEngine/issues/new</entry>
+URL: https://github.com/DefSteam/BitForge-Engine/issues/new</entry>
 	</section>
 	<section name="Open" hint="Button">
 		<entry id="1" hint="tooltip">Nyiss meg egy új jelenetet, importálj modellt, vagy futtass egy új szkriptet...</entry>

@@ -10,7 +10,7 @@ int main(int argc, char *argv[])
     sdl3::sdlsystem_ptr_t system = sdl3::make_sdlsystem(
         SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC);
     sdl3::window_ptr_t window = sdl3::make_window(
-            "WickedEngineApplicationTemplate",
+			"BitForge Engine Application Template",
             SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
             1920, 1080,
             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);

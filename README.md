@@ -1,91 +1,59 @@
-<img align="left" src="Content/logo_small.png" width="180px"/>
+# BitForge Engine
 
-# Wicked Engine
+**BitForge Engine** is Bitmark Systems' engine and editor foundation, derived from [Wicked Engine](https://github.com/turanszkij/WickedEngine) by Turánszki János. The fork retains upstream APIs, namespaces, file formats, and notices where compatibility requires them. Bitmark Systems publishes this fork; it does not claim authorship of the upstream code or ownership of Wicked Engine trademarks.
 
-[![Github Build Status](https://github.com/turanszkij/WickedEngine/workflows/Build/badge.svg)](https://github.com/turanszkij/WickedEngine/actions)
-[![Discord chat](https://img.shields.io/discord/602811659224088577?logo=discord)](https://discord.gg/CFjRYmE)
-<a href="https://twitter.com/intent/follow?screen_name=turanszkij"><img src="https://img.shields.io/twitter/follow/turanszkij.svg?style=social" alt="follow on Twitter"></a>
-<br/>
-[![Steam](https://img.shields.io/badge/Steam-%23000000.svg?logo=steam&logoColor=white)](https://store.steampowered.com/app/1967460/Wicked_Engine/)
-[![Itch.io](https://img.shields.io/badge/itch.io-%23FF0B34.svg?logo=Itch.io&logoColor=white)](https://turanszkij.itch.io/wicked-engine)
+The source retains the upstream MIT license in [`LICENSE.txt`](LICENSE.txt) and third-party notices in [`third_party_software.txt`](third_party_software.txt). Keep those notices with source distributions.
 
-<br/>
-<img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/girl_pose.png" width="240px"/>
-Wicked Engine is an open-source 3D engine with modern graphics. Use this as a C++ framework for your graphics projects, a standalone 3D editor, LUA scripting or just for learning.<br/>
+## Features and documentation
 
-- [Website](https://wickedengine.net/)<br/>
-- [Features](features.txt)<br/>
-- [Editor Manual](Content/Documentation/WickedEditor-Manual.pdf)<br/>
-- [C++ Documentation](Content/Documentation/WickedEngine-Documentation.md)<br/>
-- [Lua Documentation](Content/Documentation/ScriptingAPI-Documentation.md)<br/>
-- [Videos](https://www.youtube.com/playlist?list=PLLN-1FTGyLU_HJoC5zx6hJkB3D2XLiaxS)<br/>
+- [Feature overview](features.txt)
+- [Architecture and scripting-readiness notes](Content/Documentation/BitForge-Foundation.md)
+- [Editor manual](Content/Documentation/WickedEditor-Manual.pdf) (upstream documentation)
+- [C++ API documentation](Content/Documentation/WickedEngine-Documentation.md) (upstream API names are retained)
+- [Existing Lua API documentation](Content/Documentation/ScriptingAPI-Documentation.md)
 
-You can get the full source code by using Git version control and cloning https://github.com/turanszkij/WickedEngine.git, or downloading it as zip. You can also download nightly packaged builds of the Editor here (requires Github sign in): [![Github Build Status](https://github.com/turanszkij/WickedEngine/workflows/Build/badge.svg)](https://github.com/turanszkij/WickedEngine/actions)
+The engine retains its renderer, Vulkan and DirectX 12 backends, Metal path, ECS, Jolt physics, job system, animation, terrain, audio, importers, resource manager, editor, and Lua support. BitForge Scripting and VeyraUI are not part of this foundation.
 
-<br/>
+## Linux build and run
 
-<img align="left" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/guy_pose.png" width="240px"/>
+Linux is the validated priority platform. The default CMake configuration uses SDL3, Vulkan, static engine linking, and builds the editor and focused tests. SDL2 remains available as a fallback. Do not infer Windows, Apple, or console support from the retained upstream project files; those paths were not validated as part of this fork preparation.
 
-### Platforms:
-- Windows
-- Linux
-- Mac OS
-- iOS
-- Xbox Series X|S
-- PlayStation 5
-
-### How to build: 
-
-<img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/videoprojectors.gif" width="320px"/>
-
-#### Windows
-To build Wicked Engine for Windows, open the `WickedEngine.sln` solution file with the latest Visual Studio. When it's opened, press F5, then Wicked Engine and the Editor application will be built and then start. You can check out other sample projects in the solution too.
-
-If you want to develop a C++ application that uses Wicked Engine, you can build the WickedEngine_Windows static library project and link against it. Including the `"WickedEngine.h"` header will attempt to link the binaries for the appropriate platform, but search directories should be set up beforehand. For example, you can set additional library directories to `$(SolutionDir)BUILD\$(Platform)\$(Configuration)` by default. For examples, see the `Samples/Template_Windows`, `Samples/Tests`, and `Editor_Windows` projects. 
-
-You can also use cmake to build on windows with these commands:
-```
-cmake -B build
-cmake --build build --config Release
-```
-
-<img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/fps.gif" width="320px"/>
-
-#### Linux
-To build the engine for Linux, use Cmake. You can find a sample build script for Ubuntu [here](.github/workflows/build.yml) (in the linux section). 
-
-On Linux you will need to ensure some additional dependencies are installed, such as Cmake (3.7 or newer), g++ compiler (C++ 17 compliant version) and SDL2. You can use the following commands to install dependencies:
-
-<img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/fighting_game.gif" width="320px"/>
+Prerequisites are CMake 3.19 or newer, a C++20-capable GCC or Clang toolchain, Ninja or Make, SDL3 development files, Vulkan headers/loader, and a working Vulkan driver. SDL2 development files are needed when selecting the fallback. OpenImageDenoise is optional. Dependencies are not downloaded by CMake.
 
 ```bash
-sudo apt update
-sudo apt install libsdl2-dev
-sudo apt install build-essential
+cmake -S . -B Build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build Build --target BitForgeEditorTarget --parallel
+./Build/Editor/BitForgeEditor
 ```
 
-Example commands to build the engine with cmake in Release mode:
+`BitForgeEngine` is a public build target; `BitForgeEngine::BitForgeEngine` and the legacy `WickedEngine` name are CMake link aliases. `Editor` remains the executable target and builds the `BitForgeEditor` binary; `BitForgeEditorTarget` is its public build target.
+
+### Build configurations and options
+
+- `Debug`: symbols and optional debug sanitizers.
+- `RelWithDebInfo`: Development configuration with optimizations and symbols.
+- `Release`: optimized distribution configuration with compiler-default stack protections retained.
+- `-DWICKED_USE_SDL3=OFF`: use the SDL2 Linux fallback.
+- `-DWICKED_EDITOR=OFF`: omit the editor.
+- `-DWICKED_TESTS=OFF`: omit tests.
+- `-DWICKED_DYNAMIC_LIBRARY=ON`: build the engine shared instead of static.
+- `-DWICKED_ENABLE_IPO=ON`: enable supported LTO/IPO in non-Debug builds.
+- `-DWICKED_EMBED_SHADERS=ON`: embed compiled shaders.
+- `-DWICKED_ENABLE_RTTI=ON`: enable RTTI for legacy engine targets.
+- On Unix, `WICKED_ENABLE_ASAN`, `WICKED_ENABLE_UBSAN`, `WICKED_ENABLE_TSAN`, and `WICKED_ENABLE_SAN_ALWAYS` control sanitizer builds; ASan and TSan cannot be enabled together.
+
+Build and run focused tests with:
+
 ```bash
-mkdir build
-cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-make
+cmake --build Build --target GameplayFoundationTest CustomShaderLifecycleTest --parallel
+ctest --test-dir Build --output-on-failure
 ```
 
-<img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/character_grass.gif" width="320px"/>
+For the retained Visual Studio and Xcode projects, use their existing platform-specific solutions and project files. They retain upstream names for compatibility and have not been validated for this fork.
 
-#### Mac OS and iOS
-To build  the engine for Mac OS and iOS, use the provided .xcodeproj files with the Xcode development environment, for example:
-- WickedEngine/WickedEngine.xcodeproj to build static library
-- Editor/Editor.xcodeproj to build the Wicked Editor
-- Samples/Template_MacOS/Template_MacOS.xcodeproj to build a minimal template application for MacOS that you can use as a base for your application
-- Samples/Template_iOS/Template_iOS.xcodeproj to build a minimal template application for iOS that you can use as a base for your application
-
-#### Xbox Series X|S and PlayStation 5
-Console specific extension files required for building are currently private.
+## Examples
 
 
-### Examples:
 
 #### Initialization (C++):
 
@@ -95,7 +63,7 @@ Console specific extension files required for building are currently private.
 // Include engine headers:
 #include "WickedEngine.h"
 
-// Create the Wicked Engine application:
+// Create the BitForge Engine application:
 wi::Application application;
 
 // Assign window that you will render to:
@@ -164,7 +132,7 @@ scene = GetScene();
 transform = scene.Component_GetTransform(entity);
 transform.Translate(Vector(2, 0, 0));
 
--- Print any WickedEngine class information to the backlog:
+-- Print native class information to the backlog:
 getprops(application);	-- prints the application methods
 getprops(scene);	-- prints the Scene class methods
 getprops(path);	-- prints the deferred render path methods
@@ -188,7 +156,7 @@ end
 
 <i>(You can enter lua scripts into the backlog (HOME button), or the startup.lua script which is always executed on application startup if it is found near the app, or load a script via dofile("script.lua") command)</i>
 
-For more code samples and advanced use cases, please see the example projects, like the Template_Windows, Tests, or Editor project. There are also sample models and scripts included with Wicked Engine in the Content/models and Content/scripts folders. Check them out to learn about more features.
+For more code samples and advanced use cases, please see the example projects, like the Template_Windows, Tests, or Editor project. This fork retains sample models and scripts in the Content/models and Content/scripts folders. Check them out to learn about more features.
 
 ### Scripting API:
 
@@ -196,10 +164,10 @@ For more code samples and advanced use cases, please see the example projects, l
 
 You can use a lot of of engine features through Lua scripting. The included applications, like the Editor,
 contain a scripting input method toggled by the "Home" key. A text screen will be presented where the user can type in LUA commands.
-For further details, check the scripting API documentation: [Wicked Engine Scripting API](Content/Documentation/ScriptingAPI-Documentation.md)
+For further details, check the scripting API documentation: [Lua scripting API](Content/Documentation/ScriptingAPI-Documentation.md)
 
 ### Model import/export:
-The native model format is the <b>WISCENE</b> format. Any application using Wicked Engine can open this format efficiently.
+The native model format is the <b>WISCENE</b> format. BitForge Engine and compatible Wicked Engine applications can open this format efficiently.
 
 <img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/character_lookat.gif" width="320px"/>
 
@@ -210,7 +178,7 @@ In addition, the Editor supports importing some common model formats:
 - <b>VRM, VRMA</b>
 - <b>PLY</b>
 
-You can import models into the Editor, and save them as <b>WISCENE</b>, then any Wicked Engine application can open them.<br/>
+You can import models into BitForge Editor and save them as <b>WISCENE</b> for BitForge Engine and compatible Wicked Engine applications.<br/>
 
 <img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/snowstorm.gif" width="320px"/>
 
@@ -264,7 +232,7 @@ You can specify command line arguments (without any prefix) to switch between re
 <img align="right" src="https://github.com/turanszkij/wickedengine-gifs/raw/main/talking.gif" width="320px"/>
 <br/>
 
-### Other software using Wicked Engine
+### Projects using the original Wicked Engine
 - <a href="https://turanszkij.itch.io/wicked-shooter">Wicked Shooter</a>: FPS sample game in Wicked Engine
 - <a href="https://turanszkij.itch.io/wicked-adventure">Wicked Adventure</a>: Adventure RPG sample game in Wicked Engine
 - <a href="https://turanszkij.itch.io/grass-zen">Grass Zen</a>: A relaxing game made with Wicked Engine where you control the wind
@@ -285,7 +253,7 @@ If you are having trouble getting the applications to run, make sure that you sa
 - If you experience crashes, you can try these to find out the problem:
 	- make sure your environment is up to date, with latest graphics drivers and operating system updates.
 	- see if there is a log.txt in the working directory of the application (most likely near the application exe)
-	- request help on [Discord](https://discord.gg/CFjRYmE) or via a [Github issue](https://github.com/turanszkij/WickedEngine/issues)
+	- request help on [Discord](https://discord.gg/CFjRYmE) or via a [Github issue](https://github.com/DefSteam/BitForge-Engine/issues)
 	- build the engine in Debug mode and try to run it, see where it crashes
 	- run the engine with the `debugdevice` command argument and post the text from your console output window when the crash happens
 		- for very advanced users, using `gpuvalidation` with `debugdevice` will print additional graphics debug information

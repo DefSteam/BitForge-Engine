@@ -75,6 +75,9 @@ else()
 	set(LIB_DXCOMPILER "libdxcompiler.so")
 endif ()
 
+bitforge_disable_exceptions(Example_ImGui_Lib)
+bitforge_disable_exceptions(Example_ImGui)
+
 if(WICKED_ENABLE_IPO)
 set_target_properties(Example_ImGui PROPERTIES
     INTERPROCEDURAL_OPTIMIZATION ON

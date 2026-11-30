@@ -2836,7 +2836,7 @@ The heightmap will be normalized into 8bit PNG format which can result in precis
 	</section>
 	<section name="Bug report" hint="Button">
 		<entry id="1" hint="tooltip">バグや問題を報告できるブラウザウィンドウが開きます.
-URL: https://github.com/turanszkij/WickedEngine/issues/new</entry>
+URL: https://github.com/DefSteam/BitForge-Engine/issues/new</entry>
 	</section>
 	<section name="Open" hint="Button">
 		<entry id="1" hint="tooltip">シーンを開いたり、モデルをインポートしたり、Luaスクリプトを実行したり...</entry>

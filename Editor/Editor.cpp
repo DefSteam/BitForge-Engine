@@ -8,7 +8,7 @@
 
 // some application parameters can be overwritten in the executable by finding the 256 byte long pattern in the first member:
 ApplicationExeCustomization exe_customization = {
-	"Wicked Editor                                                                                                          ",
+	"BitForge Editor                                                                                                        ",
 	wi::Color(130, 210, 220, 255),
 	wi::Color(17, 30, 43, 255)
 };
@@ -1332,11 +1332,11 @@ void EditorComponent::Load()
 	bugButton.SetLocalizationEnabled(wi::gui::LocalizationEnabled::Tooltip);
 	bugButton.SetShadowRadius(2);
 	bugButton.font.params.shadowColor = wi::Color::Transparent();
-	bugButton.SetTooltip("Opens a browser window where you can report a bug or an issue.\nURL: https://github.com/turanszkij/WickedEngine/issues/new");
+	bugButton.SetTooltip("Opens a browser window where you can report a bug or an issue.\nURL: https://github.com/DefSteam/BitForge-Engine/issues/new");
 	bugButton.SetColor(wi::Color(50, 160, 200, 180), wi::gui::WIDGETSTATE::IDLE);
 	bugButton.SetColor(wi::Color(120, 200, 200, 255), wi::gui::WIDGETSTATE::FOCUS);
 	bugButton.OnClick([](wi::gui::EventArgs args) {
-		wi::helper::OpenUrl("https://github.com/turanszkij/WickedEngine/issues/new");
+		wi::helper::OpenUrl("https://github.com/DefSteam/BitForge-Engine/issues/new");
 	});
 	topmenuWnd.AddWidget(&bugButton);
 
@@ -1355,11 +1355,12 @@ void EditorComponent::Load()
 
 	{
 		std::string ss;
-		ss += "Wicked Editor v";
+		ss += "BitForge Editor v";
 		ss += wi::version::GetVersionString();
-		ss += "\n\nWebsite: https://wickedengine.net/";
-		ss += "\nSource code: https://github.com/turanszkij/WickedEngine";
-		ss += "\nDiscord chat: https://discord.gg/CFjRYmE";
+		ss += "\n\nPublisher: Bitmark Systems";
+		ss += "\nDerived from Wicked Engine by Tur\u00e1nszki J\u00e1nos.";
+		ss += "\nSource code: https://github.com/DefSteam/BitForge-Engine";
+		ss += "\nUpstream project: https://github.com/turanszkij/WickedEngine";
 		ss += "\n\nControls\n";
 		ss += "------------\n";
 		ss += "Move camera: " + GetInputString(EditorActions::MOVE_CAMERA_FORWARD) + ", " + GetInputString(EditorActions::MOVE_CAMERA_LEFT) + ", " + GetInputString(EditorActions::MOVE_CAMERA_BACKWARD) + ", " + GetInputString(EditorActions::MOVE_CAMERA_RIGHT) + ", or Controller left stick or D - pad\n";
@@ -1426,7 +1427,7 @@ void EditorComponent::Load()
 		ss += "\t- Enable graphics device GPU-based validation: gpuvalidation\n";
 		ss += "\t- Make window always active, even when in background: alwaysactive\n";
 		ss += "\nFor questions, bug reports, feedback, requests, please open an issue at:\n";
-		ss += "https://github.com/turanszkij/WickedEngine/issues\n";
+		ss += "https://github.com/DefSteam/BitForge-Engine/issues\n";
 		ss += "\n\n";
 		ss += wi::version::GetCreditsString();
 
@@ -5868,7 +5869,7 @@ void EditorComponent::SaveAs()
 
 	wi::helper::FileDialogParams params;
 	params.type = wi::helper::FileDialogParams::SAVE;
-	params.description = "Wicked Scene (.wiscene) | GLTF Model (.gltf) | GLTF Binary Model (.glb) | C++ code (.h,.cpp)";
+	params.description = "BitForge Scene (.wiscene) | GLTF Model (.gltf) | GLTF Binary Model (.glb) | C++ code (.h,.cpp)";
 	params.extensions.push_back("wiscene");
 	params.extensions.push_back("gltf");
 	params.extensions.push_back("glb");

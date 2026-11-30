@@ -330,7 +330,7 @@ void Example_ImGuiRenderer::Load()
 	setFXAAEnabled(false);
 
 	label.Create("Label1");
-	label.SetText("Wicked Engine ImGui integration");
+	label.SetText("BitForge Engine ImGui integration");
 	label.font.params.h_align = wi::font::WIFALIGN_CENTER;
 	label.SetSize(XMFLOAT2(240, 20));
 	GetGUI().AddWidget(&label);

@@ -15,7 +15,7 @@ if (${CMAKE_SOURCE_DIR} STREQUAL ${CMAKE_BINARY_DIR})
     )
 endif()
 
-project(WickedEngine)
+project(BitForgeEngine LANGUAGES C CXX)
 
 get_property(IS_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(IS_MULTI_CONFIG)
@@ -39,12 +39,12 @@ include(CheckIPOSupported)
 
 set(WICKED_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 
-option(WICKED_DYNAMIC_LIBRARY "Build WickedEngine as a dynamic library" OFF)
-option(WICKED_PIC "Build WickedEngine as position-independent code" WICKED_DYNAMIC_LIBRARY)
-option(USE_LIBCXX "Link WickedEngine to llvm libc++ library - only available with the Clang compiler" OFF)
-option(WICKED_EDITOR "Build WickedEngine editor" ON)
-option(WICKED_TESTS "Build WickedEngine tests" ON)
-option(WICKED_IMGUI_EXAMPLE "Build WickedEngine imgui example" ON)
+option(WICKED_DYNAMIC_LIBRARY "Build BitForge Engine as a shared library" OFF)
+option(WICKED_PIC "Build BitForge Engine as position-independent code" WICKED_DYNAMIC_LIBRARY)
+option(USE_LIBCXX "Link BitForge Engine to llvm libc++ library - only available with Clang" OFF)
+option(WICKED_EDITOR "Build BitForge Editor" ON)
+option(WICKED_TESTS "Build BitForge Engine tests" ON)
+option(WICKED_IMGUI_EXAMPLE "Build ImGui examples" ON)
 option(WICKED_ENABLE_IPO "Enable IPO/LTO in non-debug builds" NO)
 option(WICKED_EMBED_SHADERS "Embed shaders into the library" NO)
 option(WICKED_ENABLE_RTTI "Enable RTTI" NO)
@@ -55,9 +55,9 @@ if(UNIX)
     option(WICKED_ENABLE_SAN_ALWAYS "Enable the selected sanitizers in all builds, not just debug" OFF)
 endif()
 if(UNIX)
-    option(WICKED_LINUX_TEMPLATE "Build WickedEngine Linux template" ON)
+    option(WICKED_LINUX_TEMPLATE "Build BitForge Engine Linux template" ON)
 elseif(WIN32)
-    option(WICKED_WINDOWS_TEMPLATE "Build WickedEngine Windows template" ON)
+    option(WICKED_WINDOWS_TEMPLATE "Build BitForge Engine Windows template" ON)
 endif()
 
 if (CMAKE_HOST_WIN32)
@@ -71,6 +71,26 @@ option(WICKED_ENABLE_SYMLINKS "Prefer symlinking over copying directories" ${sym
 if(WICKED_ENABLE_IPO)
     check_ipo_supported()
 endif()
+
+# Legacy engine targets keep exceptions disabled. Future BitForge-owned targets
+# can opt in without changing the engine's existing exception policy.
+function(bitforge_disable_exceptions target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /EHsc-)
+        target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=0)
+    else()
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    endif()
+endfunction()
+
+function(bitforge_enable_exceptions target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /EHsc)
+        target_compile_definitions(${target} PRIVATE _HAS_EXCEPTIONS=1)
+    else()
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fexceptions>)
+    endif()
+endfunction()
 
 if(WICKED_ENABLE_SYMLINKS)
     # check for symlink support (on windows it requires admin or developer mode)
@@ -95,7 +115,7 @@ endif()
 
 
 # Configure CMake global variables
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ${WICKED_PIC})
@@ -130,9 +150,8 @@ endif()
 if (WIN32)
     set(PLATFORM "Windows")
     add_compile_definitions(WIN32=1)
-    add_compile_definitions(_HAS_EXCEPTIONS=0)
 elseif (UNIX)
-    option(WICKED_USE_SDL3 "Use SDL3 instead of SDL2 as the UNIX platform layer" OFF)
+    option(WICKED_USE_SDL3 "Use SDL3 instead of SDL2 as the UNIX platform layer" ON)
     if (WICKED_USE_SDL3)
         set(PLATFORM "SDL3")
         add_compile_definitions(SDL3=1)
@@ -148,9 +167,7 @@ if (MSVC)
 		/utf-8
         /W3 # warning level 3
         /MP # multi-processor compilation
-        /EHsc- # exceptions disabled
         $<$<AND:$<NOT:$<BOOL:${ubsan_active}>>,$<NOT:$<BOOL:${WICKED_ENABLE_RTTI}>>>:/GR-> # runtime type information disabled
-        $<$<CONFIG:Release>:/GS-> # security check disabled in Release
     )
 else()
     set(ubsan_active
@@ -166,15 +183,7 @@ else()
         -Wno-unused-but-set-variable
         -Wno-sign-compare
 
-        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> # exceptions disabled
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<BOOL:${ubsan_active}>>,$<NOT:$<BOOL:${WICKED_ENABLE_RTTI}>>>:-fno-rtti> # runtime type information disabled
-
-        # security checks disabled in Release:
-        $<$<CONFIG:Release>:-fno-stack-protector>
-        $<$<CONFIG:Release>:-fcf-protection=none>
-        $<$<AND:$<CONFIG:Release>,$<NOT:$<PLATFORM_ID:Windows>>>:-fno-stack-clash-protection> # not supported on Windows
-        $<$<CONFIG:Release>:-fno-stack-check>
-        $<$<AND:$<CONFIG:Release>,$<NOT:$<PLATFORM_ID:Windows>>>:-fno-asynchronous-unwind-tables>  # seems to crash LUA evaluation on Windows
     )
 endif()
 
