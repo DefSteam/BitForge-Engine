@@ -185,13 +185,22 @@ namespace
 		const auto first_value = ParseBreakpointCondition("local0:f32=0");
 		const auto argument = ParseBreakpointCondition("arg2:i32=-7");
 		const auto boolean = ParseBreakpointCondition("arg0:bool=true");
-		Require(never && first_value && argument && argument->kind == DebugCondition::SlotKind::Parameter &&
-			argument->index == 2 && argument->type == ValueType::I32 && argument->equals == -7 &&
+		Require(never && first_value && argument && argument->slot == DebugSlot{DebugSlot::Kind::Parameter, 2} &&
+			argument->type == ValueType::I32 && argument->equals == -7 &&
 			boolean && boolean->type == ValueType::Bool && boolean->equals == 1,
 			"editor condition grammar retains typed values and slot identity");
 		for (const auto invalid : {"arg-1:i32=0", "local:i32=3", "arg0:f32=nan", "arg0:i32=2147483648",
 			"arg0:bool=1", "arg0:vector=0", "arg0:i32=3x", "arg0=i32:3"})
 			Require(!ParseBreakpointCondition(invalid), "reject malformed debug condition");
+		const auto local = ParseDebugWatch("local0");
+		const auto caller_argument = ParseDebugWatch("1.arg2");
+		Require(local && ParseDebugWatch("0.local00") == local &&
+			caller_argument == DebugWatch{1, {DebugSlot::Kind::Parameter, 2}},
+			"watch expressions resolve stable frame and slot indices");
+		for (const auto invalid : {"", "local", "arg-1", ".local0", "-1.arg0", "1..arg0", "1.local0=5",
+			"999999999999999999999999999.arg0", "local999999999999999999999999999"})
+			Require(!ParseDebugWatch(invalid), "reject malformed watch");
+		Require(!session.InspectWatch(*local), "watch is unavailable before a pause");
 		session.SetBreakpoint(boost, 304, true, never);
 		Require(session.UpdateWorld(world, 1.0f / 60) && !session.Paused() &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
@@ -206,11 +215,19 @@ namespace
 		Require(session.UpdateWorld(world, 1.0f / 60) && paused_at(304) &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
 			"conditional breakpoint pauses before either actor's native work");
+		const auto initial = session.InspectWatch(*local);
+		Require(initial && initial->type == ValueType::F32 && DecodeF32(initial->value) == 0 &&
+			!session.InspectWatch(*caller_argument) && !session.InspectWatch({0, {DebugSlot::Kind::Local, 1}}),
+			"watch reads a typed live slot and rejects missing frames and slots");
 		Require(session.UpdateWorld(world, 1.0f) && paused_at(304) && scene.gameplay_actors[0].move_speed == 2,
 			"waiting leaves the same update paused");
 		Require(session.UpdateWorld(world, 1.0f, DebugResume::StepNode) && paused_at(410) &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
 			"node step completes command and jump once and stops at the next visual node");
+		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) && paused_at(400), "step to the local read");
+		const auto changed = session.InspectWatch(*local);
+		Require(changed && changed->type == ValueType::F32 && DecodeF32(changed->value) == 1.5f &&
+			DecodeF32(initial->value) == 0, "watch refresh reads the changed slot while earlier results stay valid");
 		Require(session.UpdateWorld(world, 1.0f, DebugResume::Continue) && paused_at(304) &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 2,
 			"continue finishes the first actor and then pauses before the second");
@@ -346,7 +363,7 @@ namespace
 			Require(node != nodes.end() && node->operations == 2, "stepping preserves node profile counts across backends");
 		}
 
-		session.SetBreakpoint(leaf, 613, true, DebugCondition{DebugCondition::SlotKind::Parameter, 0, ValueType::Bool, 1});
+		session.SetBreakpoint(leaf, 613, true, DebugCondition{{DebugSlot::Kind::Parameter, 0}, ValueType::Bool, 1});
 		Require(session.UpdateWorld(world, 0) && !session.Paused(), "warm the bytecode route with a false condition");
 		const auto measure = [&] {
 			const auto start = Clock::now();
@@ -607,6 +624,9 @@ namespace
 		session.SetBreakpoint(answer, 110, true);
 		Require(world.Start(session.Lifecycle()) && session.UpdateWorld(world, 1.0f / 60.0f) && session.Paused() &&
 			session.LifecycleFaultTrace().fault == Fault::None, "pause before the arithmetic fault");
+		const auto caller_value = session.InspectWatch({1, {DebugSlot::Kind::Local, 0}});
+		Require(caller_value && caller_value->type == ValueType::I32 && caller_value->value == 2,
+			"watch reads the suspended caller frame");
 		session.StartProfiling(true);
 		Require(!session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() && !world.Running(),
 			"resuming through the fault stops the world and releases the continuation");
@@ -618,7 +638,7 @@ namespace
 			}), "capture started in the paused callee counts both faulting frames");
 		Require(world.Start(session.Lifecycle()) && session.LifecycleFaultTrace().count == 0 &&
 			session.LifecycleFaultTrace().fault == Fault::None, "a new world starts with an empty trace");
-		session.SetBreakpoint(answer, 110, true, DebugCondition{DebugCondition::SlotKind::Local, 0, ValueType::I32, 0});
+		session.SetBreakpoint(answer, 110, true, DebugCondition{{DebugSlot::Kind::Local, 0}, ValueType::I32, 0});
 		Require(!session.UpdateWorld(world, 1.0f / 60.0f) && !world.Running(),
 			"a nonmatching condition routes the update without pausing");
 		check(world.FaultResult(), session.LifecycleFaultTrace());

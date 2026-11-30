@@ -53,14 +53,35 @@ namespace bitforge::scripting
 
 	enum class DebugResume { Wait, Continue, StepNode };
 
+	struct DebugSlot
+	{
+		enum class Kind { Parameter, Local } kind;
+		std::size_t index;
+		bool operator==(const DebugSlot&) const = default;
+	};
+
+	struct DebugValue
+	{
+		ValueType type;
+		Scalar value;
+	};
+
+	struct DebugWatch
+	{
+		std::size_t frame_from_top;
+		DebugSlot slot;
+		bool operator==(const DebugWatch&) const = default;
+	};
+
 	struct DebugCondition
 	{
-		enum class SlotKind { Parameter, Local } kind;
-		std::size_t index;
+		DebugSlot slot;
 		ValueType type;
 		Scalar equals;
 	};
 
+	// Parse argN, localN, or a slot prefixed with the frame index and a dot.
+	std::optional<DebugWatch> ParseDebugWatch(std::string_view text);
 	// Parse argN:type=value or localN:type=value using compiler scalar syntax.
 	std::optional<DebugCondition> ParseBreakpointCondition(std::string_view text);
 
@@ -95,6 +116,7 @@ namespace bitforge::scripting
 		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);
 		bool Paused() const noexcept;
 		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
+		std::optional<DebugValue> InspectWatch(DebugWatch watch) const noexcept;
 		void DiscardPausedUpdate() noexcept;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;

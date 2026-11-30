@@ -185,7 +185,8 @@ namespace bitforge::editor
 	{
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
-			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition };
+			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
+			AddWatch, RemoveWatch, CloseWatches };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -238,6 +239,10 @@ namespace bitforge::editor
 		veyra::WidgetHandle condition_title, condition_field;
 		std::array<veyra::WidgetHandle,4> condition_controls;
 		std::optional<BreakpointKey> editing_breakpoint;
+		veyra::WidgetHandle watch_field, watch_list;
+		std::array<veyra::WidgetHandle,5> watch_controls;
+		std::vector<DebugWatch> watches;
+		bool watches_open = false;
 		bool breakpoint_marks_dirty = true;
 		FunctionId breakpoint_mark_graph;
 		DebugResume resume_action = DebugResume::Wait;
@@ -328,7 +333,7 @@ namespace bitforge::editor
 			profile_button = Place(ui.create_button(controls,"Profile",[this] { action = Action::ToggleProfile; }),
 				profile_button_x,9,82,32);
 #endif
-			const auto search_button = [&](const char* text, Action command)
+			const auto row_button = [&](const char* text, Action command)
 			{
 				return ui.create_button(controls,text,[this,command] { action = command; }).value();
 			};
@@ -336,15 +341,21 @@ namespace bitforge::editor
 			condition_title = ui.create_text_box(controls,"Breakpoint").value();
 			condition_field = ui.create_editable_text(controls,"").value();
 			condition_controls = {condition_title,condition_field,
-				search_button("Apply condition",Action::ApplyCondition),search_button("Close",Action::CloseCondition)};
+				row_button("Apply condition",Action::ApplyCondition),row_button("Close",Action::CloseCondition)};
 			for (const auto control : condition_controls)
+				(void)ui.set_visible(control,false);
+			watch_field = ui.create_editable_text(controls,"").value();
+			watch_list = ui.create_dropdown(controls,{"No watches"}).value();
+			watch_controls = {watch_field,row_button("Add watch",Action::AddWatch),watch_list,
+				row_button("Remove",Action::RemoveWatch),row_button("Close",Action::CloseWatches)};
+			for (const auto control : watch_controls)
 				(void)ui.set_visible(control,false);
 #endif
 			search_field = ui.create_editable_text(controls,"").value();
 			search_list = ui.create_dropdown(controls,{"Search results"}).value();
-			search_controls = {search_field, search_button("Search",Action::SearchText),
-				search_button("Graph refs",Action::SearchGraph), search_button("Member refs",Action::SearchMember),
-				search_list, search_button("Go",Action::OpenSearchHit)};
+			search_controls = {search_field, row_button("Search",Action::SearchText),
+				row_button("Graph refs",Action::SearchGraph), row_button("Member refs",Action::SearchMember),
+				search_list, row_button("Go",Action::OpenSearchHit)};
 			for (const auto control : search_controls)
 				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
@@ -604,6 +615,9 @@ namespace bitforge::editor
 			breakpoints.clear();
 			breakpoint_marks_dirty = true;
 			CloseCondition();
+			ShowWatches(false);
+			watches.clear();
+			(void)ui.set_text(watch_field,"");
 #endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
@@ -661,7 +675,10 @@ namespace bitforge::editor
 		{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (visible)
+			{
 				CloseCondition();
+				ShowWatches(false);
+			}
 #endif
 			if (search_open != visible)
 			{
@@ -1065,6 +1082,7 @@ namespace bitforge::editor
 			if (!key)
 				return;
 			ShowSearch(false);
+			ShowWatches(false);
 			editing_breakpoint = *key;
 			layout_width = -1;
 			const auto found = breakpoints.find(*key);
@@ -1130,6 +1148,109 @@ namespace bitforge::editor
 			canvas.SetBreakpoints(marks);
 		}
 
+		static std::string WatchName(DebugWatch watch)
+		{
+			auto name = watch.frame_from_top == 0 ? std::string{} : std::to_string(watch.frame_from_top) + ".";
+			name += watch.slot.kind == DebugSlot::Kind::Parameter ? "arg" : "local";
+			return name + std::to_string(watch.slot.index);
+		}
+
+		static void WriteDebugValue(std::ostream& output, ValueType type, Scalar value)
+		{
+			if (type == ValueType::Bool)
+				output << (value ? "true" : "false");
+			else if (type == ValueType::F32)
+				output << DecodeF32(value);
+			else
+				output << value;
+		}
+
+		void RefreshWatches(std::optional<std::size_t> selection = std::nullopt)
+		{
+			if (!watches_open)
+				return;
+			const auto previous = ui.selected_index(watch_list);
+			const auto selected_watch = selection.value_or(previous ? previous.value() : 0);
+			std::vector<std::string> rows;
+			const bool paused = debug && debug->Paused();
+			for (const auto watch : watches)
+			{
+				std::ostringstream row;
+				row << WatchName(watch) << " = ";
+				const auto value = paused ? debug->InspectWatch(watch) : std::nullopt;
+				if (value)
+					WriteDebugValue(row,value->type,value->value);
+				else
+					row << (paused ? "unavailable" : "pause to inspect");
+				rows.push_back(row.str());
+			}
+			if (rows.empty())
+				rows.emplace_back("No watches");
+			else if (paused)
+			{
+				std::string report = "[BitForge Scripting] Watches";
+				for (const auto& row : rows)
+					report += "\n  " + row;
+				wi::backlog::post(report);
+			}
+			const auto choice = std::min(selected_watch,rows.size()-1);
+			(void)ui.set_options(watch_list,std::move(rows),choice);
+		}
+
+		void ShowWatches(bool visible)
+		{
+			if (watches_open == visible)
+				return;
+			if (visible)
+			{
+				CloseCondition();
+				ShowSearch(false);
+			}
+			watches_open = visible;
+			layout_width = -1;
+			for (const auto control : watch_controls)
+				(void)ui.set_visible(control,visible);
+			if (visible)
+			{
+				RefreshWatches();
+				(void)ui.focus(watch_field);
+				Status("Watches · enter local0, arg0, or 1.local0 for a caller.");
+			}
+		}
+
+		void AddWatch()
+		{
+			const auto text = ui.text(watch_field);
+			const auto watch = text ? ParseDebugWatch(text.value()) : std::nullopt;
+			if (!watch)
+			{
+				Status("Invalid watch. Enter local0, arg0, or 1.local0.");
+				return;
+			}
+			const auto found = std::ranges::find(watches,*watch);
+			if (found != watches.end())
+			{
+				RefreshWatches(std::size_t(found-watches.begin()));
+				Status("Watch already exists · " + WatchName(*watch));
+				return;
+			}
+			watches.push_back(*watch);
+			(void)ui.set_text(watch_field,"");
+			RefreshWatches(watches.size()-1);
+			Status("Watch added · " + WatchName(*watch));
+		}
+
+		void RemoveWatch()
+		{
+			const auto choice = ui.selected_index(watch_list);
+			if (!choice || choice.value() >= watches.size())
+				return;
+			const auto name = WatchName(watches[choice.value()]);
+			watches.erase(watches.begin() + choice.value());
+			RefreshWatches(choice.value());
+			Status("Watch removed · " + name);
+		}
+
 		void ReportPause()
 		{
 			const auto frame = debug->InspectPaused();
@@ -1138,18 +1259,10 @@ namespace bitforge::editor
 			preview = false;
 			FocusLocation(frame->location);
 			Status("Script paused · graph " + std::to_string(frame->location.function.graph) + " node " +
-				std::to_string(frame->location.node) + " · F10 step · F5 continue");
+				std::to_string(frame->location.node) + " · F10 step · F5 continue · Ctrl+Shift+F9 watches");
+			RefreshWatches();
 			std::ostringstream report;
 			report << "[BitForge Scripting] Paused script frames";
-			const auto display = [&](ValueType type, Scalar value)
-			{
-				if (type == ValueType::Bool)
-					report << (value ? "true" : "false");
-				else if (type == ValueType::F32)
-					report << DecodeF32(value);
-				else
-					report << value;
-			};
 			for (std::size_t level = 0; const auto item = debug->InspectPaused(level); ++level)
 			{
 				report << "\n  " << item->location.function.asset << '/' << item->location.function.graph
@@ -1157,12 +1270,12 @@ namespace bitforge::editor
 				for (std::size_t index = 0; index < item->parameters.size(); ++index)
 				{
 					report << "  arg" << index << '=';
-					display(item->parameter_types[index],item->parameters[index]);
+					WriteDebugValue(report,item->parameter_types[index],item->parameters[index]);
 				}
 				for (std::size_t index = 0; index < item->locals.size(); ++index)
 				{
 					report << "  local" << index << '=';
-					display(item->local_slots[index].type,item->locals[index]);
+					WriteDebugValue(report,item->local_slots[index].type,item->locals[index]);
 				}
 			}
 			wi::backlog::post(report.str());
@@ -1252,6 +1365,7 @@ namespace bitforge::editor
 			if (debug)
 				debug->DiscardPausedUpdate();
 			world.reset();
+			RefreshWatches();
 			resume_action = DebugResume::Wait;
 			WatchVisibleExecution();
 			if (profile_requested)
@@ -1630,6 +1744,21 @@ namespace bitforge::editor
 				CloseCondition();
 #endif
 				break;
+			case Action::AddWatch:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				AddWatch();
+#endif
+				break;
+			case Action::RemoveWatch:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				RemoveWatch();
+#endif
+				break;
+			case Action::CloseWatches:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				ShowWatches(false);
+#endif
+				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
@@ -1722,7 +1851,12 @@ namespace bitforge::editor
 			if (Press(KEYBOARD_BUTTON_F9))
 			{
 				if (Down(KEYBOARD_BUTTON_LCONTROL) || Down(KEYBOARD_BUTTON_RCONTROL))
-					ShowCondition();
+				{
+					if (Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT))
+						ShowWatches(!watches_open);
+					else
+						ShowCondition();
+				}
 				else
 					ToggleBreakpoint();
 			}
@@ -1771,12 +1905,12 @@ namespace bitforge::editor
 						CloseCondition();
 						continue;
 					}
-					if (editing_breakpoint && key == Key::Enter)
+					if ((editing_breakpoint || watches_open) && key == Key::Enter)
 					{
-						const auto focused = ui.is_focused(condition_field);
+						const auto focused = ui.is_focused(watches_open ? watch_field : condition_field);
 						if (focused && focused.value())
 						{
-							action = Action::ApplyCondition;
+							action = watches_open ? Action::AddWatch : Action::ApplyCondition;
 							continue;
 						}
 					}
@@ -1790,6 +1924,13 @@ namespace bitforge::editor
 					const auto handled = ui.dispatch(event);
 					if ((!handled || !handled.value()) && key == Key::Escape)
 					{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+						if (watches_open)
+						{
+							ShowWatches(false);
+							continue;
+						}
+#endif
 						if (search_open)
 							ShowSearch(false);
 						else
@@ -1830,7 +1971,7 @@ namespace bitforge::editor
 			const float primary_height = narrow ? 90 : toolbar;
 			bool show_extra_row = search_open;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-			show_extra_row = show_extra_row || editing_breakpoint.has_value();
+			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
 			top_height = primary_height + (show_extra_row ? search_height : 0);
 			const float sidebar_scale = panel / rail;
@@ -1883,6 +2024,8 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (editing_breakpoint)
 				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});
+			if (watches_open)
+				place_row(watch_controls,std::array{0.24f,0.10f,0.48f,0.10f,0.08f});
 #endif
 			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}
@@ -1927,7 +2070,10 @@ namespace bitforge::editor
 				else if (debug->Paused() && (!was_paused || request != DebugResume::Wait))
 					ReportPause();
 				else if (was_paused && !debug->Paused())
+				{
+					RefreshWatches();
 					Status("Script continued");
+				}
 			}
 			RefreshExecution();
 			if (play_scene)

@@ -378,6 +378,45 @@ namespace bitforge::scripting
 
 		using Breakpoints = std::map<std::pair<FunctionId, Id>, std::optional<DebugCondition>>;
 
+		bool ParseDebugIndex(std::string_view text, std::size_t& value)
+		{
+			if (text.empty())
+				return false;
+			const auto end = text.data() + text.size();
+			const auto result = std::from_chars(text.data(), end, value);
+			return result.ec == std::errc{} && result.ptr == end;
+		}
+
+		std::optional<DebugSlot> ParseDebugSlot(std::string_view text)
+		{
+			DebugSlot slot{};
+			if (text.starts_with("arg"))
+			{
+				slot.kind = DebugSlot::Kind::Parameter;
+				text.remove_prefix(3);
+			}
+			else if (text.starts_with("local"))
+			{
+				slot.kind = DebugSlot::Kind::Local;
+				text.remove_prefix(5);
+			}
+			else
+				return std::nullopt;
+			if (!ParseDebugIndex(text, slot.index))
+				return std::nullopt;
+			return slot;
+		}
+
+		std::optional<DebugValue> ReadDebugSlot(const BytecodeFrameView& frame, DebugSlot slot) noexcept
+		{
+			const bool parameter = slot.kind == DebugSlot::Kind::Parameter;
+			const auto values = parameter ? frame.parameters : frame.locals;
+			if (slot.index >= values.size())
+				return std::nullopt;
+			const auto type = parameter ? frame.parameter_types[slot.index] : frame.local_slots[slot.index].type;
+			return DebugValue{type, values[slot.index]};
+		}
+
 		struct NodeVisit
 		{
 			SourceLocation source;
@@ -413,15 +452,11 @@ namespace bitforge::scripting
 				if (!found->second)
 					return true;
 				const auto& condition = *found->second;
-				const bool parameter = condition.kind == DebugCondition::SlotKind::Parameter;
-				const auto values = parameter ? frame.parameters : frame.locals;
-				if (condition.index >= values.size())
+				const auto observed = ReadDebugSlot(frame, condition.slot);
+				if (!observed || observed->type != condition.type)
 					return false;
-				const auto type = parameter ? frame.parameter_types[condition.index] : frame.local_slots[condition.index].type;
-				if (type != condition.type)
-					return false;
-				const auto value = values[condition.index];
-				return type == ValueType::F32 ? DecodeF32(value) == DecodeF32(condition.equals) : value == condition.equals;
+				return observed->type == ValueType::F32 ?
+					DecodeF32(observed->value) == DecodeF32(condition.equals) : observed->value == condition.equals;
 			}
 		};
 
@@ -890,34 +925,34 @@ namespace bitforge::scripting
 			state->execution->Drain(nodes);
 	}
 
+	std::optional<DebugWatch> ParseDebugWatch(std::string_view text)
+	{
+		DebugWatch watch{};
+		if (const auto separator = text.find('.'); separator != std::string_view::npos)
+		{
+			if (!ParseDebugIndex(text.substr(0, separator), watch.frame_from_top))
+				return std::nullopt;
+			text.remove_prefix(separator + 1);
+		}
+		const auto slot = ParseDebugSlot(text);
+		if (!slot)
+			return std::nullopt;
+		watch.slot = *slot;
+		return watch;
+	}
+
 	std::optional<DebugCondition> ParseBreakpointCondition(std::string_view text)
 	{
-		DebugCondition result{};
-		if (text.starts_with("arg"))
-		{
-			result.kind = DebugCondition::SlotKind::Parameter;
-			text.remove_prefix(3);
-		}
-		else if (text.starts_with("local"))
-		{
-			result.kind = DebugCondition::SlotKind::Local;
-			text.remove_prefix(5);
-		}
-		else
-			return std::nullopt;
-
 		const auto colon = text.find(':');
 		const auto equals = text.find('=');
-		if (colon == 0 || colon == std::string_view::npos || equals == std::string_view::npos || equals < colon)
+		if (colon == std::string_view::npos || equals == std::string_view::npos || equals < colon)
 			return std::nullopt;
-		const auto end = text.data() + colon;
-		const auto index = std::from_chars(text.data(), end, result.index);
+		const auto slot = ParseDebugSlot(text.substr(0, colon));
 		const auto type = ParseScalarType(text.substr(colon + 1, equals - colon - 1));
-		if (index.ec != std::errc{} || index.ptr != end || !type ||
-			!ParseScalarLiteral(*type, text.substr(equals + 1), result.equals))
+		Scalar value;
+		if (!slot || !type || !ParseScalarLiteral(*type, text.substr(equals + 1), value))
 			return std::nullopt;
-		result.type = *type;
-		return result;
+		return DebugCondition{*slot, *type, value};
 	}
 
 	void DebugSession::SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition)
@@ -934,6 +969,12 @@ namespace bitforge::scripting
 	std::optional<BytecodeFrameView> DebugSession::InspectPaused(std::size_t from_top) const noexcept
 	{
 		return state->paused_update ? state->paused_update->Inspect(from_top) : std::nullopt;
+	}
+
+	std::optional<DebugValue> DebugSession::InspectWatch(DebugWatch watch) const noexcept
+	{
+		const auto frame = InspectPaused(watch.frame_from_top);
+		return frame ? ReadDebugSlot(*frame, watch.slot) : std::nullopt;
 	}
 
 	void DebugSession::DiscardPausedUpdate() noexcept

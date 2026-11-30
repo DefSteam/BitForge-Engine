@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -191,7 +191,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -293,6 +293,31 @@ with log.open("w") as output:
             capture("unconditional-breakpoint.png")
             keyboard("F9")
             see("Breakpoint removed · 301/304")
+        elif args.mode=="watches":
+            keyboard("F9",control=True,shift=True)
+            see("Watches · enter")
+            type_text("arg")
+            keyboard("Return")
+            see("Invalid watch")
+            keyboard("a",True)
+            type_text("local0")
+            keyboard("Return")
+            see("Watch added · local0")
+            type_text("0.local00")
+            keyboard("Return")
+            see("Watch already exists · local0")
+            keyboard("a",True)
+            type_text("1.arg0")
+            keyboard("Return")
+            see("Watch added · 1.arg0")
+            capture("watch-list.png")
+            click(1103,67)
+            see("Watch removed · 1.arg0")
+            keyboard("Escape")
+            keyboard("F9",control=True,shift=True)
+            wait_for(lambda: text().count("Watches · enter") == 2)
+            click(1103,67)
+            see("Watch removed · local0")
         elif args.mode=="search":
             def search(query):
                 keyboard("f",True)
