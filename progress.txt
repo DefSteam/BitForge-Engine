@@ -5,7 +5,7 @@ Updated: 2026-11-29. Active objective: complete `instructions.txt`; preserve all
 ## Repository state
 
 - Branch `master` tracks `origin/master`; `origin` is `git@github.com:DefSteam/BitForge-Engine.git` (BitForge fork) and `upstream` is Wicked Engine. No remote changes made.
-- Existing HEAD: `873d960 Prepare BitForge Engine foundation` (`origin/master`). Latest committed foundation work covers branding, C++20/CMake, gameplay handles/registration, tests, README and architecture notes.
+- Prior foundation commit: `873d960 Prepare BitForge Engine foundation`. Final task checkpoint: `4d6203f Finalize Linux foundation validation and build options`, pushed successfully to verified `origin/master` (full hash `4d6203f9ae152b0be4235afa199eaa1a191a0b8e`). The committed work covers branding, C++20/CMake, gameplay handles/registration, tests, README/architecture notes, final validation record and this tracker.
 - At resume, preserved worktree changes: `CMakeLists.txt`, `Samples/Tests/CMakeLists.txt`, and `Content/Documentation/BitForge-Foundation.md`; untracked `AGENTS.md`, `instructions.txt`, and ignored build/log artifacts are also present. Do not discard or sweep these into commits without review.
 - This progress file is newly created per the task instructions. No earlier progress file existed.
 
@@ -20,7 +20,7 @@ Updated: 2026-11-29. Active objective: complete `instructions.txt`; preserve all
 | Architecture, coordinate/precision, scripting boundary docs | completed, current diff pending review | `Content/Documentation/BitForge-Foundation.md`; reports current RH/Z-up/cm/double target mismatch and defers conversion. |
 | Final test/build/regression evidence | completed with limitation | Foundation document records Linux builds and editor/Vulkan scene/input/Lua, physics Lua and OBJ importer smoke checks. Re-ran all four available configuration pairs of focused test binaries; all passed. A fresh incremental CMake build could not be started because `cmake` is absent from this turn's PATH; no new build claim is made. No matched frame-time/memory benchmark; non-Linux targets untested. |
 | Meaningful commits and push | pending | Review diffs, commit only task changes (not unrelated/pre-existing user files), push only to verified BitForge origin if safe. |
-| Final completion audit and clean state | pending | Update this file with actual results, outstanding limitations and hashes. Preserve all pre-existing user changes. |
+| Final completion audit and clean state | completed with preserved input | All task changes are committed and pushed. Worktree is clean except for untracked user-provided `instructions.txt` (preserved) and ignored pre-existing `Build/` and `log.txt`. |
 
 ## Recorded verification and limits
 
@@ -28,6 +28,4 @@ See `Content/Documentation/BitForge-Foundation.md` for detailed reported command
 
 ## Next actions
 
-1. Review staged diff and commit the verified task changes.
-2. Push to verified `origin/master` if remote access permits; record the exact result.
-3. Recheck repository status and leave pre-existing untracked instructions and ignored build/log artifacts intact.
+No further task action is pending. If continuing later, restore CMake availability to rerun the incremental build; do not discard `instructions.txt` or ignored build/log artifacts.
