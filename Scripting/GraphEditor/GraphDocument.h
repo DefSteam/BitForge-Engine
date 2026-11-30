@@ -41,7 +41,7 @@ namespace bitforge::scripting
 		bool Disconnect(Id graph, Edge edge, Diagnostic& diagnostic);
 		bool SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic);
 		bool MoveNode(Id graph, Id node, NodePosition position, Diagnostic& diagnostic);
-		bool ApplyMergedSource(Source source, const Layout& incoming_layout, Diagnostic& diagnostic);
+		bool ApplyMergedRevision(GraphRevision revision, Diagnostic& diagnostic);
 		bool Undo();
 		bool Redo();
 

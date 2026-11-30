@@ -209,7 +209,7 @@ namespace bitforge::editor
 		struct StagedMerge
 		{
 			std::shared_ptr<const GraphRevision> working;
-			Source base;
+			GraphRevision base;
 			GraphRevision incoming;
 			std::string base_path, incoming_path;
 			struct Choice
@@ -219,7 +219,7 @@ namespace bitforge::editor
 			};
 			std::vector<Choice> choices;
 			std::vector<GraphMergeConflict> structural;
-			std::optional<Source> candidate;
+			std::optional<GraphRevision> candidate;
 		};
 		std::optional<StagedMerge> staged_merge;
 		bool merge_open = false;
@@ -987,10 +987,30 @@ namespace bitforge::editor
 			return text;
 		}
 
-		void ShowMergeResult(GraphMergeResult result, std::size_t selected_index = 0)
+		void EvaluateMerge(std::size_t selected_index = 0)
 		{
 			auto& stage = *staged_merge;
-			stage.candidate = std::move(result.source);
+			std::vector<StagedMerge::Choice> choices;
+			const auto resolve = [&](const GraphMergeConflict& conflict) {
+				const auto found = std::ranges::find_if(stage.choices,[&](const auto& choice) {
+					return choice.conflict.SameField(conflict);
+				});
+				const auto preference = found == stage.choices.end() ? GraphMergePreference::None : found->preference;
+				choices.push_back({conflict,preference});
+				return preference;
+			};
+			auto result = MergeGraphSources(stage.base.logic,stage.working->logic,stage.incoming.logic,
+				GraphMergePreference::None,resolve);
+			stage.candidate.reset();
+			if (result.source)
+			{
+				auto positions = MergeGraphLayouts(*result.source,{stage.base.logic,stage.base.layout},
+					{stage.working->logic,stage.working->layout},{stage.incoming.logic,stage.incoming.layout},resolve);
+				if (positions.layout)
+					stage.candidate.emplace(GraphRevision{std::move(*result.source),std::move(*positions.layout)});
+				result.conflicts = std::move(positions.conflicts);
+			}
+			stage.choices = std::move(choices);
 			stage.structural.clear();
 			for (auto& item : result.conflicts)
 				if (!item.can_choose_side)
@@ -1024,15 +1044,8 @@ namespace bitforge::editor
 				return;
 			}
 			Diagnostic diagnostic;
-			const fs::path base_file(base_path.value());
-			std::ifstream base_input(base_file,std::ios::binary);
-			Source base;
-			if (base_file.extension() != ".bf" || !base_input)
-			{
-				Status("Open a .bf source file for the merge base.");
-				return;
-			}
-			if (!ReadSource(base_input,base,diagnostic))
+			const auto base = GraphDocument::Open(base_path.value(),diagnostic);
+			if (!base)
 			{
 				Status("Base graph · " + diagnostic.message);
 				return;
@@ -1043,14 +1056,9 @@ namespace bitforge::editor
 				Status("Incoming graph · " + diagnostic.message);
 				return;
 			}
-			staged_merge.emplace(StagedMerge{document->Snapshot(),std::move(base),incoming->Current(),
+			staged_merge.emplace(StagedMerge{document->Snapshot(),base->Current(),incoming->Current(),
 				base_path.value(),incoming_path.value()});
-			auto& stage = *staged_merge;
-			auto result = MergeGraphSources(stage.base,stage.working->logic,stage.incoming.logic);
-			for (const auto& item : result.conflicts)
-				if (item.can_choose_side)
-					stage.choices.push_back({item});
-			ShowMergeResult(std::move(result));
+			EvaluateMerge();
 		}
 
 		bool CheckMergePreview()
@@ -1081,14 +1089,7 @@ namespace bitforge::editor
 				return;
 			}
 			stage.choices[index.value()].preference = preference;
-			const auto resolve = [&](const GraphMergeConflict& conflict) {
-				const auto found = std::ranges::find_if(stage.choices,[&](const auto& choice) {
-					return choice.conflict.SameField(conflict);
-				});
-				return found == stage.choices.end() ? GraphMergePreference::None : found->preference;
-			};
-			ShowMergeResult(MergeGraphSources(stage.base,stage.working->logic,stage.incoming.logic,
-				GraphMergePreference::None,resolve),index.value());
+			EvaluateMerge(index.value());
 		}
 
 		void GoToMergeConflict()
@@ -1117,7 +1118,7 @@ namespace bitforge::editor
 			if (!CheckMergePreview() || !staged_merge->candidate)
 				return;
 			Diagnostic diagnostic;
-			if (!document->ApplyMergedSource(*staged_merge->candidate,staged_merge->incoming.layout,diagnostic))
+			if (!document->ApplyMergedRevision(*staged_merge->candidate,diagnostic))
 			{
 				Status(diagnostic.message);
 				return;

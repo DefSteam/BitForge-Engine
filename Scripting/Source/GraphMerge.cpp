@@ -297,4 +297,46 @@ namespace bitforge::scripting
 				.reason = "merged source line " + std::to_string(diagnostic.line) + ": " + diagnostic.message}}};
 		return {std::move(validated), {}};
 	}
+
+	GraphLayoutMergeResult MergeGraphLayouts(const Source& merged, GraphLayoutInput base, GraphLayoutInput ours,
+		GraphLayoutInput theirs, const GraphConflictResolver& resolve)
+	{
+		for (const auto& revision : {base, ours, theirs})
+			if (merged.id == 0 || revision.source.id != merged.id || revision.layout.source != merged.id)
+				return {std::nullopt, {{.location = {{merged.id, 0}, 0, 0}, .field = "layout",
+					.reason = "all layouts must match the merged asset ID"}}};
+		const auto position = [](GraphLayoutInput input, Id graph, Id node, const NodePosition* inherited) -> const NodePosition*
+		{
+			const auto source_graph = input.source.graphs.find(graph);
+			// A deleted record has no position to contribute if the merge keeps it.
+			if (source_graph == input.source.graphs.end() || !source_graph->second.nodes.contains(node))
+				return inherited;
+			const auto positions = input.layout.nodes.find(graph);
+			if (positions == input.layout.nodes.end())
+				return nullptr;
+			const auto found = positions->second.find(node);
+			return found == positions->second.end() ? nullptr : &found->second;
+		};
+		const auto format = [](NodePosition value)
+		{
+			return std::to_string(value.x) + ", " + std::to_string(value.y);
+		};
+		Merge merger{GraphMergePreference::None, resolve};
+		Layout result{merged.id};
+		for (const auto& [graph_id, graph] : merged.graphs)
+			for (const auto& [node, item] : graph.nodes)
+			{
+				const GraphMergeConflict site{.record = GraphChangeRecord::Node,
+					.location = {{merged.id, graph_id}, node, 0}};
+				const auto* origin = position(base, graph_id, node, nullptr);
+				const auto* chosen = merger.Choose(site, "position", origin,
+					position(ours, graph_id, node, origin), position(theirs, graph_id, node, origin), format,
+					"both revisions changed this node position");
+				if (chosen)
+					result.nodes[graph_id].emplace(node, *chosen);
+			}
+		if (!merger.conflicts.empty())
+			return {std::nullopt, std::move(merger.conflicts)};
+		return {std::move(result), {}};
+	}
 }

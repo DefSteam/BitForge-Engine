@@ -173,6 +173,12 @@ if args.mode in ("dev", "cache", "diff", "merge"):
         shutil.copy2(fixture, work / "base.bf")
         incoming_text = fixture.read_text().replace('"42"', '"9"').replace('"Answer"', '"Incoming graph"')
         (work / "incoming.bf").write_text(incoming_text)
+        base_layout = layout.read_text()
+        ours_layout = base_layout.replace("102 10240", "102 20480")
+        incoming_layout = base_layout.replace("102 10240", "102 30720").replace("245760 20480", "245760 40960")
+        (work / "base.bflayout").write_text(base_layout)
+        (work / "incoming.bflayout").write_text(incoming_layout)
+        layout.write_text(ours_layout)
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -308,21 +314,32 @@ with log.open("w") as output:
             click(1090,67)
             wait_for(lambda: text().count("Merge conflicts · 1") == 2)
             click(905,111)
-            see("Merge ready")
+            wait_for(lambda: text().count("Merge conflicts · 1") == 3)
             click(1040,111)
-            wait_for(lambda: text().count("Merge ready") == 2)
+            wait_for(lambda: text().count("Merge conflicts · 1") == 4)
+            click(555,111)
+            keyboard("Down")
+            keyboard("Return")
+            click(780,111)
+            see("node #102 · position · base 10240, 20480 | ours 20480, 20480 | incoming 30720, 20480")
+            capture("merge-position-conflict.png")
+            click(1040,111)
+            see("Merge ready")
             click(1200,111)
             see("Merge applied · save to write the working asset")
-            assert '"42"' in graph.read_text()
+            assert '"42"' in graph.read_text() and layout.read_text() == ours_layout
             keyboard("z",True)
             keyboard("s",True)
             see("Graph saved")
             assert '"7"' in graph.read_text() and '"Incoming graph"' not in graph.read_text()
+            assert layout.read_text() == ours_layout
             keyboard("y",True)
             keyboard("s",True)
             wait_for(lambda: text().count("Graph saved") == 2)
             assert '"9"' in graph.read_text() and '"Incoming graph"' in graph.read_text()
             assert (work / "incoming.bf").read_text() == incoming_text
+            assert layout.read_text() == incoming_layout
+            assert (work / "incoming.bflayout").read_text() == incoming_layout
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

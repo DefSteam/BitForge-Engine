@@ -32,9 +32,26 @@ namespace bitforge::scripting
 
 	using GraphConflictResolver = std::function<GraphMergePreference(const GraphMergeConflict&)>;
 
+	struct GraphLayoutMergeResult
+	{
+		std::optional<Layout> layout;
+		std::vector<GraphMergeConflict> conflicts;
+	};
+
+	struct GraphLayoutInput
+	{
+		const Source& source;
+		const Layout& layout;
+	};
+
 	// Compare three structurally valid revisions of the same asset, using stable
 	// IDs. Favoring one side resolves overlapping source edits only. The
 	// resulting graph still has to pass source-format integrity checks.
 	GraphMergeResult MergeGraphSources(const Source& base, const Source& ours, const Source& theirs,
 		GraphMergePreference preference = GraphMergePreference::None, const GraphConflictResolver& resolve = {});
+
+	// Reconcile explicit positions for nodes present in the merged logic.
+	// A missing position represents the canvas's default placement.
+	GraphLayoutMergeResult MergeGraphLayouts(const Source& merged, GraphLayoutInput base, GraphLayoutInput ours,
+		GraphLayoutInput theirs, const GraphConflictResolver& resolve = {});
 }

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <ranges>
 #include <sstream>
 #include <utility>
 
@@ -348,35 +349,20 @@ namespace bitforge::scripting
 		return true;
 	}
 
-	bool GraphDocument::ApplyMergedSource(Source source, const Layout& incoming_layout, Diagnostic& diagnostic)
+	bool GraphDocument::ApplyMergedRevision(GraphRevision revision, Diagnostic& diagnostic)
 	{
 		const auto& working = Current();
-		if (source.id != working.logic.id || incoming_layout.source != source.id)
-			return Fail(diagnostic, "merge source and layout must match the open asset");
-		if (CanonicalLogic(source) == CanonicalLogic(working.logic))
+		if (revision.logic.id != working.logic.id)
+			return Fail(diagnostic, "merge source must match the open asset");
+		if (!CheckLayout(revision.logic, revision.layout, diagnostic))
+			return false;
+		const auto populated = [](const auto& item) { return !item.second.empty(); };
+		if (CanonicalLogic(revision.logic) == CanonicalLogic(working.logic) &&
+			std::ranges::equal(revision.layout.nodes | std::views::filter(populated),
+				working.layout.nodes | std::views::filter(populated)))
 		{
 			diagnostic = {};
 			return true;
-		}
-		GraphRevision revision{std::move(source), working.layout};
-		std::erase_if(revision.layout.nodes, [&](const auto& item) {
-			return !revision.logic.graphs.contains(item.first);
-		});
-		for (auto& [id, positions] : revision.layout.nodes)
-		{
-			const auto& nodes = revision.logic.graphs.at(id).nodes;
-			std::erase_if(positions, [&](const auto& position) { return !nodes.contains(position.first); });
-		}
-		for (const auto& [id, positions] : incoming_layout.nodes)
-		{
-			const auto added_graph = revision.logic.graphs.find(id);
-			if (added_graph == revision.logic.graphs.end())
-				continue;
-			const auto old_graph = working.logic.graphs.find(id);
-			for (const auto& [node, position] : positions)
-				if (added_graph->second.nodes.contains(node) &&
-					(old_graph == working.logic.graphs.end() || !old_graph->second.nodes.contains(node)))
-					revision.layout.nodes[id].emplace(node, position);
 		}
 		return GraphEdit(std::move(revision), diagnostic);
 	}

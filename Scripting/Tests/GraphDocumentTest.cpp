@@ -1,5 +1,6 @@
 #include "GraphDocument.h"
 #include "Compiler.h"
+#include "GraphMerge.h"
 
 #include <chrono>
 #include <filesystem>
@@ -41,24 +42,33 @@ namespace
 		auto loaded = GraphDocument::Open(path, diagnostic);
 		Require(loaded.has_value(), "open graph for merge transaction");
 		auto& document = *loaded;
+		const auto baseline = document.Snapshot();
 		Require(document.MoveNode(101, 102, {16, 32}, diagnostic), "prepare a local layout edit");
 		const auto working = document.Snapshot();
 		auto incoming = working->logic;
 		incoming.graphs.at(101).name = "Merged";
 		incoming.graphs.at(101).nodes.emplace(110, Node{"return", {}, {}});
-		const Layout layout{100, {{101, {{102, {64, 64}}, {110, {256, 64}}}}}};
-		Require(document.ApplyMergedSource(incoming, layout, diagnostic) &&
+		auto incoming_layout = baseline->layout;
+		incoming_layout.nodes[101][110] = {256, 64};
+		const auto layout = MergeGraphLayouts(incoming, {baseline->logic, baseline->layout},
+			{working->logic, working->layout}, {incoming, incoming_layout});
+		Require(layout.layout && document.ApplyMergedRevision({incoming, *layout.layout}, diagnostic) &&
 			document.Current().layout.nodes.at(101).at(102).x == 16 &&
 			document.Current().layout.nodes.at(101).at(110).x == 256,
 			"merge keeps local positions and imports positions for newly added nodes");
 		const auto merged = document.Snapshot();
-		Require(document.ApplyMergedSource(incoming, layout, diagnostic) && document.Snapshot() == merged,
+		Require(document.ApplyMergedRevision({incoming, *layout.layout}, diagnostic) && document.Snapshot() == merged,
 			"a no-op merge leaves history intact");
 		Require(document.Undo() && document.Snapshot() == working &&
 			document.Redo() && document.Snapshot() == merged, "merge is one undoable edit");
 		incoming.graphs.at(101).edges.push_back({103, 999});
-		Require(!document.ApplyMergedSource(std::move(incoming), layout, diagnostic) && document.Snapshot() == merged,
+		Require(!document.ApplyMergedRevision({std::move(incoming), *layout.layout}, diagnostic) && document.Snapshot() == merged,
 			"invalid merged source leaves the transaction untouched");
+		auto position_only = document.Current();
+		position_only.layout.nodes[101][102] = {512, -32};
+		Require(document.ApplyMergedRevision(std::move(position_only), diagnostic) &&
+			document.Current().layout.nodes.at(101).at(102).x == 512 && document.Undo() &&
+			document.Snapshot() == merged, "position-only merge can be undone");
 	}
 }
 

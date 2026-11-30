@@ -265,6 +265,45 @@ namespace
 		theirs.id += 1;
 		Require(!MergeGraphSources(base, ours, theirs).source, "merge rejects different asset IDs");
 	}
+
+	void TestLayoutMerge(const std::filesystem::path& samples)
+	{
+		std::istringstream input(ReadFile(samples / "Source" / "Answer.bf"));
+		Diagnostic diagnostic;
+		Source source;
+		Require(ReadSource(input, source, diagnostic), diagnostic.message);
+		const Layout base{100, {{101, {{102, {1, 2}}, {104, {10, 20}}}}}};
+		auto ours = base;
+		auto theirs = base;
+		ours.nodes[101][102] = {3, 4};
+		theirs.nodes[101][104] = {-30, 40};
+		const auto independent = MergeGraphLayouts(source, {source, base}, {source, ours}, {source, theirs});
+		Require(independent.layout && independent.conflicts.empty() &&
+			independent.layout->nodes.at(101).at(102) == NodePosition{3, 4} &&
+			independent.layout->nodes.at(101).at(104) == NodePosition{-30, 40},
+			"position changes on separate nodes combine");
+		theirs.nodes[101][102] = {5, 6};
+		const auto conflicts = MergeGraphLayouts(source, {source, base}, {source, ours}, {source, theirs});
+		Require(!conflicts.layout && conflicts.conflicts.size() == 1 &&
+			conflicts.conflicts.front().location == SourceLocation{{100, 101}, 102, 0} &&
+			conflicts.conflicts.front().field == "position" && conflicts.conflicts.front().base == "1, 2",
+			"competing position edits report coordinates by stable node ID");
+		const auto resolved = MergeGraphLayouts(source, {source, base}, {source, ours}, {source, theirs},
+			[](const GraphMergeConflict&) { return GraphMergePreference::Theirs; });
+		Require(resolved.layout && resolved.layout->nodes == theirs.nodes, "select the incoming position");
+
+		auto deleted = source;
+		deleted.graphs.at(101).nodes.erase(102);
+		deleted.graphs.at(101).edges.clear();
+		ours.nodes[101].erase(102);
+		const auto kept = MergeGraphLayouts(source, {source, base}, {deleted, ours}, {source, theirs});
+		Require(kept.layout && kept.layout->nodes == theirs.nodes, "deleting a source node does not move a retained node");
+		const auto pruned = MergeGraphLayouts(deleted, {source, base}, {deleted, ours}, {source, theirs});
+		Require(pruned.layout && !pruned.layout->nodes.at(101).contains(102), "prune positions for deleted nodes");
+		const auto removed_position = MergeGraphLayouts(source, {source, base}, {source, ours}, {source, base});
+		Require(removed_position.layout && !removed_position.layout->nodes.at(101).contains(102),
+			"explicit position removal on a surviving node restores default placement");
+	}
 }
 
 int main(int argc, char** argv)
@@ -278,6 +317,7 @@ int main(int argc, char** argv)
 		TestProject(samples);
 		TestDiff(samples);
 		TestMerge(samples);
+		TestLayoutMerge(samples);
 	}
 	catch (const std::exception& error)
 	{

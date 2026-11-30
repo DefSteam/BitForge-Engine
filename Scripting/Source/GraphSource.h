@@ -87,6 +87,7 @@ namespace bitforge::scripting
 		// Signed canvas coordinates in units of 1/1024 of a logical pixel.
 		std::int64_t x = 0;
 		std::int64_t y = 0;
+		bool operator==(const NodePosition&) const = default;
 	};
 
 	struct Layout
