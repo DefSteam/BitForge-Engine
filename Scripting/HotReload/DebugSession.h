@@ -61,6 +61,9 @@ namespace bitforge::scripting
 		Scalar equals;
 	};
 
+	// Parse argN:type=value or localN:type=value using compiler scalar syntax.
+	std::optional<DebugCondition> ParseBreakpointCondition(std::string_view text);
+
 	// Editor-internal play-session controller. The owner calls ManualCompile,
 	// Publish and Stop between world updates. Job workers only build modules.
 	class DebugSession

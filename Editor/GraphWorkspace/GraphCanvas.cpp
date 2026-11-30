@@ -334,10 +334,15 @@ namespace bitforge::editor
 		execution_marks.assign(marks.begin(), marks.end());
 	}
 
+	void GraphCanvas::SetBreakpoints(std::span<const BreakpointMark> marks)
+	{
+		breakpoint_marks.assign(marks.begin(), marks.end());
+	}
+
 	void GraphCanvas::PrepareExecution() const
 	{
 		execution_vertices.clear();
-		if (execution_marks.empty())
+		if (execution_marks.empty() && breakpoint_marks.empty())
 			return;
 		const auto top = ToGraph({bounds.x,bounds.y});
 		const Bounds visible{top.x,top.y,bounds.width/scale,bounds.height/scale};
@@ -345,23 +350,33 @@ namespace bitforge::editor
 		{
 			if (!Intersects(visible,{p.x,p.y,node_width,box.height}))
 				return;
-			const auto hit = std::ranges::lower_bound(execution_marks,box.id,{},&ExecutionMark::node);
-			if (hit == execution_marks.end() || hit->node != box.id)
-				return;
 			const auto screen = ToView(p);
-			const XMFLOAT4 color = hit->bytecode && hit->native ? XMFLOAT4(0.78f,0.53f,1,1) :
-				hit->native ? XMFLOAT4(0.2f,0.94f,0.59f,1) : XMFLOAT4(1,0.73f,0.27f,1);
-			const auto rect = [&](float width, float height)
+			const auto rect = [&](Point origin, float width, float height, XMFLOAT4 color)
 			{
-				const Point right{screen.x+width,screen.y};
-				const Point bottom{screen.x,screen.y+height};
+				const Point right{origin.x+width,origin.y};
+				const Point bottom{origin.x,origin.y+height};
 				const Point corner{right.x,bottom.y};
-				for (const auto pos : {screen,right,corner,screen,corner,bottom})
+				for (const auto pos : {origin,right,corner,origin,corner,bottom})
 					execution_vertices.push_back({{pos.x,pos.y,0,1},color});
 			};
-			const float thickness = std::clamp(4 * scale,2.0f,4.0f);
-			rect(node_width * scale,thickness);
-			rect(thickness,box.height * scale);
+			const auto hit = std::ranges::lower_bound(execution_marks,box.id,{},&ExecutionMark::node);
+			if (hit != execution_marks.end() && hit->node == box.id)
+			{
+				const XMFLOAT4 color = hit->bytecode && hit->native ? XMFLOAT4(0.78f,0.53f,1,1) :
+					hit->native ? XMFLOAT4(0.2f,0.94f,0.59f,1) : XMFLOAT4(1,0.73f,0.27f,1);
+				const float thickness = std::clamp(4 * scale,2.0f,4.0f);
+				rect(screen,node_width * scale,thickness,color);
+				rect(screen,thickness,box.height * scale,color);
+			}
+			const auto breakpoint = std::ranges::lower_bound(breakpoint_marks,box.id,{},&BreakpointMark::node);
+			if (breakpoint != breakpoint_marks.end() && breakpoint->node == box.id)
+			{
+				const float size = std::clamp(12 * scale,4.0f,12.0f);
+				const Point corner{screen.x+(node_width-22)*scale,screen.y+8*scale};
+				rect(corner,size,size,{1,0.29f,0.40f,1});
+				if (breakpoint->conditional)
+					rect({corner.x+size*0.22f,corner.y+size*0.22f},size*0.56f,size*0.56f,{0.11f,0.14f,0.19f,1});
+			}
 		};
 		const auto start = std::lower_bound(boxes.begin(),boxes.end(),visible.x - node_width,
 			[](const Box& box, float x) { return box.point.x < x; });

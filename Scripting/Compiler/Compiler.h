@@ -11,6 +11,10 @@
 
 namespace bitforge::scripting
 {
+	// Shared scalar syntax for authored values and Debug conditions.
+	std::optional<ValueType> ParseScalarType(std::string_view name);
+	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value);
+
 	struct CompileError
 	{
 		SourceLocation location;

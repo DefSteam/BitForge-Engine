@@ -181,16 +181,23 @@ namespace
 		}
 		ScriptWorld world(scene, registry);
 		Require(world.Start(session.Lifecycle()), "start interpreted breakpoint world");
-		const auto condition = [](float value)
-		{
-			return DebugCondition{DebugCondition::SlotKind::Local, 0, ValueType::F32, EncodeF32(value)};
-		};
-		session.SetBreakpoint(boost, 304, true, condition(99));
+		const auto never = ParseBreakpointCondition("local0:f32=99");
+		const auto first_value = ParseBreakpointCondition("local0:f32=0");
+		const auto argument = ParseBreakpointCondition("arg2:i32=-7");
+		const auto boolean = ParseBreakpointCondition("arg0:bool=true");
+		Require(never && first_value && argument && argument->kind == DebugCondition::SlotKind::Parameter &&
+			argument->index == 2 && argument->type == ValueType::I32 && argument->equals == -7 &&
+			boolean && boolean->type == ValueType::Bool && boolean->equals == 1,
+			"editor condition grammar retains typed values and slot identity");
+		for (const auto invalid : {"arg-1:i32=0", "local:i32=3", "arg0:f32=nan", "arg0:i32=2147483648",
+			"arg0:bool=1", "arg0:vector=0", "arg0:i32=3x", "arg0=i32:3"})
+			Require(!ParseBreakpointCondition(invalid), "reject malformed debug condition");
+		session.SetBreakpoint(boost, 304, true, never);
 		Require(session.UpdateWorld(world, 1.0f / 60) && !session.Paused() &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
 			"false typed condition does not stop an actor update");
 
-		session.SetBreakpoint(boost, 304, true, condition(0));
+		session.SetBreakpoint(boost, 304, true, first_value);
 		const auto paused_at = [&](Id node)
 		{
 			const auto frame = session.InspectPaused();

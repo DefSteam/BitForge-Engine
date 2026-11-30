@@ -28,39 +28,43 @@ namespace bitforge::scripting
 			return result.ec == std::errc{} && result.ptr == end;
 		}
 
-		std::optional<ValueType> ParseType(std::string_view type)
-		{
-			if (type == "i32")
-				return ValueType::I32;
-			if (type == "bool")
-				return ValueType::Bool;
-			if (type == "f32")
-				return ValueType::F32;
-			return std::nullopt;
-		}
+	}
 
-		bool Literal(ValueType type, std::string_view text, Scalar& value)
+	std::optional<ValueType> ParseScalarType(std::string_view type)
+	{
+		if (type == "i32")
+			return ValueType::I32;
+		if (type == "bool")
+			return ValueType::Bool;
+		if (type == "f32")
+			return ValueType::F32;
+		return std::nullopt;
+	}
+
+	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value)
+	{
+		if (type == ValueType::I32)
+			return ParseInteger(text, value);
+		if (type == ValueType::F32)
 		{
-			if (type == ValueType::I32)
-				return ParseInteger(text, value);
-			if (type == ValueType::F32)
-			{
-				if (text.empty())
-					return false;
-				float parsed = 0;
-				const auto end = text.data() + text.size();
-				const auto result = std::from_chars(text.data(), end, parsed, std::chars_format::general);
-				if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed))
-					return false;
-				value = EncodeF32(parsed);
-				return true;
-			}
-			if (type != ValueType::Bool || (text != "true" && text != "false"))
+			if (text.empty())
 				return false;
-			value = text == "true" ? 1 : 0;
+			float parsed = 0;
+			const auto end = text.data() + text.size();
+			const auto result = std::from_chars(text.data(), end, parsed, std::chars_format::general);
+			if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed))
+				return false;
+			value = EncodeF32(parsed);
 			return true;
 		}
+		if (type != ValueType::Bool || (text != "true" && text != "false"))
+			return false;
+		value = text == "true" ? 1 : 0;
+		return true;
+	}
 
+	namespace
+	{
 		std::string_view TypeName(ValueType type)
 		{
 			switch (type)
@@ -222,7 +226,7 @@ namespace bitforge::scripting
 
 				for (const auto& [pin_id, pin] : node.pins)
 				{
-					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParseType(pin.type);
+					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParseScalarType(pin.type);
 					if (!type)
 						return Fail("unsupported pin type: " + pin.type, node_id, pin_id);
 					if ((IsExecution(pin.kind) && !pin.type.empty()) ||
@@ -256,7 +260,7 @@ namespace bitforge::scripting
 					const auto value = ports.Take(PinKind::DataOut, "value");
 					Scalar literal = 0;
 					if (!initial.pin || !value.pin || initial.type != value.type ||
-						!Literal(initial.type, initial.pin->default_value, literal) || !ports.Done())
+						!ParseScalarLiteral(initial.type, initial.pin->default_value, literal) || !ports.Done())
 						return Fail("local requires a typed initial literal and matching value output", node_id);
 					if (fn.initial.size() >= max_registers)
 						return Fail("local slot budget exceeded", node_id);
@@ -312,7 +316,7 @@ namespace bitforge::scripting
 					if (!fn.links.contains(pin.id))
 					{
 						Scalar literal;
-						if (!Literal(pin.type, pin.pin->default_value, literal))
+						if (!ParseScalarLiteral(pin.type, pin.pin->default_value, literal))
 							return Fail("missing input or invalid default literal", id, pin.id);
 					}
 					info.inputs.push_back(pin);
@@ -413,7 +417,7 @@ namespace bitforge::scripting
 						if (member_id == 0 || member == fn.source->members.end() ||
 							member->second.kind != MemberKind::Variable)
 							return Fail("unknown script variable member", id);
-						const auto value_type = ParseType(member->second.type);
+						const auto value_type = ParseScalarType(member->second.type);
 						if (!value_type || *value_type == ValueType::Void)
 							return Fail("unsupported script variable type", id);
 						info.binding = {ScriptVariableBindingTypeId(current.asset),
@@ -451,7 +455,7 @@ namespace bitforge::scripting
 						if (!fn.links.contains(pin.id))
 						{
 							Scalar literal = 0;
-							if (!Literal(pin.type, pin.pin->default_value, literal))
+							if (!ParseScalarLiteral(pin.type, pin.pin->default_value, literal))
 								return Fail("missing input or invalid default literal", id, pin.id);
 						}
 						info.inputs.push_back(pin);
@@ -525,7 +529,7 @@ namespace bitforge::scripting
 			if (edge == fn.links.end())
 			{
 				step.kind = Instruction::Kind::Constant;
-				if (!Literal(input.type, input.pin->default_value, step.constant))
+				if (!ParseScalarLiteral(input.type, input.pin->default_value, step.constant))
 					return Fail("invalid default value", input.node, input.id);
 			}
 			else
@@ -720,9 +724,9 @@ namespace bitforge::scripting
 						return Fail("invalid or duplicate source member ID");
 					if (member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
-					const auto type = ParseType(member.type);
+					const auto type = ParseScalarType(member.type);
 					Scalar initial = 0;
-					if (!type || *type == ValueType::Void || !Literal(*type, member.default_value, initial))
+					if (!type || *type == ValueType::Void || !ParseScalarLiteral(*type, member.default_value, initial))
 						return Fail("unsupported or invalid script variable type/default");
 					class_members->push_back({member_id, *type, initial});
 				}

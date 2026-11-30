@@ -10,6 +10,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <limits>
 #include <mutex>
@@ -817,6 +818,36 @@ namespace bitforge::scripting
 		nodes.clear();
 		if (state->execution)
 			state->execution->Drain(nodes);
+	}
+
+	std::optional<DebugCondition> ParseBreakpointCondition(std::string_view text)
+	{
+		DebugCondition result{};
+		if (text.starts_with("arg"))
+		{
+			result.kind = DebugCondition::SlotKind::Parameter;
+			text.remove_prefix(3);
+		}
+		else if (text.starts_with("local"))
+		{
+			result.kind = DebugCondition::SlotKind::Local;
+			text.remove_prefix(5);
+		}
+		else
+			return std::nullopt;
+
+		const auto colon = text.find(':');
+		const auto equals = text.find('=');
+		if (colon == 0 || colon == std::string_view::npos || equals == std::string_view::npos || equals < colon)
+			return std::nullopt;
+		const auto end = text.data() + colon;
+		const auto index = std::from_chars(text.data(), end, result.index);
+		const auto type = ParseScalarType(text.substr(colon + 1, equals - colon - 1));
+		if (index.ec != std::errc{} || index.ptr != end || !type ||
+			!ParseScalarLiteral(*type, text.substr(equals + 1), result.equals))
+			return std::nullopt;
+		result.type = *type;
+		return result;
 	}
 
 	void DebugSession::SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition)

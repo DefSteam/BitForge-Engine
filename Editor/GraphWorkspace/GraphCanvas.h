@@ -18,6 +18,7 @@ namespace bitforge::editor
 		struct Bounds { float x = 0, y = 0, width = 0, height = 0; };
 		struct Hit { Id node = 0, pin = 0; };
 		struct ExecutionMark { Id node; bool bytecode, native; };
+		struct BreakpointMark { Id node; bool conditional; };
 
 		void Reset();
 		void Invalidate();
@@ -38,6 +39,7 @@ namespace bitforge::editor
 		void SetWire(Id pin, Point pointer);
 		// Marks are sorted by stable node ID. They use a separate draw batch.
 		void SetExecution(std::span<const ExecutionMark> marks);
+		void SetBreakpoints(std::span<const BreakpointMark> marks);
 		void Draw(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const;
 
 	private:
@@ -85,6 +87,7 @@ namespace bitforge::editor
 		mutable bool dirty = true;
 		mutable std::vector<Vertex> vertices;
 		std::vector<ExecutionMark> execution_marks;
+		std::vector<BreakpointMark> breakpoint_marks;
 		mutable std::vector<Vertex> execution_vertices;
 		mutable std::vector<Label> labels;
 		mutable wi::graphics::PipelineState pipeline;

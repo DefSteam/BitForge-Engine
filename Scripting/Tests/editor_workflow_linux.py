@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -191,7 +191,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -273,6 +273,26 @@ with log.open("w") as output:
             see("Graph saved")
             wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
             capture("class-variable.png")
+        elif args.mode=="conditions":
+            click(405,128)
+            keyboard("F9",True)
+            see("Condition: arg0:i32=3")
+            type_text("local0:f32=nan")
+            keyboard("Return")
+            see("Invalid condition")
+            keyboard("a",True)
+            type_text("local0:f32=99")
+            keyboard("Return")
+            see("Conditional breakpoint set")
+            capture("conditional-breakpoint.png")
+            keyboard("F9",True)
+            keyboard("a",True)
+            keyboard("BackSpace")
+            keyboard("Return")
+            see("Unconditional breakpoint set")
+            capture("unconditional-breakpoint.png")
+            keyboard("F9")
+            see("Breakpoint removed · 301/304")
         elif args.mode=="search":
             def search(query):
                 keyboard("f",True)

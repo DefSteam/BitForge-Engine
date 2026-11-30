@@ -30,7 +30,6 @@
 #include <map>
 #include <ranges>
 #include <sstream>
-#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -47,7 +46,7 @@ namespace bitforge::editor
 #else
 		constexpr float find_button_x = 938;
 #endif
-		#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		constexpr float profile_button_x = find_button_x + 72;
 		constexpr float toolbar_end = profile_button_x + 82;
 #else
@@ -186,7 +185,7 @@ namespace bitforge::editor
 	{
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
-			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile };
+			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -229,7 +228,18 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		veyra::WidgetHandle debug_mode_list, profile_button;
 		bool profile_requested = false;
-		std::set<std::pair<FunctionId,Id>> breakpoints;
+		using BreakpointKey = std::pair<FunctionId,Id>;
+		struct BreakpointSetting
+		{
+			std::optional<DebugCondition> condition;
+			std::string expression;
+		};
+		std::map<BreakpointKey,BreakpointSetting> breakpoints;
+		veyra::WidgetHandle condition_title, condition_field;
+		std::array<veyra::WidgetHandle,4> condition_controls;
+		std::optional<BreakpointKey> editing_breakpoint;
+		bool breakpoint_marks_dirty = true;
+		FunctionId breakpoint_mark_graph;
 		DebugResume resume_action = DebugResume::Wait;
 		using ExecutionClock = std::chrono::steady_clock;
 		struct RecentNode
@@ -322,6 +332,14 @@ namespace bitforge::editor
 			{
 				return ui.create_button(controls,text,[this,command] { action = command; }).value();
 			};
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			condition_title = ui.create_text_box(controls,"Breakpoint").value();
+			condition_field = ui.create_editable_text(controls,"").value();
+			condition_controls = {condition_title,condition_field,
+				search_button("Apply condition",Action::ApplyCondition),search_button("Close",Action::CloseCondition)};
+			for (const auto control : condition_controls)
+				(void)ui.set_visible(control,false);
+#endif
 			search_field = ui.create_editable_text(controls,"").value();
 			search_list = ui.create_dropdown(controls,{"Search results"}).value();
 			search_controls = {search_field, search_button("Search",Action::SearchText),
@@ -493,6 +511,9 @@ namespace bitforge::editor
 		{
 			if (document)
 				canvas.SetGraph(document->Current(),graph);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			RefreshBreakpointMarks();
+#endif
 		}
 
 		const Graph* GraphSource() const
@@ -581,6 +602,8 @@ namespace bitforge::editor
 			Stop();
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			breakpoints.clear();
+			breakpoint_marks_dirty = true;
+			CloseCondition();
 #endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
@@ -613,6 +636,9 @@ namespace bitforge::editor
 				Status("Asset ID changed on disk. Search or open the project again.");
 				return false;
 			}
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			CloseCondition();
+#endif
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -633,6 +659,10 @@ namespace bitforge::editor
 
 		void ShowSearch(bool visible)
 		{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (visible)
+				CloseCondition();
+#endif
 			if (search_open != visible)
 			{
 				search_open = visible;
@@ -978,6 +1008,8 @@ namespace bitforge::editor
 			if (play_scene || !index || index.value() >= debug_modes.size() || debug_mode == debug_modes[index.value()])
 				return;
 			debug_mode = debug_modes[index.value()];
+			breakpoint_marks_dirty = true;
+			CloseCondition();
 			debug.reset();
 			compiled_source.reset();
 			Status("Debug mode changed · compile before playing");
@@ -985,28 +1017,117 @@ namespace bitforge::editor
 #endif
 
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-		void ToggleBreakpoint()
+		std::optional<BreakpointKey> SelectedBreakpoint()
 		{
 			if (debug_mode == DebugMode::NativeOnly)
 			{
 				Status("Select Hybrid or Interpreted only to use breakpoints.");
-				return;
+				return std::nullopt;
 			}
 			const auto* source = GraphSource();
 			if (!source || !source->nodes.contains(selected.node))
 			{
 				Status("Select a graph node before setting a breakpoint.");
-				return;
+				return std::nullopt;
 			}
-			const FunctionId id{document->Current().logic.id,graph};
-			const auto key = std::pair{id,selected.node};
-			const bool enabled = !breakpoints.erase(key);
-			if (enabled)
-				breakpoints.insert(key);
+			return BreakpointKey{{document->Current().logic.id,graph},selected.node};
+		}
+
+		void SaveBreakpoint(BreakpointKey key, std::optional<DebugCondition> condition, std::string expression)
+		{
+			breakpoints.insert_or_assign(key,BreakpointSetting{condition,std::move(expression)});
+			breakpoint_marks_dirty = true;
 			if (debug)
-				debug->SetBreakpoint(id,selected.node,enabled);
+				debug->SetBreakpoint(key.first,key.second,true,condition);
+		}
+
+		void ToggleBreakpoint()
+		{
+			const auto key = SelectedBreakpoint();
+			if (!key)
+				return;
+			const bool enabled = !breakpoints.erase(*key);
+			if (enabled)
+				SaveBreakpoint(*key,{},{});
+			else
+			{
+				breakpoint_marks_dirty = true;
+				if (debug)
+					debug->SetBreakpoint(key->first,key->second,false);
+			}
 			Status(std::string(enabled ? "Breakpoint set · " : "Breakpoint removed · ") +
 				std::to_string(graph) + "/" + std::to_string(selected.node));
+		}
+
+		void ShowCondition()
+		{
+			const auto key = SelectedBreakpoint();
+			if (!key)
+				return;
+			ShowSearch(false);
+			editing_breakpoint = *key;
+			layout_width = -1;
+			const auto found = breakpoints.find(*key);
+			(void)ui.set_text(condition_title,"Breakpoint " + std::to_string(graph) + "/" + std::to_string(selected.node));
+			(void)ui.set_text(condition_field,found == breakpoints.end() ? "" : found->second.expression);
+			for (const auto control : condition_controls)
+				(void)ui.set_visible(control,true);
+			(void)ui.focus(condition_field);
+			Status("Condition: arg0:i32=3 or local0:f32=0. Leave empty for an unconditional breakpoint.");
+		}
+
+		void CloseCondition()
+		{
+			if (!editing_breakpoint)
+				return;
+			editing_breakpoint.reset();
+			layout_width = -1;
+			for (const auto control : condition_controls)
+				(void)ui.set_visible(control,false);
+		}
+
+		void ApplyCondition()
+		{
+			const auto text = ui.text(condition_field);
+			if (!editing_breakpoint || !text)
+				return;
+			const auto& [id,node] = *editing_breakpoint;
+			if (!document || document->Current().logic.id != id.asset)
+			{
+				CloseCondition();
+				Status("Open the breakpoint's asset before applying the condition.");
+				return;
+			}
+			const auto source = document->Current().logic.graphs.find(id.graph);
+			if (source == document->Current().logic.graphs.end() || !source->second.nodes.contains(node))
+			{
+				CloseCondition();
+				Status("Breakpoint node no longer exists.");
+				return;
+			}
+			const auto condition = ParseBreakpointCondition(text.value());
+			if (!text.value().empty() && !condition)
+			{
+				Status("Invalid condition. Use arg0:i32=3 or local0:f32=0.");
+				return;
+			}
+			SaveBreakpoint(*editing_breakpoint,condition,text.value());
+			CloseCondition();
+			Status(condition ? "Conditional breakpoint set" : "Unconditional breakpoint set");
+		}
+
+		void RefreshBreakpointMarks()
+		{
+			const FunctionId visible = document && debug_mode != DebugMode::NativeOnly ?
+				FunctionId{document->Current().logic.id,graph} : FunctionId{};
+			if (!breakpoint_marks_dirty && breakpoint_mark_graph == visible)
+				return;
+			breakpoint_mark_graph = visible;
+			breakpoint_marks_dirty = false;
+			std::vector<GraphCanvas::BreakpointMark> marks;
+			for (auto it = breakpoints.lower_bound({visible,0}); it != breakpoints.end() && it->first.first == visible; ++it)
+				marks.push_back({it->first.second,it->second.condition.has_value()});
+			canvas.SetBreakpoints(marks);
 		}
 
 		void ReportPause()
@@ -1286,8 +1407,8 @@ namespace bitforge::editor
 			{
 				debug = std::make_unique<DebugSession>(NativePatch::Toolchain{BITFORGE_PATCH_CXX,
 					BITFORGE_PATCH_RUNTIME,BITFORGE_PATCH_HEADERS},engine_signatures,debug_mode);
-				for (const auto& [id,node] : breakpoints)
-					debug->SetBreakpoint(id,node,true);
+				for (const auto& [key,setting] : breakpoints)
+					debug->SetBreakpoint(key.first,key.second,true,setting.condition);
 			}
 			if (!debug->ManualCompile(sources, world.get()))
 			{
@@ -1499,6 +1620,16 @@ namespace bitforge::editor
 				ToggleProfile();
 #endif
 				break;
+			case Action::ApplyCondition:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				ApplyCondition();
+#endif
+				break;
+			case Action::CloseCondition:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				CloseCondition();
+#endif
+				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
@@ -1589,7 +1720,12 @@ namespace bitforge::editor
 			using Key = veyra::Key;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (Press(KEYBOARD_BUTTON_F9))
-				ToggleBreakpoint();
+			{
+				if (Down(KEYBOARD_BUTTON_LCONTROL) || Down(KEYBOARD_BUTTON_RCONTROL))
+					ShowCondition();
+				else
+					ToggleBreakpoint();
+			}
 			if (debug && debug->Paused())
 			{
 				if (Press(KEYBOARD_BUTTON_F5))
@@ -1629,6 +1765,22 @@ namespace bitforge::editor
 					event.kind = veyra::InputKind::KeyDown;
 					event.key = key;
 					event.shift = Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+					if (editing_breakpoint && key == Key::Escape)
+					{
+						CloseCondition();
+						continue;
+					}
+					if (editing_breakpoint && key == Key::Enter)
+					{
+						const auto focused = ui.is_focused(condition_field);
+						if (focused && focused.value())
+						{
+							action = Action::ApplyCondition;
+							continue;
+						}
+					}
+#endif
 					const auto focused = ui.is_focused(search_field);
 					if (search_open && key == Key::Enter && focused && focused.value())
 					{
@@ -1676,9 +1828,13 @@ namespace bitforge::editor
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
-			top_height = primary_height + (search_open ? search_height : 0);
+			bool show_extra_row = search_open;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			show_extra_row = show_extra_row || editing_breakpoint.has_value();
+#endif
+			top_height = primary_height + (show_extra_row ? search_height : 0);
 			const float sidebar_scale = panel / rail;
-			const float sidebar_height_scale = search_open ?
+			const float sidebar_height_scale = show_extra_row ?
 				std::clamp((height-footer-top_height)/sidebar_content_height,0.0f,1.0f) : 1.0f;
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
@@ -1711,18 +1867,23 @@ namespace bitforge::editor
 				}
 				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),h));
 			}
-			if (search_open)
+			const auto place_row = [&](const auto& widgets, const auto& fractions)
 			{
-				constexpr std::array fractions{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f};
 				const float usable = std::max(0.0f,width-24);
 				float x = 12;
-				for (std::size_t index = 0; index < search_controls.size(); ++index)
+				for (std::size_t index = 0; index < widgets.size(); ++index)
 				{
 					const float column = usable * fractions[index];
-					(void)ui.set_slot(search_controls[index],Position(x,primary_height+2,std::max(0.0f,column-5),32));
+					(void)ui.set_slot(widgets[index],Position(x,primary_height+2,std::max(0.0f,column-5),32));
 					x += column;
 				}
-			}
+			};
+			if (search_open)
+				place_row(search_controls,std::array{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f});
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+			if (editing_breakpoint)
+				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});
+#endif
 			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}
 
