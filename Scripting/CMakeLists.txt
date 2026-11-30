@@ -82,10 +82,21 @@ add_library(BitForgeNativeDemoCode STATIC EXCLUDE_FROM_ALL "${bitforge_sample_ge
 target_include_directories(BitForgeNativeDemoCode PUBLIC Runtime "${bitforge_sample_generated}")
 bitforge_enable_exceptions(BitForgeNativeDemoCode)
 
-add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL Runtime/ScriptWorld.cpp)
+add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL
+    Runtime/GraphAssetRegistry.cpp
+    Runtime/ScriptWorld.cpp
+)
 target_include_directories(BitForgeScriptWorld PUBLIC Runtime)
-target_link_libraries(BitForgeScriptWorld PUBLIC WickedEngine)
+target_link_libraries(BitForgeScriptWorld PUBLIC BitForgeScriptSource WickedEngine)
 bitforge_enable_exceptions(BitForgeScriptWorld)
+
+if(WICKED_TESTS)
+    add_executable(BitForgeScriptAssetRegistryTest Tests/GraphAssetRegistryTest.cpp)
+    target_link_libraries(BitForgeScriptAssetRegistryTest PRIVATE BitForgeScriptWorld)
+    bitforge_enable_exceptions(BitForgeScriptAssetRegistryTest)
+    add_test(NAME BitForgeScriptAssetRegistryTest COMMAND BitForgeScriptAssetRegistryTest
+        "${bitforge_sample_dir}")
+endif()
 
 if(BITFORGE_PROJECT_FILE)
     function(bitforge_project_records project_file field output_variable)

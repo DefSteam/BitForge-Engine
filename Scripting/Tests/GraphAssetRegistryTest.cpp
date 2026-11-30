@@ -1,0 +1,75 @@
+#include "GraphAssetRegistry.h"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+
+namespace
+{
+	void Require(bool condition, const char* message)
+	{
+		if (!condition)
+			throw std::runtime_error(message);
+	}
+
+	std::string ReadText(const std::filesystem::path& path)
+	{
+		std::ifstream input(path, std::ios::binary);
+		Require(bool(input), "could not open indexed graph source");
+		return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+	}
+}
+
+int main(int argc, char** argv)
+{
+	try
+	{
+		Require(argc == 2, "sample directory argument required");
+		const std::filesystem::path sample_dir(argv[1]);
+		bitforge::scripting::GraphAssetRegistry registry;
+		std::filesystem::path problem_file;
+		bitforge::scripting::Diagnostic diagnostic;
+		const auto project_file = sample_dir / "NativeDemo.bfproj";
+		Require(registry.LoadProject(project_file, problem_file, diagnostic), "sample project indexing failed");
+		Require(registry.Size() == 3, "project did not index each graph source");
+		Require(registry.ProjectResource().IsValid(), "project is not retained as an engine resource");
+
+		const auto* answer = registry.Find(100);
+		const auto answer_file = std::filesystem::canonical(sample_dir / "Source" / "Answer.bf");
+		Require(answer && answer->source.id == 100 && answer->file == answer_file,
+			"stable asset ID did not resolve to the project graph");
+		Require(answer->resource.IsValid() && answer->resource.GetScript() == ReadText(answer_file),
+			"indexed graph is not backed by its engine text resource");
+		Require(registry.Find(999999) == nullptr, "unknown stable asset ID unexpectedly resolved");
+
+		wi::unordered_map<std::string, wi::Resource> resources;
+		wi::resourcemanager::CollectResources(resources, wi::resourcemanager::ResourceType::SCRIPT);
+		Require(resources.contains(std::filesystem::canonical(project_file).string()) &&
+			resources.contains(answer_file.string()), "project graph resources were not registered with the engine");
+
+		const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+		const auto invalid_project = std::filesystem::temp_directory_path() /
+			("BitForgeGraphAssetRegistryTest-" + std::to_string(unique) + ".bfproj");
+		{
+			std::ofstream output(invalid_project, std::ios::binary);
+			Require(bool(output), "could not create invalid project fixture");
+			output << "bitforge-project 1\n";
+		}
+		const bool invalid_loaded = registry.LoadProject(invalid_project, problem_file, diagnostic);
+		std::filesystem::remove(invalid_project);
+		Require(!invalid_loaded && !diagnostic.message.empty() && registry.Size() == 3 && registry.Find(100),
+			"failed project load changed the previously valid index");
+
+		std::cout << "Project stable asset IDs resolve to retained engine graph resources\n";
+		return 0;
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+}
