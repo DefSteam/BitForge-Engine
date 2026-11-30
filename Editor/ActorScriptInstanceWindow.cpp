@@ -53,7 +53,8 @@ void ActorScriptInstanceWindow::RefreshValues()
 			text << "\nValues stored in this scene (not the live Debug play copy):";
 			for (const auto& variable : component->variables)
 			{
-				text << "\n  " << variable.id << " ";
+				const auto name = editor->graphWorkspace.MemberName(component->asset, variable.id);
+				text << "\n  " << (name.empty() ? "member" : name) << " (#" << variable.id << ") ";
 				switch (variable.type)
 				{
 				case wi::gameplay::ActorScriptComponent::VariableType::Bool:

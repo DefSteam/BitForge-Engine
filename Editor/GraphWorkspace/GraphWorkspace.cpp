@@ -1244,6 +1244,22 @@ namespace bitforge::editor
 	GraphWorkspace::GraphWorkspace() = default;
 	GraphWorkspace::~GraphWorkspace() = default;
 
+	std::string_view GraphWorkspace::MemberName(std::uint64_t asset_id, std::uint64_t member_id) const noexcept
+	{
+		if (!state || asset_id == 0 || member_id == 0)
+			return {};
+		const Source* source = nullptr;
+		if (state->document && state->document->Current().logic.id == asset_id)
+			source = &state->document->Current().logic;
+		else if (const auto* asset = state->project_assets.Find(asset_id))
+			source = &asset->source;
+		if (source == nullptr)
+			return {};
+		const auto found = source->members.find(member_id);
+		return found != source->members.end() && found->second.kind == MemberKind::Variable ?
+			std::string_view(found->second.name) : std::string_view{};
+	}
+
 	bool GraphWorkspace::Open(std::string_view file) noexcept
 	{
 		try
