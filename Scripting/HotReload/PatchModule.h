@@ -1,0 +1,42 @@
+#pragma once
+
+#include "PatchABI.h"
+
+#include <atomic>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <string_view>
+
+namespace bitforge::scripting
+{
+	// Construct and load on the compiler job. Publication and the final owner
+	// decide when the module is callable and when its code can be unmapped.
+	class NativePatch
+	{
+	public:
+		struct Toolchain
+		{
+			std::filesystem::path compiler;
+			std::filesystem::path runtime_headers;
+			std::filesystem::path debug_headers;
+		};
+
+		static std::shared_ptr<const NativePatch> Build(const Toolchain& toolchain,
+			std::string_view source, std::uint64_t generation, const std::set<FunctionId>& expected,
+			const std::atomic<bool>& cancelled, std::string& error);
+
+		~NativePatch();
+		NativePatch(const NativePatch&) = delete;
+		NativePatch& operator=(const NativePatch&) = delete;
+		PatchEntry Find(FunctionId id) const;
+
+	private:
+		NativePatch() = default;
+		std::filesystem::path directory;
+		void* library = nullptr;
+		std::map<FunctionId, PatchEntry> entries;
+	};
+}

@@ -100,3 +100,23 @@ if(NOT CMAKE_CROSSCOMPILING AND NOT WICKED_DYNAMIC_LIBRARY)
         VERBATIM
     )
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+    add_library(BitForgeScriptDebug STATIC EXCLUDE_FROM_ALL
+        HotReload/DebugSession.cpp
+        HotReload/PatchModule.cpp
+    )
+    target_include_directories(BitForgeScriptDebug PUBLIC HotReload)
+    target_link_libraries(BitForgeScriptDebug PUBLIC BitForgeScriptVM PRIVATE
+        BitForgeScriptCppBackend WickedEngine ${CMAKE_DL_LIBS})
+    bitforge_enable_exceptions(BitForgeScriptDebug)
+
+    if(WICKED_TESTS)
+        add_executable(BitForgeScriptDebugTest Tests/DebugSessionTest.cpp)
+        target_link_libraries(BitForgeScriptDebugTest PRIVATE BitForgeScriptDebug WickedEngine)
+        bitforge_enable_exceptions(BitForgeScriptDebugTest)
+        add_test(NAME BitForgeScriptDebugTest COMMAND BitForgeScriptDebugTest
+            "${bitforge_sample_dir}" "${CMAKE_CXX_COMPILER}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Runtime" "${CMAKE_CURRENT_SOURCE_DIR}/HotReload")
+    endif()
+endif()

@@ -1,0 +1,238 @@
+#include "DebugSession.h"
+#include "EngineBinding.h"
+#include "EngineBindingSignatures.h"
+#include "wiJobSystem.h"
+#include "wiScene.h"
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+using namespace bitforge::scripting;
+using namespace wi::gameplay;
+
+namespace
+{
+	constexpr FunctionId answer{100, 101};
+	constexpr FunctionId caller{100, 150};
+	constexpr FunctionId boost{300, 301};
+
+	void Require(bool condition, std::string_view message)
+	{
+		if (!condition)
+			throw std::runtime_error(std::string(message));
+	}
+
+	Source Read(const std::filesystem::path& file)
+	{
+		std::ifstream input(file, std::ios::binary);
+		Source result;
+		Diagnostic diagnostic;
+		if (!input || !ReadSource(input, result, diagnostic))
+			throw std::runtime_error("could not read debug graph " + file.string() + ": " + diagnostic.message);
+		return result;
+	}
+
+	void AddCaller(Source& source)
+	{
+		// The caller stays native while its callee goes to bytecode. A direct
+		// address baked into the module would return a stale value.
+		auto& graph = source.graphs[150];
+		graph.name = "Caller";
+		graph.nodes = {
+			{151, {"entry", {{152, {PinKind::ExecOut, "then", "", "", {}}}}, {}}},
+			{153, {"local", {{154, {PinKind::DataIn, "initial", "i32", "0", {}}},
+				{155, {PinKind::DataOut, "value", "i32", "", {}}}}, {}}},
+			{156, {"call", {{157, {PinKind::ExecIn, "in", "", "", {}}},
+				{158, {PinKind::ExecOut, "then", "", "", {}}}}, {{"graph", "101"}, {"result", "153"}}}},
+			{159, {"return", {{160, {PinKind::ExecIn, "in", "", "", {}}},
+				{161, {PinKind::DataIn, "value", "i32", "", {}}}}, {}}},
+		};
+		graph.edges = {{152, 157}, {155, 161}, {158, 160}};
+	}
+
+	void SetAnswer(Source& source, std::string value)
+	{
+		source.graphs.at(101).nodes.at(104).pins.at(106).default_value = std::move(value);
+	}
+
+	void WaitForPatch(DebugSession& session)
+	{
+		using namespace std::chrono_literals;
+		const auto timeout = std::chrono::steady_clock::now() + 15s;
+		while (session.WaitingForNative() && std::chrono::steady_clock::now() < timeout)
+		{
+			session.Publish();
+			std::this_thread::sleep_for(5ms);
+		}
+		Require(!session.WaitingForNative(), "native compiler timeout");
+	}
+
+	void CheckValue(const DebugSession& session, FunctionId id, Scalar expected)
+	{
+		const auto result = session.RunLifecycle(id);
+		Require(result.fault == Fault::None && result.value == expected, "unexpected play-session result");
+	}
+
+	void CheckHybrid(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto number = Read(samples / "Source" / "Answer.bf");
+		AddCaller(number);
+		auto actor_source = Read(samples / "Actor" / "Boost.bf");
+		const Source* input[]{&number, &actor_source};
+		DebugSession session(toolchain, bindings);
+		Require(session.ManualCompile(input), "initial manual compile");
+		Require(session.Target(answer) == TargetKind::Bytecode, "initial bytecode activation");
+		CheckValue(session, caller, 42);
+		WaitForPatch(session);
+		if (!session.Running())
+			throw std::runtime_error(session.Diagnostic().message);
+		Require(session.Target(answer) == TargetKind::Native &&
+			session.Target(caller) == TargetKind::Native && session.Target(boost) == TargetKind::Native,
+			"initial native activation");
+
+		wi::scene::Scene scene;
+		ObjectRuntime runtime(scene, registry);
+		const auto actor = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Live scripting actor");
+		Require(actor.IsValid(), "create live actor");
+		runtime.Start();
+		ActorBinding binding{runtime, actor};
+		Require(session.RunLifecycle(boost, {}, binding.Host()).fault == Fault::None, "native engine command");
+		float speed = 0;
+		Require(runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 2, "native engine side effect");
+
+		SetAnswer(number, "7");
+		CheckValue(session, caller, 42);
+		Require(session.ManualCompile(input), "manual body replacement");
+		Require(session.Target(answer) == TargetKind::Bytecode &&
+			session.Target(caller) == TargetKind::Native && session.Target(boost) == TargetKind::Native,
+			"only edited function enters bytecode");
+		CheckValue(session, caller, 7);
+
+		// Supersede the pending generation before publication and then restore
+		// the original source in another fresh compilation.
+		SetAnswer(number, "9");
+		Require(session.ManualCompile(input), "second rapid edit");
+		SetAnswer(number, "42");
+		Require(session.ManualCompile(input), "undo followed by manual compile");
+		CheckValue(session, caller, 42);
+		WaitForPatch(session);
+		Require(session.Target(answer) == TargetKind::Native && session.Target(caller) == TargetKind::Native,
+			"correct native generation activated");
+		CheckValue(session, caller, 42);
+
+		SetAnswer(number, "invalid");
+		Require(!session.ManualCompile(input) && !session.Running() &&
+			session.Target(caller) == TargetKind::Missing && session.Diagnostic().location.pin == 106,
+			"graph compilation failure stops play");
+		runtime.Stop();
+	}
+
+	void CheckInFlight(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const BindingSignatures& bindings)
+	{
+		auto source = Read(samples / "Actor" / "Boost.bf");
+		auto& return_pins = source.graphs.at(boost.graph).nodes.at(307).pins;
+		return_pins[309] = {PinKind::DataIn, "value", "i32", "12", {}};
+		const Source* input[]{&source};
+		DebugSession session(toolchain, bindings);
+		Require(session.ManualCompile(input), "compile in-flight fixture");
+		WaitForPatch(session);
+		Require(session.Target(boost) == TargetKind::Native, "in-flight fixture native");
+
+		struct Gate
+		{
+			std::promise<void> entered;
+			std::shared_future<void> released;
+		};
+		std::promise<void> release;
+		Gate gate{{}, release.get_future().share()};
+		NativeHost host{&gate, [](void* context, BindingId, std::span<const Scalar>, Scalar&) noexcept
+		{
+			auto& gate = *static_cast<Gate*>(context);
+			gate.entered.set_value();
+			gate.released.wait();
+			return true;
+		}};
+		auto entered = gate.entered.get_future();
+		RunResult result;
+		std::jthread invocation([&] { result = session.RunLifecycle(boost, {}, host); });
+		try
+		{
+			using namespace std::chrono_literals;
+			Require(entered.wait_for(5s) == std::future_status::ready, "native entry did not reach the host gate");
+			return_pins.at(309).default_value = "22";
+			Require(session.ManualCompile(input), "compile replacement while old frame executes");
+			WaitForPatch(session);
+			Require(session.Target(boost) == TargetKind::Native, "replacement native target");
+			session.Stop();
+		}
+		catch (...)
+		{
+			release.set_value();
+			throw;
+		}
+		release.set_value();
+		invocation.join();
+		Require(result.fault == Fault::None && result.value == 12, "old frame retained its old native module");
+	}
+
+	void CheckModes(const std::filesystem::path& samples, NativePatch::Toolchain toolchain)
+	{
+		auto source = Read(samples / "Source" / "Answer.bf");
+		const Source* input[]{&source};
+
+		DebugSession only_native(toolchain, {}, DebugMode::NativeOnly);
+		Require(only_native.ManualCompile(input) && only_native.Target(answer) == TargetKind::Missing,
+			"native-only mode waits for its first patch");
+		WaitForPatch(only_native);
+		Require(only_native.Target(answer) == TargetKind::Native, "native-only activation");
+		CheckValue(only_native, answer, 42);
+
+		toolchain.compiler = "/usr/bin/false";
+		DebugSession only_vm(toolchain, {}, DebugMode::Interpreted);
+		Require(only_vm.ManualCompile(input) && !only_vm.WaitingForNative() &&
+			only_vm.Target(answer) == TargetKind::Bytecode, "interpreted mode skips native compiler");
+		CheckValue(only_vm, answer, 42);
+
+		DebugSession native_failure(toolchain, {});
+		Require(native_failure.ManualCompile(input), "bytecode compiles prior to native failure");
+		CheckValue(native_failure, answer, 42);
+		WaitForPatch(native_failure);
+		Require(!native_failure.Running() && native_failure.Target(answer) == TargetKind::Missing &&
+			native_failure.Diagnostic().message.starts_with("native compilation failed"), "native failure stops play");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	try
+	{
+		Require(argc == 5, "expected samples directory, compiler and include paths");
+		const std::filesystem::path samples = argv[1];
+		const NativePatch::Toolchain toolchain{argv[2], argv[3], argv[4]};
+		TypeRegistry registry;
+		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register actor type");
+		const TypeId types[]{ACTOR_COMPONENT_TYPE};
+		const auto bindings = ExportActorCommands(registry, types);
+		struct JobScope
+		{
+			JobScope() { wi::jobsystem::Initialize(4); }
+			~JobScope() { wi::jobsystem::ShutDown(); }
+		} jobs;
+		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckInFlight(samples, toolchain, bindings);
+		CheckModes(samples, toolchain);
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+}

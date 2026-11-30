@@ -21,6 +21,7 @@ namespace bitforge::scripting
 		FunctionId function;
 		Id node = 0;
 		Id pin = 0;
+		bool operator==(const SourceLocation&) const = default;
 	};
 
 	// A scalar holds an i32 or the canonical bool bits 0/1. The enclosing
@@ -38,7 +39,7 @@ namespace bitforge::scripting
 
 	enum class Fault
 	{
-		None, InvalidEntry, InvalidArguments, InstructionLimit, StackLimit, Arithmetic, Native
+		None, InvalidEntry, InvalidArguments, InstructionLimit, StackLimit, Arithmetic, Native, Runtime
 	};
 
 	struct RunResult

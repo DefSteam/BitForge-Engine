@@ -252,7 +252,7 @@ namespace bitforge::scripting
 	}
 
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments,
-		NativeHost host, Limits limits)
+		NativeHost host, Limits limits, ScriptDispatch dispatch)
 	{
 		struct Frame
 		{
@@ -328,7 +328,15 @@ namespace bitforge::scripting
 			case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
 			case Opcode::Call:
 				marshal();
-				if (!push(functions.at(op.callee), call_arguments, op.x))
+				if (dispatch.call)
+				{
+					const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size());
+					if (result.fault != Fault::None)
+						return result;
+					if (op.x != NoSlot)
+						frame.locals[op.x] = result.value;
+				}
+				else if (!push(functions.at(op.callee), call_arguments, op.x))
 					return {Fault::StackLimit, 0, location};
 				break;
 			case Opcode::Native:

@@ -30,3 +30,12 @@ The native sample returns 42, sums the integers from 0 to 9, computes 10 factori
 The compiler currently supports function graphs, `i32` and `bool`, and single results. Entry data outputs are parameters ordered by their `index` metadata. Execution links can flow back to a branch to form a loop. Each local has a typed initial literal and a data output that reads its current value. A store names its target local by ID. Calls take `arg0`, `arg1`, and subsequent labeled inputs in index order, then commit a returned value to the local named by `result`. Native nodes use registered type and member IDs. The sample native command uses the current actor as its receiver.
 
 Arithmetic checks signed overflow, including the minimum integer divided by minus one. Division by zero fails and other integer division rounds toward zero. Expressions evaluate left to right. Shared pure expressions may reuse a computed value within one execution block. Locals are read again in the next block. Arithmetic and binding failures carry the graph and node that triggered them.
+
+## Debug hot reload test
+
+```sh
+cmake --build Build/Debug --target BitForgeScriptDebugTest
+ctest --test-dir Build/Debug -R '^BitForgeScriptDebugTest$' --output-on-failure
+```
+
+The Linux Debug test uses the configured C++ compiler and the engine worker pool. It starts a scene actor, changes a function, and observes bytecode immediately after manual compilation. An unchanged native caller uses the new function through the Debug dispatch table. The test then waits for native activation, supersedes pending generations, restores source and compiles it again, and checks that graph and compiler errors stop the session. A separate invocation holds a native frame open through replacement and stop to verify module lifetime.

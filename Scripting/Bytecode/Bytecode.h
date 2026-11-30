@@ -56,6 +56,13 @@ namespace bitforge::scripting
 		std::size_t live_slots = 1024 * 1024;
 	};
 
+	// Debug routing is internal to a captured play-session snapshot.
+	struct ScriptDispatch
+	{
+		void* context = nullptr;
+		RunResult (*call)(void*, FunctionId, const Scalar*, std::size_t) noexcept = nullptr;
+	};
+
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments = {},
-		NativeHost host = {}, Limits limits = {});
+		NativeHost host = {}, Limits limits = {}, ScriptDispatch dispatch = {});
 }

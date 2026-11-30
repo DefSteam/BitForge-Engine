@@ -38,6 +38,7 @@ namespace bitforge::scripting
 		FunctionId callee;
 		BindingId binding;
 		std::vector<Slot> arguments;
+		bool operator==(const Instruction&) const = default;
 	};
 
 	struct Terminator
@@ -47,18 +48,21 @@ namespace bitforge::scripting
 		Slot value = NoSlot;
 		Slot first = NoSlot;
 		Slot second = NoSlot;
+		bool operator==(const Terminator&) const = default;
 	};
 
 	struct BasicBlock
 	{
 		std::vector<Instruction> instructions;
 		Terminator end{};
+		bool operator==(const BasicBlock&) const = default;
 	};
 
 	struct LocalSlot
 	{
 		ValueType type;
 		Scalar initial;
+		bool operator==(const LocalSlot&) const = default;
 	};
 
 	struct FunctionIR
@@ -67,6 +71,7 @@ namespace bitforge::scripting
 		std::vector<ValueType> registers;
 		std::vector<LocalSlot> locals;
 		std::vector<BasicBlock> blocks; // block 0 is entry
+		bool operator==(const FunctionIR&) const = default;
 	};
 
 	struct ProgramIR

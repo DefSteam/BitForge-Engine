@@ -43,7 +43,7 @@ namespace bitforge::scripting
 			output << ')';
 		}
 
-		void Step(std::ostream& output, const Instruction& step, const FunctionIR& fn)
+		void Step(std::ostream& output, const Instruction& step, const FunctionIR& fn, bool patch)
 		{
 			using Kind = Instruction::Kind;
 			switch (step.kind)
@@ -71,11 +71,22 @@ namespace bitforge::scripting
 				}
 				break;
 			case Kind::Call:
-				output << "  { auto result = " << Symbol(step.callee) << "(host";
-				for (Slot arg : step.arguments)
-					output << ",r" << arg;
-				output << ",depth+1,live_slots+" << (fn.registers.size() + fn.locals.size())
-					<< ");\n    if (result.fault != Fault::None) return result;\n";
+				if (patch)
+				{
+					output << "  { const std::array<Scalar," << step.arguments.size() << "> args{";
+					for (Slot arg : step.arguments)
+						output << 'r' << arg << ',';
+					output << "};\n    auto result = host.script(host.context,{" << step.callee.asset << "ULL,"
+						<< step.callee.graph << "ULL},args.data(),args.size());\n";
+				}
+				else
+				{
+					output << "  { auto result = " << Symbol(step.callee) << "(host";
+					for (Slot arg : step.arguments)
+						output << ",r" << arg;
+					output << ",depth+1,live_slots+" << (fn.registers.size() + fn.locals.size()) << ");\n";
+				}
+				output << "    if (result.fault != Fault::None) return result;\n";
 				if (step.destination != NoSlot)
 					output << "    l" << step.destination << " = result.value;\n";
 				output << "  }\n";
@@ -84,8 +95,13 @@ namespace bitforge::scripting
 				output << "  { Scalar value = 0;\n    const std::array<Scalar," << step.arguments.size() << "> args{";
 				for (Slot arg : step.arguments)
 					output << 'r' << arg << ',';
-				output << "};\n    if (!host.call || !host.call(host.context,{"
-					<< step.binding.type << "ULL," << step.binding.member << "ULL},args,value)) ";
+				output << "};\n    if (";
+				if (patch)
+					output << "!host.native(host.context,{" << step.binding.type << "ULL," << step.binding.member
+						<< "ULL},args.data(),args.size(),&value)) ";
+				else
+					output << "!host.call || !host.call(host.context,{" << step.binding.type << "ULL,"
+						<< step.binding.member << "ULL},args,value)) ";
 				FaultAt(output, "Native", step.source);
 				if (step.destination != NoSlot)
 				{
@@ -101,12 +117,24 @@ namespace bitforge::scripting
 			}
 		}
 
-		void Body(std::ostream& output, FunctionId id, const FunctionIR& fn)
+		void Body(std::ostream& output, FunctionId id, const FunctionIR& fn, bool patch)
 		{
-			Prototype(output, id, fn.signature, false);
-			output << "\n{\n  if (depth >= 256 || live_slots > " <<
-				(128 * 1024 - fn.registers.size() - fn.locals.size()) << ") ";
-			FaultAt(output, "StackLimit", fn.blocks.front().end.source);
+			if (patch)
+			{
+				output << "static RunResult " << Symbol(id)
+					<< "(PatchHost host,const Scalar* arguments,std::size_t count) noexcept\n{\n"
+					<< "  if (count != " << fn.signature.parameters.size() << ") ";
+				FaultAt(output, "InvalidArguments", fn.blocks.front().end.source);
+				for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
+					output << "  " << Typed(fn.signature.parameters[i]) << " r" << i << " = arguments[" << i << "];\n";
+			}
+			else
+			{
+				Prototype(output, id, fn.signature, false);
+				output << "\n{\n  if (depth >= 256 || live_slots > " <<
+					(128 * 1024 - fn.registers.size() - fn.locals.size()) << ") ";
+				FaultAt(output, "StackLimit", fn.blocks.front().end.source);
+			}
 			for (std::size_t i = fn.signature.parameters.size(); i < fn.registers.size(); ++i)
 				output << "  " << Typed(fn.registers[i]) << " r" << i << "{};\n";
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
@@ -117,7 +145,7 @@ namespace bitforge::scripting
 				const auto& block = fn.blocks[i];
 				output << 'b' << i << ":\n";
 				for (const auto& step : block.instructions)
-					Step(output, step, fn);
+					Step(output, step, fn, patch);
 				const auto& end = block.end;
 				switch (end.kind)
 				{
@@ -159,7 +187,24 @@ namespace bitforge::scripting
 		}
 		if (!declarations)
 			for (const auto& [id, fn] : program.functions)
-				Body(output, id, fn);
+				Body(output, id, fn, false);
 		output << "}\n";
 	}
+	void WritePatchCpp(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>& functions,
+		std::uint64_t generation)
+	{
+		output << "#include \"PatchABI.h\"\n#include <array>\n"
+			<< "using namespace bitforge::scripting;\n";
+		for (const auto id : functions)
+			Body(output, id, program.functions.at(id), true);
+		output << "static constexpr std::array<PatchFunction," << functions.size() << "> entries{{\n";
+		for (const auto id : functions)
+			output << "  {{" << id.asset << "ULL," << id.graph << "ULL}," << Symbol(id) << "},\n";
+		output << "}};\n"
+			<< "static constexpr PatchManifest manifest{PatchABI," << generation
+			<< "ULL,entries.size(),entries.data()};\n"
+			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
+			<< "bitforge_script_patch_v1() noexcept { return &manifest; }\n";
+	}
+
 }
