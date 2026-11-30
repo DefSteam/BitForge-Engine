@@ -24,6 +24,7 @@ namespace bitforge::scripting
 		bool LoadProject(const std::filesystem::path& project_file,
 			std::filesystem::path& problem_file, Diagnostic& diagnostic);
 		const Asset* Find(Id asset_id) const noexcept;
+		const std::map<Id, Asset>& Assets() const noexcept { return assets; }
 		std::size_t Size() const noexcept { return assets.size(); }
 		const wi::Resource& ProjectResource() const noexcept { return project_resource; }
 

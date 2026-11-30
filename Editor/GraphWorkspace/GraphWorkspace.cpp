@@ -3,7 +3,7 @@
 #include "GraphCanvas.h"
 #include "Compiler.h"
 #include "EngineBindingSignatures.h"
-#include "Project.h"
+#include "GraphAssetRegistry.h"
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 #include "DebugSession.h"
 #include "ScriptWorld.h"
@@ -176,7 +176,7 @@ namespace bitforge::editor
 		GraphCanvas canvas;
 		std::optional<GraphDocument> document;
 		fs::path project_file;
-		std::map<Id,SourceAsset> project_assets;
+		GraphAssetRegistry project_assets;
 		std::vector<Id> assets_in_ui, graphs_in_ui;
 		Id graph = 0;
 		GraphCanvas::Hit selected;
@@ -302,7 +302,7 @@ namespace bitforge::editor
 			assets_in_ui.clear();
 			std::vector<std::string> choices;
 			std::size_t index = 0;
-			for (const auto& [id,asset] : project_assets)
+			for (const auto& [id,asset] : project_assets.Assets())
 			{
 				if (document && document->Current().logic.id == id)
 					index = choices.size();
@@ -401,13 +401,11 @@ namespace bitforge::editor
 			return true;
 		}
 
-		bool ReadProjectFile(const fs::path& file, std::map<Id,SourceAsset>& result)
+		bool ReadProjectFile(const fs::path& file, GraphAssetRegistry& result)
 		{
-			std::ifstream input(file,std::ios::binary);
-			Project project;
 			Diagnostic diag;
 			fs::path problem;
-			if (!input || !ReadProject(input,project,diag) || !LoadProjectAssets(file,project,result,problem,diag))
+			if (!result.LoadProject(file,problem,diag))
 			{
 				Status((problem.empty() ? file : problem).filename().string() + " · " +
 					(diag.message.empty() ? "Could not open project" : diag.message));
@@ -420,14 +418,14 @@ namespace bitforge::editor
 		{
 			if (!CanReplace())
 				return false;
-			std::map<Id,SourceAsset> index;
+			GraphAssetRegistry index;
 			auto logic = file;
 			if (file.extension() == ".bfproj")
 			{
 				if (!ReadProjectFile(file,index))
 					return false;
-				if (!index.empty())
-					logic = index.begin()->second.file;
+				if (index.Size() != 0)
+					logic = index.Assets().begin()->second.file;
 			}
 			Diagnostic diag;
 			std::optional<GraphDocument> opened;
@@ -458,9 +456,11 @@ namespace bitforge::editor
 			const auto choice = ui.selected_index(asset_list);
 			if (!choice || choice.value() >= assets_in_ui.size() || !CanReplace())
 				return;
-			const auto& asset = project_assets.at(assets_in_ui[choice.value()]);
+			const auto* asset = project_assets.Find(assets_in_ui[choice.value()]);
+			if (!asset)
+				return;
 			Diagnostic diag;
-			auto opened = GraphDocument::Open(asset.file,diag);
+			auto opened = GraphDocument::Open(asset->file,diag);
 			if (!opened)
 			{
 				Status(diag.message);
@@ -469,9 +469,9 @@ namespace bitforge::editor
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
-			SetPath(asset.file.string());
+			SetPath(asset->file.string());
 			RefreshGraphs();
-			Status("Opened " + asset.source.name);
+			Status("Opened " + asset->source.name);
 		}
 
 		void CreateFile(const fs::path& file)
@@ -628,22 +628,22 @@ namespace bitforge::editor
 		{
 			if (!document)
 				return;
-			std::map<Id,SourceAsset> files;
+			GraphAssetRegistry files;
 			if (!project_file.empty() && !ReadProjectFile(project_file,files))
 			{
 				Stop();
 				return;
 			}
 			const auto& source = document->Current().logic;
-			const auto previous = files.find(source.id);
-			if (previous != files.end() && !fs::equivalent(previous->second.file,document->Path()))
+			const auto* previous = files.Find(source.id);
+			if (previous && !fs::equivalent(previous->file,document->Path()))
 			{
 				Stop();
 				Status("Another project file uses this asset ID.");
 				return;
 			}
 			std::vector<const Source*> sources{&source};
-			for (const auto& [id,asset] : files)
+			for (const auto& [id,asset] : files.Assets())
 				if (id != source.id)
 					sources.push_back(&asset.source);
 			const wi::gameplay::TypeId types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};

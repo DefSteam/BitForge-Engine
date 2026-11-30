@@ -55,11 +55,11 @@ add_library(BitForgeGraphWorkspace STATIC
 )
 target_include_directories(BitForgeGraphWorkspace PUBLIC GraphWorkspace)
 target_link_libraries(BitForgeGraphWorkspace PRIVATE
-    BitForgeGraphDocument BitForgeScriptCompiler BitForgeVeyraRuntime WickedEngine
+    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeVeyraRuntime WickedEngine
 )
 bitforge_enable_exceptions(BitForgeGraphWorkspace)
 if(TARGET BitForgeScriptDebug)
-    target_link_libraries(BitForgeGraphWorkspace PRIVATE BitForgeScriptDebug BitForgeScriptWorld)
+    target_link_libraries(BitForgeGraphWorkspace PRIVATE BitForgeScriptDebug)
     target_compile_definitions(BitForgeGraphWorkspace PRIVATE
         BITFORGE_EDITOR_SCRIPT_DEBUG
         BITFORGE_PATCH_CXX="${CMAKE_CXX_COMPILER}"
