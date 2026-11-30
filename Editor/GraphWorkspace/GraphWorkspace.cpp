@@ -5,6 +5,7 @@
 #include "EngineBindingSignatures.h"
 #include "GraphAssetRegistry.h"
 #include "GraphDiff.h"
+#include "GraphMerge.h"
 #include "GraphSearch.h"
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 #include "DebugSession.h"
@@ -187,7 +188,8 @@ namespace bitforge::editor
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
-			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff };
+			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
+			PreviewMerge, GoToConflict, UseOurs, UseTheirs, ApplyMerge, CloseMerge };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -201,6 +203,26 @@ namespace bitforge::editor
 		const GraphRevision* diff_saved = nullptr;
 		Id diff_graph = 0;
 		bool diff_open = false;
+		veyra::WidgetHandle merge_base, merge_incoming, merge_list;
+		std::array<veyra::WidgetHandle,6> merge_inputs;
+		std::array<veyra::WidgetHandle,5> merge_actions;
+		struct StagedMerge
+		{
+			std::shared_ptr<const GraphRevision> working;
+			Source base;
+			GraphRevision incoming;
+			std::string base_path, incoming_path;
+			struct Choice
+			{
+				GraphMergeConflict conflict;
+				GraphMergePreference preference = GraphMergePreference::None;
+			};
+			std::vector<Choice> choices;
+			std::vector<GraphMergeConflict> structural;
+			std::optional<Source> candidate;
+		};
+		std::optional<StagedMerge> staged_merge;
+		bool merge_open = false;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -370,6 +392,19 @@ namespace bitforge::editor
 			diff_list = ui.create_dropdown(controls,{"Graph changes"}).value();
 			diff_controls = {diff_list,row_button("Go to change",Action::GoToChange),row_button("Close",Action::CloseDiff)};
 			for (const auto control : diff_controls)
+				(void)ui.set_visible(control,false);
+			merge_base = ui.create_editable_text(controls,"").value();
+			merge_incoming = ui.create_editable_text(controls,"").value();
+			merge_list = ui.create_dropdown(controls,{"Preview a merge"}).value();
+			merge_inputs = {ui.create_text_box(controls,"Base .bf").value(),merge_base,
+				ui.create_text_box(controls,"Incoming .bf").value(),merge_incoming,
+				row_button("Preview merge",Action::PreviewMerge),row_button("Close",Action::CloseMerge)};
+			merge_actions = {merge_list,row_button("Go to conflict",Action::GoToConflict),
+				row_button("Use ours",Action::UseOurs),row_button("Use incoming",Action::UseTheirs),
+				row_button("Apply merge",Action::ApplyMerge)};
+			for (const auto control : merge_inputs)
+				(void)ui.set_visible(control,false);
+			for (const auto control : merge_actions)
 				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
@@ -636,6 +671,7 @@ namespace bitforge::editor
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
 			ShowDiff(false);
+			ShowMerge(false);
 			ResetSearchResults();
 			document = std::move(opened);
 			graph = 0;
@@ -669,6 +705,7 @@ namespace bitforge::editor
 			CloseCondition();
 #endif
 			ShowDiff(false);
+			ShowMerge(false);
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -690,7 +727,10 @@ namespace bitforge::editor
 		void ShowSearch(bool visible)
 		{
 			if (visible)
+			{
 				ShowDiff(false);
+				ShowMerge(false);
+			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (visible)
 			{
@@ -809,6 +849,7 @@ namespace bitforge::editor
 					return;
 				}
 				ShowSearch(false);
+				ShowMerge(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ShowWatches(false);
 				CloseCondition();
@@ -832,20 +873,17 @@ namespace bitforge::editor
 			}
 		}
 
-		void GoToChange()
+		void NavigateGraphRecord(SourceLocation location, Id member, Edge edge)
 		{
-			const auto index = ui.selected_index(diff_list);
-			if (!document || !index || index.value() >= changes.size())
+			if (!document)
 				return;
-			const auto change = changes[index.value()];
-			auto location = change.location;
 			const auto& source = document->Current().logic;
 			if (const auto entry = source.graphs.find(location.function.graph); entry != source.graphs.end())
 			{
 				const auto& nodes = entry->second.nodes;
-				if (change.record == GraphChangeRecord::Edge)
+				if (edge.source)
 				{
-					for (const Id pin : {change.edge.destination,change.edge.source})
+					for (const Id pin : {edge.destination,edge.source})
 					{
 						const auto endpoint = std::ranges::find_if(nodes,[&](const auto& item) { return item.second.pins.contains(pin); });
 						if (endpoint != nodes.end())
@@ -867,12 +905,228 @@ namespace bitforge::editor
 				preview = false;
 				FocusLocation(location);
 			}
-			else if (change.member && source.members.contains(change.member))
+			else if (member && source.members.contains(member))
 			{
-				selected_member = change.member;
+				selected_member = member;
 				RefreshMembers();
 			}
+		}
+
+		void GoToChange()
+		{
+			const auto index = ui.selected_index(diff_list);
+			if (!index || index.value() >= changes.size())
+				return;
+			const auto change = changes[index.value()];
+			NavigateGraphRecord(change.location,change.member,change.edge);
 			Status(DescribeChange(change));
+		}
+
+		void ResetMerge()
+		{
+			staged_merge.reset();
+			(void)ui.set_options(merge_list,{"Preview a merge"});
+			(void)ui.set_enabled(merge_actions.back(),false);
+		}
+
+		void ShowMerge(bool visible)
+		{
+			if (merge_open == visible)
+				return;
+			if (visible)
+			{
+				if (!document)
+				{
+					Status("Open the working graph before merging.");
+					return;
+				}
+				ShowSearch(false);
+				ShowDiff(false);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				CloseCondition();
+				ShowWatches(false);
+#endif
+			}
+			merge_open = visible;
+			layout_width = -1;
+			ResetMerge();
+			for (const auto control : merge_inputs)
+				(void)ui.set_visible(control,visible);
+			for (const auto control : merge_actions)
+				(void)ui.set_visible(control,visible);
+			if (visible)
+			{
+				(void)ui.focus(merge_base);
+				Status("Enter the common base and incoming graph paths.");
+			}
+		}
+
+		static std::string DescribeConflict(const GraphMergeConflict& conflict)
+		{
+			const auto& where = conflict.location;
+			std::string text(GraphChangeName(conflict.record));
+			if (conflict.edge.source)
+				text += " " + std::to_string(conflict.edge.source) + " → " + std::to_string(conflict.edge.destination);
+			else
+			{
+				const Id id = conflict.member ? conflict.member : where.pin ? where.pin : where.node ? where.node :
+					where.function.graph ? where.function.graph : where.function.asset;
+				text += " #" + std::to_string(id);
+			}
+			text += " · " + conflict.field;
+			if (conflict.can_choose_side)
+			{
+				const auto value = [](const std::optional<std::string>& item) {
+					return item ? (item->empty() ? std::string("\"\"") : item->substr(0,64)) : std::string("absent");
+				};
+				text += " · base " + value(conflict.base) + " | ours " + value(conflict.ours) +
+					" | incoming " + value(conflict.theirs);
+			}
+			else
+				text += " · " + conflict.reason;
+			return text;
+		}
+
+		void ShowMergeResult(GraphMergeResult result, std::size_t selected_index = 0)
+		{
+			auto& stage = *staged_merge;
+			stage.candidate = std::move(result.source);
+			stage.structural.clear();
+			for (auto& item : result.conflicts)
+				if (!item.can_choose_side)
+					stage.structural.push_back(std::move(item));
+			std::vector<std::string> labels;
+			for (const auto& choice : stage.choices)
+			{
+				const char* prefix = choice.preference == GraphMergePreference::Ours ? "Ours · " :
+					choice.preference == GraphMergePreference::Theirs ? "Incoming · " : "Unresolved · ";
+				labels.push_back(prefix + DescribeConflict(choice.conflict));
+			}
+			for (const auto& item : stage.structural)
+				labels.push_back(DescribeConflict(item));
+			if (labels.empty())
+				labels.emplace_back("No conflicts");
+			const auto index = std::min(selected_index, labels.size()-1);
+			(void)ui.set_options(merge_list,std::move(labels),index);
+			(void)ui.set_enabled(merge_actions.back(),stage.candidate.has_value());
+			Status(stage.candidate ? "Merge ready · Apply merge to update the working graph" :
+				"Merge conflicts · " + std::to_string(result.conflicts.size()));
+		}
+
+		void PreviewGraphMerge()
+		{
+			ResetMerge();
+			const auto base_path = ui.text(merge_base);
+			const auto incoming_path = ui.text(merge_incoming);
+			if (!document || !base_path || !incoming_path || base_path.value().empty() || incoming_path.value().empty())
+			{
+				Status("Enter both the base and incoming graph paths.");
+				return;
+			}
+			Diagnostic diagnostic;
+			const fs::path base_file(base_path.value());
+			std::ifstream base_input(base_file,std::ios::binary);
+			Source base;
+			if (base_file.extension() != ".bf" || !base_input)
+			{
+				Status("Open a .bf source file for the merge base.");
+				return;
+			}
+			if (!ReadSource(base_input,base,diagnostic))
+			{
+				Status("Base graph · " + diagnostic.message);
+				return;
+			}
+			const auto incoming = GraphDocument::Open(incoming_path.value(),diagnostic);
+			if (!incoming)
+			{
+				Status("Incoming graph · " + diagnostic.message);
+				return;
+			}
+			staged_merge.emplace(StagedMerge{document->Snapshot(),std::move(base),incoming->Current(),
+				base_path.value(),incoming_path.value()});
+			auto& stage = *staged_merge;
+			auto result = MergeGraphSources(stage.base,stage.working->logic,stage.incoming.logic);
+			for (const auto& item : result.conflicts)
+				if (item.can_choose_side)
+					stage.choices.push_back({item});
+			ShowMergeResult(std::move(result));
+		}
+
+		bool CheckMergePreview()
+		{
+			if (!staged_merge || !document)
+				return false;
+			const auto base = ui.text(merge_base);
+			const auto incoming = ui.text(merge_incoming);
+			if (document->Snapshot() != staged_merge->working || !base || !incoming ||
+				base.value() != staged_merge->base_path || incoming.value() != staged_merge->incoming_path)
+			{
+				ResetMerge();
+				Status("Merge inputs changed · preview again.");
+				return false;
+			}
+			return true;
+		}
+
+		void ChooseMergeSide(GraphMergePreference preference)
+		{
+			if (!CheckMergePreview())
+				return;
+			const auto index = ui.selected_index(merge_list);
+			auto& stage = *staged_merge;
+			if (!index || index.value() >= stage.choices.size())
+			{
+				Status("Select a field conflict to choose a side.");
+				return;
+			}
+			stage.choices[index.value()].preference = preference;
+			const auto resolve = [&](const GraphMergeConflict& conflict) {
+				const auto found = std::ranges::find_if(stage.choices,[&](const auto& choice) {
+					return choice.conflict.SameField(conflict);
+				});
+				return found == stage.choices.end() ? GraphMergePreference::None : found->preference;
+			};
+			ShowMergeResult(MergeGraphSources(stage.base,stage.working->logic,stage.incoming.logic,
+				GraphMergePreference::None,resolve),index.value());
+		}
+
+		void GoToMergeConflict()
+		{
+			if (!CheckMergePreview())
+				return;
+			const auto index = ui.selected_index(merge_list);
+			if (!index)
+				return;
+			const auto& stage = *staged_merge;
+			const auto selected_index = index.value();
+			const GraphMergeConflict* conflict = nullptr;
+			if (selected_index < stage.choices.size())
+				conflict = &stage.choices[selected_index].conflict;
+			else if (selected_index - stage.choices.size() < stage.structural.size())
+				conflict = &stage.structural[selected_index-stage.choices.size()];
+			if (conflict)
+			{
+				NavigateGraphRecord(conflict->location,conflict->member,conflict->edge);
+				Status(DescribeConflict(*conflict));
+			}
+		}
+
+		void ApplyGraphMerge()
+		{
+			if (!CheckMergePreview() || !staged_merge->candidate)
+				return;
+			Diagnostic diagnostic;
+			if (!document->ApplyMergedSource(*staged_merge->candidate,staged_merge->incoming.layout,diagnostic))
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			const bool changed = document->Snapshot() != staged_merge->working;
+			ShowMerge(false);
+			RefreshGraphs();
+			RefreshMembers();
+			Status(changed ? "Merge applied · save to write the working asset" : "Merge matches the working graph");
 		}
 
 		void ResetSearchResults()
@@ -1034,6 +1288,7 @@ namespace bitforge::editor
 			}
 			Stop();
 			ShowDiff(false);
+			ShowMerge(false);
 			ResetSearchResults();
 			document = std::move(created);
 			if (!project_file.empty())
@@ -1268,6 +1523,7 @@ namespace bitforge::editor
 				return;
 			ShowSearch(false);
 			ShowDiff(false);
+			ShowMerge(false);
 			ShowWatches(false);
 			editing_breakpoint = *key;
 			layout_width = -1;
@@ -1398,6 +1654,7 @@ namespace bitforge::editor
 				CloseCondition();
 				ShowSearch(false);
 				ShowDiff(false);
+				ShowMerge(false);
 			}
 			watches_open = visible;
 			layout_width = -1;
@@ -1955,6 +2212,12 @@ namespace bitforge::editor
 			case Action::OpenSearchHit: OpenSearchHit(); break;
 			case Action::GoToChange: GoToChange(); break;
 			case Action::CloseDiff: ShowDiff(false); break;
+			case Action::PreviewMerge: PreviewGraphMerge(); break;
+			case Action::GoToConflict: GoToMergeConflict(); break;
+			case Action::UseOurs: ChooseMergeSide(GraphMergePreference::Ours); break;
+			case Action::UseTheirs: ChooseMergeSide(GraphMergePreference::Theirs); break;
+			case Action::ApplyMerge: ApplyGraphMerge(); break;
+			case Action::CloseMerge: ShowMerge(false); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -2120,6 +2383,8 @@ namespace bitforge::editor
 				if (Press(static_cast<BUTTON>('F'))) ShowSearch(true);
 				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('D')))
 					ShowDiff(!diff_open);
+				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('M')))
+					ShowMerge(!merge_open);
 				if (Press(static_cast<BUTTON>('S'))) action = Action::Save;
 				if (Press(static_cast<BUTTON>('Z'))) action = Action::Undo;
 				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
@@ -2168,6 +2433,8 @@ namespace bitforge::editor
 							ShowSearch(false);
 						else if (diff_open)
 							ShowDiff(false);
+						else if (merge_open)
+							ShowMerge(false);
 						else
 							action = Action::Close;
 					}
@@ -2208,9 +2475,9 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
-			top_height = primary_height + (show_extra_row ? search_height : 0);
+			top_height = primary_height + (merge_open ? 2*search_height : show_extra_row ? search_height : 0);
 			const float sidebar_scale = panel / rail;
-			const float sidebar_height_scale = show_extra_row ?
+			const float sidebar_height_scale = show_extra_row || merge_open ?
 				std::clamp((height-footer-top_height)/sidebar_content_height,0.0f,1.0f) : 1.0f;
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
@@ -2243,14 +2510,14 @@ namespace bitforge::editor
 				}
 				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),h));
 			}
-			const auto place_row = [&](const auto& widgets, const auto& fractions)
+			const auto place_row = [&](const auto& widgets, const auto& fractions, float offset = 0.0f)
 			{
 				const float usable = std::max(0.0f,width-24);
 				float x = 12;
 				for (std::size_t index = 0; index < widgets.size(); ++index)
 				{
 					const float column = usable * fractions[index];
-					(void)ui.set_slot(widgets[index],Position(x,primary_height+2,std::max(0.0f,column-5),32));
+					(void)ui.set_slot(widgets[index],Position(x,primary_height+2+offset,std::max(0.0f,column-5),32));
 					x += column;
 				}
 			};
@@ -2258,6 +2525,11 @@ namespace bitforge::editor
 				place_row(search_controls,std::array{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f});
 			if (diff_open)
 				place_row(diff_controls,std::array{0.80f,0.12f,0.08f});
+			if (merge_open)
+			{
+				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});
+				place_row(merge_actions,std::array{0.55f,0.12f,0.10f,0.12f,0.11f},search_height);
+			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (editing_breakpoint)
 				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});
@@ -2278,6 +2550,11 @@ namespace bitforge::editor
 			Pointer(view);
 			Keys();
 			Apply(authored,editor,place);
+			if (staged_merge && document && &document->Current() != staged_merge->working.get())
+			{
+				ResetMerge();
+				Status("Working graph changed · preview the merge again.");
+			}
 			SyncCanvas();
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (debug)

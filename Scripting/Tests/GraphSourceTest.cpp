@@ -219,6 +219,19 @@ namespace
 		Require(favored.source && value_pin(*favored.source).default_value == "unfinished" &&
 			value_pin(*favored.source).metadata.contains("review"), "explicit resolution preserves independent edits");
 
+		ours.graphs.at(101).name = "Local name";
+		const auto unresolved = MergeGraphSources(base, ours, theirs);
+		Require(unresolved.conflicts.size() == 2 && unresolved.conflicts[0].can_choose_side &&
+			unresolved.conflicts[1].can_choose_side, "detect two independently selectable conflicts");
+		const auto resolved = MergeGraphSources(base, ours, theirs, GraphMergePreference::None,
+			[&](const GraphMergeConflict& item) {
+				return item.SameField(unresolved.conflicts[0]) ? GraphMergePreference::Ours : GraphMergePreference::Theirs;
+			});
+		Require(resolved.source && resolved.source->graphs.at(101).name == "Local name" &&
+			value_pin(*resolved.source).default_value == "27" && value_pin(*resolved.source).metadata.contains("review"),
+			"resolve separate fields to different sides in the same merge");
+		theirs.graphs.at(101).name = base.graphs.at(101).name;
+
 		ours = base;
 		ours.graphs.at(101).nodes.at(104).pins.erase(106);
 		const auto deletion = MergeGraphSources(base, ours, theirs);

@@ -52,6 +52,10 @@ Run `bitforge merge base.bf ours.bf theirs.bf` to combine three revisions of the
 
 Unresolved conflicts exit with status 3 and produce no merged source. Each tab-separated row on standard error begins with `conflict`, the record kind, asset, graph, node, pin, member, source pin, and destination pin. The remaining fields contain the property, base, ours, theirs, and reason. Values use the same escaping and absent marker as `diff`. Add `--favor ours` or `--favor theirs` to choose a side for overlapping source edits. Independent changes from both sides still merge. Structural conflicts such as two connections to a single-link pin or duplicate stable IDs require fixing the input revisions. The output passes source-format validation. Use **Compile** or `bitforge validate` for semantic validation.
 
+In the graph workspace, press **Ctrl+Shift+M**, enter the common base and incoming `.bf` paths, and click **Preview merge**. The open working asset is **ours**, including unsaved edits. For each conflict, use **Go to conflict** to see the values and focus its surviving location. Choose **Use ours** or **Use incoming** for each field. You can change your choices before clicking **Apply merge**. If you edit the working graph or change the paths, preview again. Preview also reloads the files when they change on disk.
+
+Applying a valid merge creates one undoable document edit. It preserves local positions for surviving nodes and imports incoming positions for newly added nodes when available. Use **Save** to write the result. If structural conflicts remain after choosing sides, edit the input revisions and preview again.
+
 ## Debug fault call stacks
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by up to 128 caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault, including faults after continuing or stepping past a breakpoint. The editor selects and centers the failing node when its asset is open.

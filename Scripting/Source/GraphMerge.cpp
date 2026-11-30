@@ -39,6 +39,7 @@ namespace bitforge::scripting
 		struct Merge
 		{
 			GraphMergePreference preference;
+			const GraphConflictResolver& resolve;
 			std::vector<GraphMergeConflict> conflicts;
 
 			template<typename T, typename Describe>
@@ -63,6 +64,13 @@ namespace bitforge::scripting
 				site.ours = render(ours);
 				site.theirs = render(theirs);
 				site.reason = reason;
+				site.can_choose_side = true;
+				if (resolve)
+				{
+					const auto choice = resolve(site);
+					if (choice != GraphMergePreference::None)
+						return choice == GraphMergePreference::Theirs ? theirs : ours;
+				}
 				conflicts.push_back(std::move(site));
 				return ours;
 			}
@@ -254,8 +262,14 @@ namespace bitforge::scripting
 		}
 	}
 
+	bool GraphMergeConflict::SameField(const GraphMergeConflict& other) const
+	{
+		return record == other.record && location == other.location && member == other.member &&
+			edge == other.edge && field == other.field;
+	}
+
 	GraphMergeResult MergeGraphSources(const Source& base, const Source& ours, const Source& theirs,
-		GraphMergePreference preference)
+		GraphMergePreference preference, const GraphConflictResolver& resolve)
 	{
 		if (base.id == 0 || base.id != ours.id || base.id != theirs.id)
 			return {std::nullopt, {{.location = {{base.id, 0}, 0, 0}, .field = "asset-id",
@@ -265,7 +279,7 @@ namespace bitforge::scripting
 		const auto& origin = SortedEdges(base, base_storage);
 		const auto& local = SortedEdges(ours, ours_storage);
 		const auto& incoming = SortedEdges(theirs, theirs_storage);
-		Merge merger{preference};
+		Merge merger{preference, resolve};
 		auto candidate = merger.Asset(origin, local, incoming);
 		if (merger.conflicts.empty())
 			CheckMergedTopology(candidate, merger.conflicts);

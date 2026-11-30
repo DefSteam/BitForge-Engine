@@ -24,9 +24,10 @@ namespace bitforge::scripting
 		static std::optional<GraphDocument> Create(Source source, Diagnostic& diagnostic);
 
 		const GraphRevision& Current() const { return *history[position]; }
+		std::shared_ptr<const GraphRevision> Snapshot() const { return history[position]; }
 		const GraphRevision* Saved() const { return saved.get(); }
 		const std::filesystem::path& Path() const { return path; }
-		bool IsDirty() const { return CurrentRevision() != saved; }
+		bool IsDirty() const { return Snapshot() != saved; }
 		Id NewId();
 
 		bool AddVariable(Id id, std::string name, std::string type, std::string default_value,
@@ -40,6 +41,7 @@ namespace bitforge::scripting
 		bool Disconnect(Id graph, Edge edge, Diagnostic& diagnostic);
 		bool SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic);
 		bool MoveNode(Id graph, Id node, NodePosition position, Diagnostic& diagnostic);
+		bool ApplyMergedSource(Source source, const Layout& incoming_layout, Diagnostic& diagnostic);
 		bool Undo();
 		bool Redo();
 
@@ -50,7 +52,6 @@ namespace bitforge::scripting
 
 	private:
 		GraphDocument(GraphRevision revision, std::filesystem::path path);
-		std::shared_ptr<const GraphRevision> CurrentRevision() const { return history[position]; }
 		void Commit(GraphRevision revision);
 		bool GraphEdit(GraphRevision revision, Diagnostic& diagnostic);
 		Id next_id = 0;

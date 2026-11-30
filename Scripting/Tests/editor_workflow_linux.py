@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -166,9 +166,13 @@ samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
 entry = graph
-if args.mode in ("dev", "cache", "diff"):
+if args.mode in ("dev", "cache", "diff", "merge"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    if args.mode == "merge":
+        shutil.copy2(fixture, work / "base.bf")
+        incoming_text = fixture.read_text().replace('"42"', '"9"').replace('"Answer"', '"Incoming graph"')
+        (work / "incoming.bf").write_text(incoming_text)
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -191,7 +195,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -281,6 +285,44 @@ with log.open("w") as output:
             keyboard("d",control=True,shift=True)
             wait_for(lambda: text().count("Graph changes · 0") == 2)
             assert '"i32" "7"' in graph.read_text()
+        elif args.mode=="merge":
+            click(270,173)
+            click(1060,370)
+            keyboard("a",True)
+            keyboard("7")
+            click(1060,405)
+            see("Default updated")
+            keyboard("m",control=True,shift=True)
+            see("Enter the common base")
+            type_text("base.bf")
+            click(726,67)
+            type_text("incoming.bf")
+            click(1090,67)
+            see("Merge conflicts · 1")
+            click(780,111)
+            see("pin #106 · default · base 42 | ours 7 | incoming 9")
+            capture("merge-conflict.png")
+            keyboard("z",True)
+            see("Working graph changed · preview the merge again.")
+            keyboard("y",True)
+            click(1090,67)
+            wait_for(lambda: text().count("Merge conflicts · 1") == 2)
+            click(905,111)
+            see("Merge ready")
+            click(1040,111)
+            wait_for(lambda: text().count("Merge ready") == 2)
+            click(1200,111)
+            see("Merge applied · save to write the working asset")
+            assert '"42"' in graph.read_text()
+            keyboard("z",True)
+            keyboard("s",True)
+            see("Graph saved")
+            assert '"7"' in graph.read_text() and '"Incoming graph"' not in graph.read_text()
+            keyboard("y",True)
+            keyboard("s",True)
+            wait_for(lambda: text().count("Graph saved") == 2)
+            assert '"9"' in graph.read_text() and '"Incoming graph"' in graph.read_text()
+            assert (work / "incoming.bf").read_text() == incoming_text
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

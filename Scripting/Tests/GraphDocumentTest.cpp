@@ -34,6 +34,32 @@ namespace
 			std::filesystem::remove_all(path, ignored);
 		}
 	};
+
+	void CheckMergeTransaction(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path, diagnostic);
+		Require(loaded.has_value(), "open graph for merge transaction");
+		auto& document = *loaded;
+		Require(document.MoveNode(101, 102, {16, 32}, diagnostic), "prepare a local layout edit");
+		const auto working = document.Snapshot();
+		auto incoming = working->logic;
+		incoming.graphs.at(101).name = "Merged";
+		incoming.graphs.at(101).nodes.emplace(110, Node{"return", {}, {}});
+		const Layout layout{100, {{101, {{102, {64, 64}}, {110, {256, 64}}}}}};
+		Require(document.ApplyMergedSource(incoming, layout, diagnostic) &&
+			document.Current().layout.nodes.at(101).at(102).x == 16 &&
+			document.Current().layout.nodes.at(101).at(110).x == 256,
+			"merge keeps local positions and imports positions for newly added nodes");
+		const auto merged = document.Snapshot();
+		Require(document.ApplyMergedSource(incoming, layout, diagnostic) && document.Snapshot() == merged,
+			"a no-op merge leaves history intact");
+		Require(document.Undo() && document.Snapshot() == working &&
+			document.Redo() && document.Snapshot() == merged, "merge is one undoable edit");
+		incoming.graphs.at(101).edges.push_back({103, 999});
+		Require(!document.ApplyMergedSource(std::move(incoming), layout, diagnostic) && document.Snapshot() == merged,
+			"invalid merged source leaves the transaction untouched");
+	}
 }
 
 int main(int argc, char** argv)
@@ -41,6 +67,7 @@ int main(int argc, char** argv)
 	try
 	{
 		Require(argc == 2, "expected sample source");
+		CheckMergeTransaction(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");
