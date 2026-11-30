@@ -1539,7 +1539,7 @@ namespace bitforge::editor
 					Report(error);
 				}
 				else if (pending && !debug->WaitingForNative())
-					Status("Native patch active");
+					Status(debug->LastNativeBuildReusedObject() ? "Native patch active · cached object" : "Native patch active");
 			}
 			if (world && !world->Update(dt))
 			{

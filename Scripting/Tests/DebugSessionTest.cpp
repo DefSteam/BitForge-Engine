@@ -162,6 +162,58 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckNativeObjectCache(const std::filesystem::path& samples, NativePatch::Toolchain toolchain)
+	{
+		auto temporary = (std::filesystem::temp_directory_path() / "bitforge-cache-test.XXXXXX").string();
+		Require(mkdtemp(temporary.data()) != nullptr, "create cache header workspace");
+		struct Workspace
+		{
+			std::filesystem::path path;
+			~Workspace()
+			{
+				std::error_code ignored;
+				std::filesystem::remove_all(path, ignored);
+			}
+		} workspace{temporary};
+		for (const auto* name : {"Execution.h", "Scalar.h", "SourceId.h"})
+			std::filesystem::copy_file(toolchain.runtime_headers / name, workspace.path / name);
+		std::filesystem::copy_file(toolchain.debug_headers / "PatchABI.h", workspace.path / "PatchABI.h");
+		toolchain.runtime_headers = toolchain.debug_headers = workspace.path;
+
+		auto source = Read(samples / "Source" / "Answer.bf");
+		source.id = 990001;
+		const FunctionId function{source.id, answer.graph};
+		const Source* input[]{&source};
+		DebugSession session(toolchain, {});
+		const auto compile = [&](DebugSession& target, bool reused)
+		{
+			const auto start = std::chrono::steady_clock::now();
+			Require(target.ManualCompile(input), "compile cache fixture");
+			WaitForPatch(target);
+			Require(target.Running() && target.Target(function) == TargetKind::Native &&
+				target.LastNativeBuildReusedObject() == reused, "native object cache hit or miss differs");
+			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		};
+		const auto cold = compile(session, false);
+		CheckValue(session, function, 42);
+		SetAnswer(source, "7");
+		compile(session, false);
+		CheckValue(session, function, 7);
+		SetAnswer(source, "42");
+		const auto warm = compile(session, true);
+		CheckValue(session, function, 42);
+
+		// A transitive header can change executable code even with identical IR.
+		std::ofstream header(workspace.path / "Scalar.h", std::ios::app);
+		header << "\nstatic_assert(sizeof(float) == 4);\n";
+		header.close();
+		Require(bool(header), "change copied transitive header");
+		DebugSession changed_headers(toolchain, {});
+		compile(changed_headers, false);
+		CheckValue(changed_headers, function, 42);
+		std::cout << "Patch cache fixture activation: cold " << cold << " ms, cached " << warm << " ms\n";
+	}
+
 	void CheckFaultTrace(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -635,6 +687,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckScalarConversions(samples, toolchain, registry, bindings);

@@ -167,6 +167,7 @@ namespace bitforge::scripting
 
 		std::uint64_t generation = 0;
 		bool running = true;
+		bool reused_native_object = false;
 		CompileError error;
 		DebugFaultTrace lifecycle_trace;
 		std::atomic<std::shared_ptr<const Targets>> active;
@@ -330,7 +331,7 @@ namespace bitforge::scripting
 			next_job->context.priority = priority;
 			next_job->toolchain = s.toolchain;
 			std::ostringstream source;
-			WritePatchCpp(source, ir, next_job->functions, generation);
+			WritePatchCpp(source, ir, next_job->functions);
 			next_job->source = std::move(source).str();
 		}
 
@@ -477,6 +478,7 @@ namespace bitforge::scripting
 		}
 		if (native_only)
 			s.native_variables = std::move(next_variables);
+		s.reused_native_object = job->module->ReusedObject();
 		s.active.store(std::move(published), std::memory_order_release);
 		s.Retire();
 	}
@@ -490,6 +492,7 @@ namespace bitforge::scripting
 
 	bool DebugSession::Running() const { return state->running; }
 	bool DebugSession::WaitingForNative() const { return state->latest != nullptr; }
+	bool DebugSession::LastNativeBuildReusedObject() const noexcept { return state->reused_native_object; }
 
 	TargetKind DebugSession::Target(FunctionId id) const
 	{

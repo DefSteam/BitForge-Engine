@@ -41,6 +41,7 @@ namespace bitforge::scripting
 		void Stop();
 		bool Running() const;
 		bool WaitingForNative() const;
+		bool LastNativeBuildReusedObject() const noexcept;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
 		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.

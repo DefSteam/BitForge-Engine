@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -166,7 +166,7 @@ samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
 entry = graph
-if args.mode == "dev":
+if args.mode in ("dev", "cache"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
 elif args.mode == "search":
@@ -191,7 +191,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search"):
+if args.mode in ("debug","hybrid","members","modes","search","cache"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -241,6 +241,23 @@ with log.open("w") as output:
             click(585, 26)
             capture("edited.png")
             click(785, 26)
+        elif args.mode=="cache":
+            click(585,26)
+            see("Native patch active")
+            assert "cached object" not in text()
+            click(270,173)
+            click(1060,370)
+            keyboard("a",True)
+            keyboard("7")
+            click(1060,405)
+            see("Default updated")
+            click(585,26)
+            wait_for(lambda: text().count("Native patch active") == 2)
+            assert "cached object" not in text()
+            click(1090,448) # Undo to the original body
+            click(585,26)
+            see("Native patch active · cached object")
+            capture("cached-patch.png")
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

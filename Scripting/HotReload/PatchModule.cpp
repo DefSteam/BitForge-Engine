@@ -8,6 +8,9 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <fstream>
+#include <list>
+#include <mutex>
+#include <sys/stat.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <thread>
@@ -19,6 +22,106 @@ namespace bitforge::scripting
 {
 	namespace
 	{
+		constexpr std::size_t ObjectCacheBytes = 32 * 1024 * 1024;
+		constexpr std::size_t ObjectCacheEntries = 32;
+
+		// Store object files only. An entry never owns a mapped module or a
+		// patch generation and is bounded by bytes and entry count.
+		class ObjectCache
+		{
+		public:
+			std::shared_ptr<const std::string> Find(const std::string& key)
+			{
+				std::scoped_lock lock(mutex);
+				for (auto it = entries.begin(); it != entries.end(); ++it)
+				{
+					if (it->key == key)
+					{
+						entries.splice(entries.begin(), entries, it);
+						return entries.front().object;
+					}
+				}
+				return {};
+			}
+
+			void Store(std::string key, std::string object)
+			{
+				const auto size = key.size() + object.size();
+				if (size > ObjectCacheBytes || object.empty())
+					return;
+				std::scoped_lock lock(mutex);
+				for (const auto& entry : entries)
+					if (entry.key == key)
+						return;
+				while (bytes + size > ObjectCacheBytes || entries.size() == ObjectCacheEntries)
+				{
+					bytes -= entries.back().key.size() + entries.back().object->size();
+					entries.pop_back();
+				}
+				entries.push_front({std::move(key), std::make_shared<const std::string>(std::move(object))});
+				bytes += size;
+			}
+
+		private:
+			struct Entry
+			{
+				std::string key;
+				std::shared_ptr<const std::string> object;
+			};
+			std::mutex mutex;
+			std::list<Entry> entries;
+			std::size_t bytes = 0;
+		};
+
+		ObjectCache object_cache;
+
+		bool WriteFile(const std::filesystem::path& file, std::string_view bytes)
+		{
+			std::ofstream output(file, std::ios::binary);
+			output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+			output.close();
+			return bool(output);
+		}
+
+		std::string ReadCacheFile(const std::filesystem::path& file)
+		{
+			std::error_code failure;
+			const auto size = std::filesystem::file_size(file, failure);
+			if (failure || size == 0 || size > ObjectCacheBytes)
+				return {};
+			std::string bytes(static_cast<std::size_t>(size), '\0');
+			std::ifstream input(file, std::ios::binary);
+			if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+				return {};
+			return bytes;
+		}
+
+		std::string CompilerIdentity(const std::filesystem::path& compiler)
+		{
+			struct stat info{};
+			if (!compiler.is_absolute() || stat(compiler.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+				return {};
+			return compiler.string() + "\n" + std::to_string(info.st_dev) + "/" +
+				std::to_string(info.st_ino) + "/" + std::to_string(info.st_size) + "/" +
+				std::to_string(info.st_mtim.tv_sec) + "/" + std::to_string(info.st_mtim.tv_nsec) + "/" +
+				std::to_string(info.st_ctim.tv_sec) + "/" + std::to_string(info.st_ctim.tv_nsec);
+		}
+
+		std::vector<std::string> CompilerEnvironment()
+		{
+			std::vector<std::string> result;
+			for (char** entry = environ; *entry; ++entry)
+				if (!std::string_view(*entry).starts_with("TMPDIR="))
+					result.emplace_back(*entry);
+			return result;
+		}
+
+		void AppendKey(std::string& key, std::string_view value)
+		{
+			key += std::to_string(value.size()) + ':';
+			key += value;
+		}
+
 		std::string CompilerError(const std::filesystem::path& log)
 		{
 			std::ifstream input(log);
@@ -30,33 +133,30 @@ namespace bitforge::scripting
 			return text;
 		}
 
-		bool CompileModule(const NativePatch::Toolchain& toolchain, const std::filesystem::path& directory,
+		bool RunCompiler(const NativePatch::Toolchain& toolchain, const std::filesystem::path& directory,
+			const std::vector<std::string>& environment, const std::vector<std::string>& flags,
+			std::initializer_list<std::string> tail, const std::filesystem::path& input,
 			const std::atomic<bool>& cancelled, std::string& error)
 		{
 			if (cancelled.load(std::memory_order_acquire))
 				return false;
 
 			const auto log = directory / "compiler.log";
-			std::vector<std::string> arguments{
-				toolchain.compiler.string(), "-std=c++20", "-fPIC", "-shared", "-O1",
-				"-fvisibility=hidden", "-fno-exceptions", "-I", toolchain.runtime_headers.string(),
-				"-I", toolchain.debug_headers.string(), (directory / "patch.cpp").string(),
-				"-o", (directory / "patch.so").string()
-			};
+			std::vector<std::string> arguments{toolchain.compiler.string()};
+			arguments.insert(arguments.end(), flags.begin(), flags.end());
+			arguments.insert(arguments.end(), tail.begin(), tail.end());
 			std::vector<char*> argv;
 			for (auto& argument : arguments)
 				argv.push_back(argument.data());
 			argv.push_back(nullptr);
 
-			// Compiler intermediates belong to the patch workspace as well. In
-			// particular, a cancelled assembler can leave files in TMPDIR.
-			std::string temp_env = "TMPDIR=" + directory.string();
-			std::vector<char*> environment;
-			for (char** entry = environ; *entry; ++entry)
-				if (!std::string_view(*entry).starts_with("TMPDIR="))
-					environment.push_back(*entry);
-			environment.push_back(temp_env.data());
-			environment.push_back(nullptr);
+			// Compiler intermediates belong to the patch workspace as well.
+			std::vector<std::string> workspace_env = environment;
+			workspace_env.push_back("TMPDIR=" + directory.string());
+			std::vector<char*> envp;
+			for (auto& entry : workspace_env)
+				envp.push_back(entry.data());
+			envp.push_back(nullptr);
 
 			posix_spawn_file_actions_t actions;
 			int result = posix_spawn_file_actions_init(&actions);
@@ -70,6 +170,8 @@ namespace bitforge::scripting
 				log.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0600);
 			if (result == 0)
 				result = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+			if (result == 0 && !input.empty())
+				result = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input.c_str(), O_RDONLY, 0);
 			// Compiler drivers can start assembler and linker children. Give
 			// this invocation its own process group so cancelled jobs reap the
 			// leader and cannot leave children writing into a retired workspace.
@@ -83,7 +185,7 @@ namespace bitforge::scripting
 				result = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
 			pid_t process = 0;
 			if (result == 0)
-				result = posix_spawnp(&process, argv[0], &actions, &attributes, argv.data(), environment.data());
+				result = posix_spawnp(&process, argv[0], &actions, &attributes, argv.data(), envp.data());
 			if (attributes_ready)
 				posix_spawnattr_destroy(&attributes);
 			posix_spawn_file_actions_destroy(&actions);
@@ -155,18 +257,51 @@ namespace bitforge::scripting
 			return {};
 		}
 		patch->directory = name;
-		std::ofstream output(patch->directory / "patch.cpp", std::ios::binary);
-		output.write(source.data(), static_cast<std::streamsize>(source.size()));
-		output.close();
-		if (!output)
+		const auto input = patch->directory / "patch.cpp";
+		const auto preprocessed = patch->directory / "patch.ii";
+		const auto object = patch->directory / "patch.o";
+		const auto stamp = patch->directory / "generation.cpp";
+		const auto module = patch->directory / "patch.so";
+		if (!WriteFile(input, source) || !WriteFile(stamp,
+			"extern \"C\" const unsigned long long bitforge_patch_generation = " + std::to_string(generation) + "ULL;\n"))
 		{
 			error = "could not write generated patch source";
 			return {};
 		}
-		if (!CompileModule(toolchain, patch->directory, cancelled, error))
+		const auto environment = CompilerEnvironment();
+		const std::vector<std::string> flags{"-std=c++20", "-fPIC", "-O1", "-fvisibility=hidden", "-fno-exceptions"};
+		const auto identity = CompilerIdentity(toolchain.compiler);
+		// Read from stdin so source line markers do not contain a random
+		// workspace path. Preserve all transitive headers and macro effects.
+		if (!RunCompiler(toolchain, patch->directory, environment, flags, {"-I", toolchain.runtime_headers.string(),
+			"-I", toolchain.debug_headers.string(), "-E", "-x", "c++", "-", "-o", preprocessed.string()},
+			input, cancelled, error))
 			return {};
 
-		patch->library = dlopen((patch->directory / "patch.so").c_str(), RTLD_NOW | RTLD_LOCAL);
+		std::string key;
+		if (!identity.empty() && identity == CompilerIdentity(toolchain.compiler))
+		{
+			auto text = ReadCacheFile(preprocessed);
+			if (!text.empty())
+			{
+				AppendKey(key, identity);
+				for (const auto& flag : flags)
+					AppendKey(key, flag);
+				for (const auto& entry : environment)
+					AppendKey(key, entry);
+				AppendKey(key, text);
+			}
+		}
+		const auto cached = key.empty() ? nullptr : object_cache.Find(key);
+		patch->reused_object = cached && WriteFile(object, *cached);
+		if (!patch->reused_object && !RunCompiler(toolchain, patch->directory, environment, flags,
+			{"-c", preprocessed.string(), "-o", object.string()}, {}, cancelled, error))
+			return {};
+		if (!RunCompiler(toolchain, patch->directory, environment, flags,
+			{"-shared", object.string(), stamp.string(), "-o", module.string()}, {}, cancelled, error))
+			return {};
+
+		patch->library = dlopen(module.c_str(), RTLD_NOW | RTLD_LOCAL);
 		if (!patch->library)
 		{
 			error = "could not load native patch: " + std::string(dlerror());
@@ -190,6 +325,10 @@ namespace bitforge::scripting
 				return {};
 			}
 		}
+		if (cancelled.load(std::memory_order_acquire))
+			return {};
+		if (!patch->reused_object && !key.empty() && identity == CompilerIdentity(toolchain.compiler))
+			object_cache.Store(std::move(key), ReadCacheFile(object));
 		return patch;
 	}
 }

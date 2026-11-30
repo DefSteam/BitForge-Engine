@@ -32,11 +32,13 @@ namespace bitforge::scripting
 		NativePatch(const NativePatch&) = delete;
 		NativePatch& operator=(const NativePatch&) = delete;
 		PatchEntry Find(FunctionId id) const;
+		bool ReusedObject() const noexcept { return reused_object; }
 
 	private:
 		NativePatch() = default;
 		std::filesystem::path directory;
 		void* library = nullptr;
+		bool reused_object = false;
 		std::map<FunctionId, PatchEntry> entries;
 	};
 }

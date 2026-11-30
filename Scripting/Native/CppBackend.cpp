@@ -295,8 +295,7 @@ namespace bitforge::scripting
 		Lifecycle(output, program, declarations);
 		output << "}\n";
 	}
-	void WritePatchCpp(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>& functions,
-		std::uint64_t generation)
+	void WritePatchCpp(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>& functions)
 	{
 		output << "#include \"PatchABI.h\"\n#include <array>\n"
 			<< "using namespace bitforge::scripting;\n";
@@ -306,10 +305,11 @@ namespace bitforge::scripting
 		for (const auto id : functions)
 			output << "  {{" << id.asset << "ULL," << id.graph << "ULL}," << Symbol(id) << "},\n";
 		output << "}};\n"
-			<< "static constexpr PatchManifest manifest{PatchABI," << generation
-			<< "ULL,entries.size(),entries.data()};\n"
+			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v2() noexcept { return &manifest; }\n";
+			<< "bitforge_script_patch_v2() noexcept {\n"
+			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
+			<< "  return &manifest;\n}\n";
 	}
 
 }
