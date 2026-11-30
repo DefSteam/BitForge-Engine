@@ -1,6 +1,8 @@
+#include "GraphDiff.h"
 #include "GraphSource.h"
 #include "Project.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -157,6 +159,30 @@ namespace
 		Require(!LoadProjectAssets(file, project, assets, problem, diagnostic) && assets.size() == 2 &&
 			problem.filename() == "nonexistent", "missing root leaves previous index intact");
 	}
+
+	void TestDiff(const std::filesystem::path& samples)
+	{
+		std::istringstream input(ReadFile(samples / "ControlFlow" / "Flow.bf"));
+		Diagnostic diagnostic;
+		Source before;
+		Require(ReadSource(input, before, diagnostic), diagnostic.message);
+		auto after = before;
+		for (auto& [id, graph] : after.graphs)
+			std::reverse(graph.edges.begin(), graph.edges.end());
+		Require(DiffGraphSources(before, after).empty(), "diff ignores connection ordering");
+		const auto first_node = after.graphs.begin()->second.nodes.begin();
+		first_node->second.operation = "unknown_operation";
+		const auto edited = DiffGraphSources(before, after);
+		Require(edited.size() == 1 && edited[0].record == GraphChangeRecord::Node &&
+			edited[0].kind == GraphChangeKind::Modified && edited[0].location.node == first_node->first &&
+			edited[0].field == "operation", "diff names source edits before semantic compilation");
+		after.id += 1000;
+		const auto replacement = DiffGraphSources(before, after);
+		Require(replacement.size() == 2 && replacement[0].kind == GraphChangeKind::Removed &&
+			replacement[1].kind == GraphChangeKind::Added &&
+			replacement[0].location.function.asset == before.id &&
+			replacement[1].location.function.asset == after.id, "different asset IDs report replacement");
+	}
 }
 
 int main(int argc, char** argv)
@@ -168,6 +194,7 @@ int main(int argc, char** argv)
 		TestSource(samples);
 		TestMalformed();
 		TestProject(samples);
+		TestDiff(samples);
 	}
 	catch (const std::exception& error)
 	{

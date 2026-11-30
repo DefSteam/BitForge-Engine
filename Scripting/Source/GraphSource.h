@@ -8,6 +8,7 @@
 #include <iosfwd>
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace bitforge::scripting
@@ -18,6 +19,11 @@ namespace bitforge::scripting
 	enum class GraphKind { Event, Function, Macro, Construction, Collapsed };
 	enum class PinKind { DataIn, DataOut, ExecIn, ExecOut };
 	enum class MemberKind { Variable, Function, Graph };
+
+	std::string_view SourceKindName(AssetKind kind);
+	std::string_view SourceKindName(GraphKind kind);
+	std::string_view SourceKindName(PinKind kind);
+	std::string_view SourceKindName(MemberKind kind);
 
 	struct Member
 	{

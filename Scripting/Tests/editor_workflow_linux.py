@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -166,7 +166,7 @@ samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
 entry = graph
-if args.mode in ("dev", "cache"):
+if args.mode in ("dev", "cache", "diff"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
 elif args.mode == "search":
@@ -191,7 +191,7 @@ position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -258,6 +258,29 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active · cached object")
             capture("cached-patch.png")
+        elif args.mode=="diff":
+            click(270,173)
+            click(1060,370)
+            keyboard("a",True)
+            keyboard("7")
+            click(1060,405)
+            see("Default updated")
+            keyboard("d",control=True,shift=True)
+            see("Graph changes · 1")
+            click(1082,67)
+            see("modified pin #106 · default · 42 → 7")
+            capture("graph-diff.png")
+            keyboard("z",True)
+            keyboard("d",control=True,shift=True)
+            keyboard("d",control=True,shift=True)
+            see("Graph changes · 0")
+            keyboard("y",True)
+            keyboard("s",True)
+            see("Graph saved")
+            keyboard("d",control=True,shift=True)
+            keyboard("d",control=True,shift=True)
+            wait_for(lambda: text().count("Graph changes · 0") == 2)
+            assert '"i32" "7"' in graph.read_text()
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

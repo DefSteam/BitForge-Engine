@@ -111,4 +111,62 @@ if(result EQUAL 0 OR NOT error MATCHES "nonzero IDs")
     message(FATAL_ERROR "invalid reference search did not fail: ${output}${error}")
 endif()
 
-message(STATUS "bitforge create, semantic validate, graph test, AOT source generation, search and references passed")
+set(diff_base "${WORK_DIR}/DiffBase.bf")
+set(diff_edited "${WORK_DIR}/DiffEdited.bf")
+file(WRITE "${diff_base}" [=[bitforge-source 2
+asset 801 class "Diff fixture"
+member 802 variable "speed" "i32" "1"
+endmember
+graph 810 event "Tick"
+  node 811 "entry"
+    pin 812 exec-out "then" "" ""
+    endpin
+  endnode
+  node 813 "return"
+    pin 814 exec-in "in" "" ""
+    endpin
+    pin 815 data-in "value" "i32" "1"
+    endpin
+  endnode
+  node 816 "return"
+    pin 817 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 812 814
+endgraph
+graph 820 function "Removed"
+endgraph
+]=])
+file(READ "${diff_base}" diff_text)
+string(REPLACE "variable \"speed\" \"i32\" \"1\"" "variable \"rate\" \"i32\" \"2\"" diff_text "${diff_text}")
+string(REPLACE "data-in \"value\" \"i32\" \"1\"" "data-in \"value\" \"i32\" \"7\"\n      meta \"marker\" \"\"" diff_text "${diff_text}")
+string(REPLACE "  edge 812 814" "  node 818 \"not_a_compiled_operation\"\n  endnode\n  edge 812 817" diff_text "${diff_text}")
+string(REPLACE "graph 820 function \"Removed\"" "graph 830 function \"Added\"" diff_text "${diff_text}")
+file(WRITE "${diff_edited}" "${diff_text}")
+execute_process(COMMAND "${CLI}" diff "${diff_base}" "${diff_edited}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+string(CONCAT expected_diff
+    "modified${tab}member${tab}801${tab}0${tab}0${tab}0${tab}802${tab}0${tab}0${tab}name${tab}=speed${tab}=rate\n"
+    "modified${tab}member${tab}801${tab}0${tab}0${tab}0${tab}802${tab}0${tab}0${tab}default${tab}=1${tab}=2\n"
+    "modified${tab}pin${tab}801${tab}810${tab}813${tab}815${tab}0${tab}0${tab}0${tab}default${tab}=1${tab}=7\n"
+    "added${tab}pin${tab}801${tab}810${tab}813${tab}815${tab}0${tab}0${tab}0${tab}meta.marker${tab}-${tab}=\n"
+    "added${tab}node${tab}801${tab}810${tab}818${tab}0${tab}0${tab}0${tab}0${tab}record${tab}-${tab}=not_a_compiled_operation\n"
+    "removed${tab}edge${tab}801${tab}810${tab}0${tab}0${tab}0${tab}812${tab}814${tab}record${tab}-${tab}-\n"
+    "added${tab}edge${tab}801${tab}810${tab}0${tab}0${tab}0${tab}812${tab}817${tab}record${tab}-${tab}-\n"
+    "removed${tab}graph${tab}801${tab}820${tab}0${tab}0${tab}0${tab}0${tab}0${tab}record${tab}=Removed${tab}-\n"
+    "added${tab}graph${tab}801${tab}830${tab}0${tab}0${tab}0${tab}0${tab}0${tab}record${tab}-${tab}=Added\n")
+if(NOT result EQUAL 0 OR NOT output STREQUAL expected_diff)
+    message(FATAL_ERROR "structured graph comparison failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" diff "${diff_base}" "${diff_base}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output STREQUAL "")
+    message(FATAL_ERROR "identical graph comparison failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" diff "${diff_base}" "${WORK_DIR}/Missing.bf"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "could not open graph source")
+    message(FATAL_ERROR "missing graph comparison did not fail: ${output}${error}")
+endif()
+
+message(STATUS "bitforge create, semantic validate, graph test, AOT source generation, search, references and diff passed")

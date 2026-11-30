@@ -40,6 +40,12 @@ In the graph workspace, click **Find** or press **Ctrl+F**. Enter a name or node
 
 Search uses the current document, including unsaved edits, and the project’s saved source for other assets. It shows up to 100 results. Opening a result in another file requires the current document to be saved or its edits undone. Search and navigation do not compile the project.
 
+## Compare graph revisions
+
+Press **Ctrl+Shift+D** in the graph workspace to compare the working asset with its last saved revision. The list shows the first 100 logic changes. Choose a row and click **Go to change** to focus the surviving graph, node, pin, or class member. Teal marks added nodes and blue marks changed nodes and surviving endpoints of changed connections. Saving, undoing, or redoing updates the comparison. Layout and formatting changes are excluded.
+
+Run `bitforge diff base.bf edited.bf` to compare two saved assets. Each tab-separated row contains the change kind, record kind, asset, graph, node, pin, member, source pin, destination pin, field, before value, and after value. ID zero means the column does not apply. Values use `-` for absent and `=` followed by escaped text for present, including empty strings. A successful comparison exits with status zero, including when there are differences. Added and removed records summarize their descendants. The comparison uses source parsing and can report changes in a graph with unresolved calls or unfinished wiring.
+
 ## Debug fault call stacks
 
 A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by up to 128 caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault, including faults after continuing or stepping past a breakpoint. The editor selects and centers the failing node when its asset is open.

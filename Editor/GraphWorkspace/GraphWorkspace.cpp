@@ -4,6 +4,7 @@
 #include "Compiler.h"
 #include "EngineBindingSignatures.h"
 #include "GraphAssetRegistry.h"
+#include "GraphDiff.h"
 #include "GraphSearch.h"
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 #include "DebugSession.h"
@@ -186,13 +187,20 @@ namespace bitforge::editor
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
-			AddWatch, RemoveWatch, CloseWatches, InspectActor };
+			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		std::vector<GraphHit> search_hits;
 		bool search_open = false;
+		veyra::WidgetHandle diff_list;
+		std::array<veyra::WidgetHandle,3> diff_controls;
+		std::vector<GraphChange> changes;
+		const GraphRevision* diff_revision = nullptr;
+		const GraphRevision* diff_saved = nullptr;
+		Id diff_graph = 0;
+		bool diff_open = false;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -359,6 +367,10 @@ namespace bitforge::editor
 				search_list, row_button("Go",Action::OpenSearchHit)};
 			for (const auto control : search_controls)
 				(void)ui.set_visible(control,false);
+			diff_list = ui.create_dropdown(controls,{"Graph changes"}).value();
+			diff_controls = {diff_list,row_button("Go to change",Action::GoToChange),row_button("Close",Action::CloseDiff)};
+			for (const auto control : diff_controls)
+				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -523,6 +535,7 @@ namespace bitforge::editor
 		{
 			if (document)
 				canvas.SetGraph(document->Current(),graph);
+			SyncDiff();
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			RefreshBreakpointMarks();
 #endif
@@ -622,6 +635,7 @@ namespace bitforge::editor
 #endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
+			ShowDiff(false);
 			ResetSearchResults();
 			document = std::move(opened);
 			graph = 0;
@@ -654,6 +668,7 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			CloseCondition();
 #endif
+			ShowDiff(false);
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -674,6 +689,8 @@ namespace bitforge::editor
 
 		void ShowSearch(bool visible)
 		{
+			if (visible)
+				ShowDiff(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (visible)
 			{
@@ -690,6 +707,172 @@ namespace bitforge::editor
 			}
 			if (visible)
 				(void)ui.focus(search_field);
+		}
+
+		static std::string DescribeChange(const GraphChange& change)
+		{
+			std::string label(GraphChangeName(change.kind));
+			label += " " + std::string(GraphChangeName(change.record));
+			const auto& location = change.location;
+			const Id subject = change.member ? change.member : location.pin ? location.pin :
+				location.node ? location.node : location.function.graph ? location.function.graph : location.function.asset;
+			if (change.record == GraphChangeRecord::Edge)
+				label += " " + std::to_string(change.edge.source) + " → " + std::to_string(change.edge.destination);
+			else
+				label += " #" + std::to_string(subject);
+			if (change.field != "record")
+				label += " · " + change.field;
+			if (change.before || change.after)
+			{
+				label += " · ";
+				if (change.before)
+					label += change.before->empty() ? "\"\"" : change.before->substr(0,80);
+				if (change.before && change.after)
+					label += " → ";
+				if (change.after)
+					label += change.after->empty() ? "\"\"" : change.after->substr(0,80);
+			}
+			return label;
+		}
+
+		void SyncDiff()
+		{
+			if (!diff_open || !document || !document->Saved())
+				return;
+			const auto* revision = &document->Current();
+			const auto* saved = document->Saved();
+			const bool revision_changed = diff_revision != revision || diff_saved != saved;
+			if (revision_changed)
+			{
+				diff_revision = revision;
+				diff_saved = saved;
+				changes = revision == saved ? std::vector<GraphChange>{} : DiffGraphSources(saved->logic,revision->logic);
+				std::vector<std::string> labels;
+				for (const auto& change : changes | std::views::take(search_limit))
+					labels.push_back(DescribeChange(change));
+				if (labels.empty())
+					labels.emplace_back("No logic changes");
+				(void)ui.set_options(diff_list,std::move(labels));
+			}
+			if (!revision_changed && diff_graph == graph)
+				return;
+			diff_graph = graph;
+			std::map<Id, bool> nodes;
+			if (const auto* active_graph = GraphSource(); active_graph && !changes.empty())
+			{
+				std::map<Id,Id> pins;
+				if (std::ranges::any_of(changes,[&](const auto& change) {
+					return change.location.function.graph == graph && change.record == GraphChangeRecord::Edge;
+				}))
+					for (const auto& [node_id,node] : active_graph->nodes)
+						for (const auto& [pin_id,pin] : node.pins)
+							pins.emplace(pin_id,node_id);
+				for (const auto& change : changes)
+				{
+					if (change.location.function.graph != graph)
+						continue;
+					if (change.record == GraphChangeRecord::Graph && change.kind == GraphChangeKind::Added)
+					{
+						for (const auto& [node_id,node] : active_graph->nodes)
+							nodes.insert_or_assign(node_id,true);
+					}
+					else if (change.record == GraphChangeRecord::Edge)
+					{
+						for (const auto pin : {change.edge.source,change.edge.destination})
+							if (const auto found = pins.find(pin); found != pins.end())
+								nodes.try_emplace(found->second,false);
+					}
+					else if (const auto node = change.location.node; node && active_graph->nodes.contains(node))
+					{
+						if (change.record == GraphChangeRecord::Node && change.kind == GraphChangeKind::Added)
+							nodes.insert_or_assign(node,true);
+						else
+							nodes.try_emplace(node,false);
+					}
+				}
+			}
+			std::vector<GraphCanvas::ChangeMark> marks;
+			for (const auto [node,added] : nodes)
+				marks.push_back({node,added});
+			canvas.SetChanges(marks);
+		}
+
+		void ShowDiff(bool visible)
+		{
+			if (diff_open == visible)
+				return;
+			if (visible)
+			{
+				if (!document || !document->Saved())
+				{
+					Status("Open or save a graph before comparing changes.");
+					return;
+				}
+				ShowSearch(false);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				ShowWatches(false);
+				CloseCondition();
+#endif
+			}
+			diff_open = visible;
+			diff_revision = diff_saved = nullptr;
+			layout_width = -1;
+			for (const auto control : diff_controls)
+				(void)ui.set_visible(control,visible);
+			if (visible)
+			{
+				SyncDiff();
+				Status("Graph changes · " + std::to_string(changes.size()) +
+					(changes.size() > search_limit ? " · showing first " + std::to_string(search_limit) : ""));
+			}
+			else
+			{
+				changes.clear();
+				canvas.SetChanges({});
+			}
+		}
+
+		void GoToChange()
+		{
+			const auto index = ui.selected_index(diff_list);
+			if (!document || !index || index.value() >= changes.size())
+				return;
+			const auto change = changes[index.value()];
+			auto location = change.location;
+			const auto& source = document->Current().logic;
+			if (const auto entry = source.graphs.find(location.function.graph); entry != source.graphs.end())
+			{
+				const auto& nodes = entry->second.nodes;
+				if (change.record == GraphChangeRecord::Edge)
+				{
+					for (const Id pin : {change.edge.destination,change.edge.source})
+					{
+						const auto endpoint = std::ranges::find_if(nodes,[&](const auto& item) { return item.second.pins.contains(pin); });
+						if (endpoint != nodes.end())
+						{
+							location.node = endpoint->first;
+							location.pin = pin;
+							break;
+						}
+					}
+				}
+				else if (location.node)
+				{
+					const auto node = nodes.find(location.node);
+					if (node == nodes.end())
+						location.node = location.pin = 0;
+					else if (location.pin && !node->second.pins.contains(location.pin))
+						location.pin = 0;
+				}
+				preview = false;
+				FocusLocation(location);
+			}
+			else if (change.member && source.members.contains(change.member))
+			{
+				selected_member = change.member;
+				RefreshMembers();
+			}
+			Status(DescribeChange(change));
 		}
 
 		void ResetSearchResults()
@@ -850,6 +1033,7 @@ namespace bitforge::editor
 				return;
 			}
 			Stop();
+			ShowDiff(false);
 			ResetSearchResults();
 			document = std::move(created);
 			if (!project_file.empty())
@@ -1083,6 +1267,7 @@ namespace bitforge::editor
 			if (!key)
 				return;
 			ShowSearch(false);
+			ShowDiff(false);
 			ShowWatches(false);
 			editing_breakpoint = *key;
 			layout_width = -1;
@@ -1212,6 +1397,7 @@ namespace bitforge::editor
 			{
 				CloseCondition();
 				ShowSearch(false);
+				ShowDiff(false);
 			}
 			watches_open = visible;
 			layout_width = -1;
@@ -1767,6 +1953,8 @@ namespace bitforge::editor
 			case Action::SearchGraph:
 			case Action::SearchMember: Search(cmd); break;
 			case Action::OpenSearchHit: OpenSearchHit(); break;
+			case Action::GoToChange: GoToChange(); break;
+			case Action::CloseDiff: ShowDiff(false); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -1930,6 +2118,8 @@ namespace bitforge::editor
 						(void)ui.dispatch(input);
 					}
 				if (Press(static_cast<BUTTON>('F'))) ShowSearch(true);
+				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('D')))
+					ShowDiff(!diff_open);
 				if (Press(static_cast<BUTTON>('S'))) action = Action::Save;
 				if (Press(static_cast<BUTTON>('Z'))) action = Action::Undo;
 				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
@@ -1976,6 +2166,8 @@ namespace bitforge::editor
 #endif
 						if (search_open)
 							ShowSearch(false);
+						else if (diff_open)
+							ShowDiff(false);
 						else
 							action = Action::Close;
 					}
@@ -2012,7 +2204,7 @@ namespace bitforge::editor
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
-			bool show_extra_row = search_open;
+			bool show_extra_row = search_open || diff_open;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
@@ -2064,6 +2256,8 @@ namespace bitforge::editor
 			};
 			if (search_open)
 				place_row(search_controls,std::array{0.24f,0.09f,0.11f,0.12f,0.36f,0.08f});
+			if (diff_open)
+				place_row(diff_controls,std::array{0.80f,0.12f,0.08f});
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (editing_breakpoint)
 				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});

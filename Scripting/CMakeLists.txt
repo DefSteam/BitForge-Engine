@@ -1,5 +1,6 @@
 add_library(BitForgeScriptSource STATIC
     Source/GraphSource.cpp
+    Source/GraphDiff.cpp
     Source/GraphSearch.cpp
     Source/Project.cpp
 )

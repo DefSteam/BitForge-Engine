@@ -339,10 +339,15 @@ namespace bitforge::editor
 		breakpoint_marks.assign(marks.begin(), marks.end());
 	}
 
+	void GraphCanvas::SetChanges(std::span<const ChangeMark> marks)
+	{
+		change_marks.assign(marks.begin(), marks.end());
+	}
+
 	void GraphCanvas::PrepareExecution() const
 	{
 		execution_vertices.clear();
-		if (execution_marks.empty() && breakpoint_marks.empty())
+		if (execution_marks.empty() && breakpoint_marks.empty() && change_marks.empty())
 			return;
 		const auto top = ToGraph({bounds.x,bounds.y});
 		const Bounds visible{top.x,top.y,bounds.width/scale,bounds.height/scale};
@@ -376,6 +381,13 @@ namespace bitforge::editor
 				rect(corner,size,size,{1,0.29f,0.40f,1});
 				if (breakpoint->conditional)
 					rect({corner.x+size*0.22f,corner.y+size*0.22f},size*0.56f,size*0.56f,{0.11f,0.14f,0.19f,1});
+			}
+			const auto change = std::ranges::lower_bound(change_marks,box.id,{},&ChangeMark::node);
+			if (change != change_marks.end() && change->node == box.id)
+			{
+				const float thickness = std::clamp(4 * scale,2.0f,4.0f);
+				const XMFLOAT4 color = change->added ? XMFLOAT4(0.31f,0.88f,0.76f,1) : XMFLOAT4(0.43f,0.70f,1,1);
+				rect({screen.x,screen.y+box.height*scale-thickness},node_width*scale,thickness,color);
 			}
 		};
 		const auto start = std::lower_bound(boxes.begin(),boxes.end(),visible.x - node_width,

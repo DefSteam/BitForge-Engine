@@ -3,6 +3,7 @@
 #include "CppBackend.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
+#include "GraphDiff.h"
 #include "GraphSource.h"
 #include "GraphSearch.h"
 #include "Project.h"
@@ -183,7 +184,7 @@ namespace
 		return result.ec == std::errc{} && result.ptr == last && value != 0;
 	}
 
-	void WriteSearchField(std::ostream& output, std::string_view text)
+	void WriteTabField(std::ostream& output, std::string_view text)
 	{
 		for (const char value : text)
 		{
@@ -198,6 +199,42 @@ namespace
 		}
 	}
 
+	int DiffCommand(const std::filesystem::path& base, const std::filesystem::path& edited)
+	{
+		Source before, after;
+		for (const auto& [path, source] : {std::pair{&base, &before}, std::pair{&edited, &after}})
+		{
+			if (path->extension() != ".bf")
+				return Report(*path, {0, "graph diff expects .bf source files"});
+			std::ifstream input(*path, std::ios::binary);
+			if (!input)
+				return Report(*path, {0, "could not open graph source"});
+			Diagnostic diagnostic;
+			if (!ReadSource(input, *source, diagnostic))
+				return Report(*path, std::move(diagnostic));
+		}
+		const auto write_value = [](const std::optional<std::string>& value)
+		{
+			std::cout << (value ? '=' : '-');
+			if (value)
+				WriteTabField(std::cout, *value);
+		};
+		for (const auto& change : DiffGraphSources(before, after))
+		{
+			const auto& where = change.location;
+			std::cout << GraphChangeName(change.kind) << '\t' << GraphChangeName(change.record) << '\t'
+				<< where.function.asset << '\t' << where.function.graph << '\t' << where.node << '\t' << where.pin
+				<< '\t' << change.member << '\t' << change.edge.source << '\t' << change.edge.destination << '\t';
+			WriteTabField(std::cout, change.field);
+			std::cout << '\t';
+			write_value(change.before);
+			std::cout << '\t';
+			write_value(change.after);
+			std::cout << '\n';
+		}
+		return 0;
+	}
+
 	int SearchCommand(const std::filesystem::path& path, std::string_view query, GraphSymbol symbol)
 	{
 		const auto search = [&](const std::filesystem::path& file, const Source& source)
@@ -207,9 +244,9 @@ namespace
 				const auto& where = hit.location;
 				std::cout << GraphHitKindName(hit.kind) << '\t' << where.function.asset << '\t'
 					<< where.function.graph << '\t' << where.node << '\t' << where.pin << '\t' << hit.member << '\t';
-				WriteSearchField(std::cout, hit.label);
+				WriteTabField(std::cout, hit.label);
 				std::cout << '\t';
-				WriteSearchField(std::cout, file.generic_string());
+				WriteTabField(std::cout, file.generic_string());
 				std::cout << '\n';
 			}
 		};
@@ -378,6 +415,7 @@ namespace
 			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
 			"       bitforge emit-header <asset.bf|project.bfproj> <output.h>\n"
 			"       bitforge fingerprint <asset.bf>\n"
+			"       bitforge diff <base.bf> <edited.bf>\n"
 			"       bitforge search <asset.bf|project.bfproj> <text>\n"
 			"       bitforge references <asset.bf|project.bfproj> <asset-id> <graph|member> <id>\n";
 	}
@@ -440,6 +478,16 @@ int main(int argc, char** argv)
 				return Report(argv[2], {0, "references requires a graph or member kind and two nonzero IDs"});
 			symbol.kind = kind == "graph" ? GraphSymbolKind::Graph : GraphSymbolKind::Member;
 			return SearchCommand(argv[2], {}, symbol);
+		}
+
+		if (command == "diff")
+		{
+			if (argc != 4)
+			{
+				Usage();
+				return 2;
+			}
+			return DiffCommand(argv[2], argv[3]);
 		}
 
 		const bool emit_cpp = command == "emit-cpp" || command == "emit-header";

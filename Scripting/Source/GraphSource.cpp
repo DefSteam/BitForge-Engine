@@ -52,6 +52,11 @@ namespace bitforge::scripting
 		}
 	}
 
+	std::string_view SourceKindName(AssetKind kind) { return asset_names[static_cast<std::size_t>(kind)]; }
+	std::string_view SourceKindName(GraphKind kind) { return graph_names[static_cast<std::size_t>(kind)]; }
+	std::string_view SourceKindName(PinKind kind) { return pin_names[static_cast<std::size_t>(kind)]; }
+	std::string_view SourceKindName(MemberKind kind) { return member_names[static_cast<std::size_t>(kind)]; }
+
 	bool ReadSource(std::istream& input, Source& source, Diagnostic& diagnostic)
 	{
 		diagnostic = {};
@@ -243,11 +248,11 @@ namespace bitforge::scripting
 		std::ostringstream text;
 		text.imbue(std::locale::classic());
 		text << "bitforge-source 2\nasset " << source.id << ' '
-			<< asset_names[static_cast<std::size_t>(source.kind)] << ' ' << std::quoted(source.name) << '\n';
+			<< SourceKindName(source.kind) << ' ' << std::quoted(source.name) << '\n';
 		WriteMetadata(text, "", source.metadata);
 		for (const auto& [id, member] : source.members)
 		{
-			text << "member " << id << ' ' << member_names[static_cast<std::size_t>(member.kind)] << ' '
+			text << "member " << id << ' ' << SourceKindName(member.kind) << ' '
 				<< std::quoted(member.name) << ' ' << std::quoted(member.type) << ' '
 				<< std::quoted(member.default_value) << '\n';
 			WriteMetadata(text, "  ", member.metadata);
@@ -255,7 +260,7 @@ namespace bitforge::scripting
 		}
 		for (const auto& [graph_id, graph] : source.graphs)
 		{
-			text << "graph " << graph_id << ' ' << graph_names[static_cast<std::size_t>(graph.kind)]
+			text << "graph " << graph_id << ' ' << SourceKindName(graph.kind)
 				<< ' ' << std::quoted(graph.name) << '\n';
 			WriteMetadata(text, "  ", graph.metadata);
 			for (const auto& [node_id, node] : graph.nodes)
@@ -264,7 +269,7 @@ namespace bitforge::scripting
 				WriteMetadata(text, "    ", node.metadata);
 				for (const auto& [pin_id, pin] : node.pins)
 				{
-					text << "    pin " << pin_id << ' ' << pin_names[static_cast<std::size_t>(pin.kind)]
+					text << "    pin " << pin_id << ' ' << SourceKindName(pin.kind)
 						<< ' ' << std::quoted(pin.name) << ' ' << std::quoted(pin.type)
 						<< ' ' << std::quoted(pin.default_value) << '\n';
 					WriteMetadata(text, "      ", pin.metadata);

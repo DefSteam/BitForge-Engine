@@ -24,6 +24,7 @@ namespace bitforge::scripting
 		static std::optional<GraphDocument> Create(Source source, Diagnostic& diagnostic);
 
 		const GraphRevision& Current() const { return *history[position]; }
+		const GraphRevision* Saved() const { return saved.get(); }
 		const std::filesystem::path& Path() const { return path; }
 		bool IsDirty() const { return CurrentRevision() != saved; }
 		Id NewId();
