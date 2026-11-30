@@ -1245,7 +1245,7 @@ namespace bitforge::editor
 			if (debug)
 			{
 				const bool pending = debug->WaitingForNative();
-				debug->Publish();
+				debug->Publish(world.get());
 				if (!debug->Running())
 				{
 					const auto error = debug->Diagnostic();

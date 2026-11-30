@@ -64,13 +64,13 @@ namespace
 		source.graphs.at(101).nodes.at(104).pins.at(106).default_value = std::move(value);
 	}
 
-	void WaitForPatch(DebugSession& session)
+	void WaitForPatch(DebugSession& session, ScriptWorld* world = nullptr)
 	{
 		using namespace std::chrono_literals;
 		const auto timeout = std::chrono::steady_clock::now() + 15s;
 		while (session.WaitingForNative() && std::chrono::steady_clock::now() < timeout)
 		{
-			session.Publish();
+			session.Publish(world);
 			std::this_thread::sleep_for(5ms);
 		}
 		Require(!session.WaitingForNative(), "native compiler timeout");
@@ -301,6 +301,65 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckNativeOnlyMigration(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto source = Read(samples / "Actor" / "Boost.bf");
+		const Source* input[]{&source};
+		source.members.emplace(351, Member{MemberKind::Variable, "counter", "i32", "12", {}});
+		DebugSession session(toolchain, bindings, DebugMode::NativeOnly);
+		Require(session.ManualCompile(input), "compile native-only migration fixture");
+		WaitForPatch(session);
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Native migration actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create native migration actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = boost.asset;
+		attachment.update = boost.graph;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start native-only world");
+		const auto field = [&](Id id, float expected)
+		{
+			uint64_t value = 0;
+			return attachment.ReadVariable(id, ActorScriptComponent::VariableType::F32, value) &&
+				std::bit_cast<float>(static_cast<uint32_t>(value)) == expected;
+		};
+
+		auto& tick = source.graphs.at(boost.graph);
+		tick.nodes.at(420).metadata.at("member") = "352";
+		tick.nodes.at(420).pins.at(422).default_value = "4.25";
+		std::erase(tick.edges, Edge{402, 422});
+		source.members.emplace(352, Member{MemberKind::Variable, "bonus", "f32", "2.0", {}});
+		Require(session.ManualCompile(input, &world) && session.WaitingForNative() &&
+			session.Target(boost) == TargetKind::Native && world.Update(1.0f / 60.0f) &&
+			attachment.variables.size() == 2 && field(350, 1.5f),
+			"pending native body keeps running with the published schema");
+		source.members.at(352).default_value = "3.5";
+		Require(session.ManualCompile(input, &world) && session.WaitingForNative() &&
+			attachment.variables.size() == 2, "pending generation retains newer schema-only edits");
+		WaitForPatch(session, &world);
+		Require(session.Running() && session.Target(boost) == TargetKind::Native &&
+			field(350, 1.5f) && field(352, 3.5f) && world.Update(1.0f / 60.0f) &&
+			field(352, 4.25f), "new native code and scalar schema activate together");
+
+		tick.nodes.at(420).pins.at(422).default_value = "5.0";
+		source.members.at(351).type = "bool";
+		source.members.at(351).default_value = "true";
+		source.members.erase(352);
+		tick.nodes.at(420).metadata.at("member") = "350";
+		Require(session.ManualCompile(input, &world) && session.WaitingForNative() && field(352, 4.25f),
+			"pending incompatible edit has no world side effects");
+		WaitForPatch(session, &world);
+		uint64_t counter = 0;
+		Require(!session.Running() && session.Target(boost) == TargetKind::Missing &&
+			session.Diagnostic().message.find("incompatible script field type change") != std::string::npos &&
+			field(350, 1.5f) && field(352, 4.25f) &&
+			attachment.ReadVariable(351, ActorScriptComponent::VariableType::I32, counter) && counter == 12,
+			"native publication rejects unsafe migration and preserves the complete old storage");
+	}
+
 	void CheckInFlight(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const BindingSignatures& bindings)
 	{
@@ -447,6 +506,7 @@ int main(int argc, char** argv)
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
+		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);
 		CheckModes(samples, toolchain);
 		CheckF32Hybrid(samples, toolchain);

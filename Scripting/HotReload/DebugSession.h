@@ -23,9 +23,9 @@ namespace bitforge::scripting
 		DebugSession(const DebugSession&) = delete;
 		DebugSession& operator=(const DebugSession&) = delete;
 
-		// Supply the running world when compiling during play.
+		// Supply the running world when compiling or publishing during play.
 		bool ManualCompile(std::span<const Source* const> assets, ScriptWorld* world = nullptr);
-		void Publish();
+		void Publish(ScriptWorld* world = nullptr);
 		void Stop();
 		bool Running() const;
 		bool WaitingForNative() const;

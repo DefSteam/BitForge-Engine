@@ -104,6 +104,14 @@ namespace bitforge::scripting
 		BindingSignatures bindings;
 		DebugMode mode;
 		ProgramIR last_compiled;
+		// Native-only compilation can be ahead of the running implementation.
+		ScriptVariableDefinitions native_variables;
+
+		const ScriptVariableDefinitions& ActiveVariables() const noexcept
+		{
+			return mode == DebugMode::NativeOnly ? native_variables : last_compiled.class_variables;
+		}
+
 		std::uint64_t generation = 0;
 		bool running = true;
 		CompileError error;
@@ -172,13 +180,28 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
+		std::set<FunctionId> changed;
+		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
+			return structural_failure({});
+		for (const auto& [id, function] : ir.functions)
+		{
+			const auto prior = s.last_compiled.functions.find(id);
+			if (s.generation && (prior == s.last_compiled.functions.end() ||
+				prior->second.signature != function.signature || prior->second.kind != function.kind))
+				return structural_failure(id);
+			if (!s.generation || prior->second != function)
+				changed.insert(id);
+		}
 		const auto& variable_definitions = ir.class_variables;
-		const bool migrate = world && world->Running() && variable_definitions != s.last_compiled.class_variables;
+		const bool native_only = s.mode == DebugMode::NativeOnly;
+		const bool await_native = native_only && (s.latest || !changed.empty());
+		const bool migrate = !await_native && world && world->Running() &&
+			variable_definitions != s.ActiveVariables();
 		std::unique_lock<std::mutex> migration_gate;
 		if (migrate)
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
-			if (s.invocation_count.load() != 0 || s.mode == DebugMode::NativeOnly ||
+			if (s.invocation_count.load() != 0 ||
 				world->backend.context != this)
 			{
 				s.error = {{}, "script fields cannot migrate with active calls or an incompatible play backend"};
@@ -193,23 +216,16 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
-		std::set<FunctionId> changed;
-		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
-			return structural_failure({});
-		for (const auto& [id, function] : ir.functions)
-		{
-			const auto prior = s.last_compiled.functions.find(id);
-			if (s.generation && (prior == s.last_compiled.functions.end() ||
-				prior->second.signature != function.signature || prior->second.kind != function.kind))
-				return structural_failure(id);
-			if (!s.generation || prior->second != function)
-				changed.insert(id);
-		}
 		if (changed.empty())
 		{
+			ScriptVariableDefinitions next_native_variables;
+			if (native_only && !await_native)
+				next_native_variables = variable_definitions;
 			if (!migrate_fields())
 				return false;
 			s.last_compiled.class_variables = std::move(ir.class_variables);
+			if (native_only && !await_native)
+				s.native_variables = std::move(next_native_variables);
 			return true;
 		}
 		using Priority = wi::jobsystem::Priority;
@@ -302,7 +318,7 @@ namespace bitforge::scripting
 	bool DebugSession::MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions)
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
-		const auto& previous = state->last_compiled.class_variables;
+		const auto& previous = state->ActiveVariables();
 		const std::vector<ScriptVariableDefinition> empty;
 		const auto fields = [&](const ScriptVariableDefinitions& schema, Id asset) -> const auto&
 		{
@@ -355,7 +371,7 @@ namespace bitforge::scripting
 		return true;
 	}
 
-	void DebugSession::Publish()
+	void DebugSession::Publish(ScriptWorld* world)
 	{
 		auto& s = *state;
 		s.Prune();
@@ -373,6 +389,25 @@ namespace bitforge::scripting
 			Stop();
 			return;
 		}
+		const bool native_only = s.mode == DebugMode::NativeOnly;
+		const bool migrate = native_only && world && world->Running() &&
+			s.last_compiled.class_variables != s.ActiveVariables();
+		std::unique_lock<std::mutex> migration_gate;
+		if (migrate)
+		{
+			migration_gate = std::unique_lock(s.invocation_gate);
+			if (s.invocation_count.load() != 0)
+				return; // Retry this ready patch at the next owner-thread safe point.
+			if (world->backend.context != this)
+			{
+				s.error = {{}, "script fields cannot migrate with an incompatible play backend"};
+				Stop();
+				return;
+			}
+		}
+		ScriptVariableDefinitions next_variables;
+		if (native_only)
+			next_variables = s.last_compiled.class_variables;
 		auto published = std::make_shared<Targets>(*job->candidate);
 		for (const auto id : job->functions)
 		{
@@ -380,6 +415,13 @@ namespace bitforge::scripting
 			target.module = job->module;
 			target.bytecode.reset();
 		}
+		if (migrate && !MigrateVariables(*world, next_variables))
+		{
+			Stop();
+			return;
+		}
+		if (native_only)
+			s.native_variables = std::move(next_variables);
 		s.active.store(std::move(published), std::memory_order_release);
 		s.Retire();
 	}
@@ -429,8 +471,9 @@ namespace bitforge::scripting
 				auto& session = *static_cast<DebugSession*>(context);
 				if (initializer.initialize == nullptr)
 					return false;
-				const auto found = session.state->last_compiled.class_variables.find(asset);
-				if (found == session.state->last_compiled.class_variables.end())
+				const auto& variables = session.state->ActiveVariables();
+				const auto found = variables.find(asset);
+				if (found == variables.end())
 					return true;
 				for (const auto& definition : found->second)
 				{
