@@ -3,6 +3,7 @@
 #include "Bytecode.h"
 #include "PatchModule.h"
 
+#include <array>
 #include <memory>
 
 namespace bitforge::scripting
@@ -11,6 +12,17 @@ namespace bitforge::scripting
 
 	enum class DebugMode { Interpreted, Hybrid, NativeOnly };
 	enum class TargetKind { Missing, Bytecode, Native };
+
+	// Ordered from the outermost caller to the call site nearest the fault.
+	// The captured fault identity lets the editor match the trace to the play-world failure.
+	struct DebugFaultTrace
+	{
+		static constexpr std::size_t MaxDepth = 128;
+		std::array<SourceLocation, MaxDepth> callers{};
+		std::size_t count = 0;
+		Fault fault = Fault::None;
+		SourceLocation location;
+	};
 
 	// Editor-internal play-session controller. The owner calls ManualCompile,
 	// Publish and Stop between world updates. Job workers only build modules.
@@ -31,11 +43,14 @@ namespace bitforge::scripting
 		bool WaitingForNative() const;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
+		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.
 		LifecycleBackend Lifecycle() noexcept;
+		const DebugFaultTrace& LifecycleFaultTrace() const noexcept;
 
 		// Called by the play-session host for configured lifecycle entries.
 		// Native/VM calls inside the invocation share the captured target table.
-		RunResult RunLifecycle(FunctionId id, std::span<const Scalar> parameters = {}, NativeHost native = {}) const;
+		RunResult RunLifecycle(FunctionId id, std::span<const Scalar> parameters = {}, NativeHost native = {},
+			DebugFaultTrace* trace = nullptr) const;
 
 	private:
 		bool MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions);

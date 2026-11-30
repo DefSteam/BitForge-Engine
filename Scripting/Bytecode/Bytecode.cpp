@@ -363,7 +363,7 @@ namespace bitforge::scripting
 				marshal();
 				if (dispatch.call)
 				{
-					const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size());
+					const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(), call_arguments.size(), location);
 					if (result.fault != Fault::None)
 						return result;
 					if (op.x != NoSlot)

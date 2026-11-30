@@ -32,6 +32,10 @@ Native patch modules export the private ABI version, ephemeral generation and en
 
 The source and layout each save by same-directory replacement. Layout-only edits preserve the logic file, and concurrent external edits detected at save time surface an error. The loader discards obsolete positions that can remain after editing source separately or an interrupted save. The editor hosts this document behind a VeyraUI workspace. Its canvas submits viewport-clipped geometry through the engine vertex-color pipeline. It caches wire curves, indexes nodes by horizontal bounds, and culls the graph to the viewport. The surrounding editor controls use VeyraUI draw commands, with input, font drawing, and clipping supplied by the engine.
 
+## Debug fault call stacks
+
+A Debug lifecycle fault reports the failing asset, graph, node and pin in the graph workspace. The engine backlog lists the failing location followed by caller locations from nearest to farthest. Each call site carries a stable source ID across bytecode and native patches. The trace records the first lifecycle fault. The editor selects and centers the failing node when its asset is open. These diagnostics apply to faults that stop a Debug play session.
+
 ## Remaining integration
 
 The Linux Debug graph workspace toolbar offers Hybrid, Interpreted only and Native only. Hybrid is the default. Change the mode before play and click Compile to build in the selected mode. Native-only play becomes available once its initial patch activates. The selector is disabled while the play scene is running.

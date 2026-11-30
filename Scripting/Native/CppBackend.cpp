@@ -119,7 +119,9 @@ namespace bitforge::scripting
 						output << ',';
 					}
 					output << "};\n    auto result = host.script(host.context,{" << step.callee.asset << "ULL,"
-						<< step.callee.graph << "ULL},args.data(),args.size());\n";
+						<< step.callee.graph << "ULL},args.data(),args.size(),";
+					At(output, step.source);
+					output << ");\n";
 				}
 				else
 				{
@@ -307,7 +309,7 @@ namespace bitforge::scripting
 			<< "static constexpr PatchManifest manifest{PatchABI," << generation
 			<< "ULL,entries.size(),entries.data()};\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v1() noexcept { return &manifest; }\n";
+			<< "bitforge_script_patch_v2() noexcept { return &manifest; }\n";
 	}
 
 }

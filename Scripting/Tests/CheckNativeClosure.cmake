@@ -4,7 +4,7 @@ if(NOT status EQUAL 0 OR NOT symbols MATCHES "bitforge::scripting::generated::gr
     message(FATAL_ERROR "Native graph code could not be identified in the executable: ${diagnostics}")
 endif()
 if(symbols MATCHES "bitforge::scripting::(Execute\\(|VerifiedBytecode|Compile\\(|WriteCpp\\(|Encode\\(|DebugSession|NativePatch|WritePatchCpp|GraphDocument)" OR
-    symbols MATCHES "bitforge_script_patch_v1")
+    symbols MATCHES "bitforge_script_patch_v[0-9]+")
     message(FATAL_ERROR "Native executable contains script compiler or bytecode execution symbols")
 endif()
 execute_process(COMMAND "${READELF}" -d "${ARTIFACT}" RESULT_VARIABLE status OUTPUT_VARIABLE dependencies)

@@ -61,7 +61,7 @@ namespace bitforge::scripting
 	struct ScriptDispatch
 	{
 		void* context = nullptr;
-		RunResult (*call)(void*, FunctionId, const Scalar*, std::size_t) noexcept = nullptr;
+		RunResult (*call)(void*, FunctionId, const Scalar*, std::size_t, SourceLocation) noexcept = nullptr;
 	};
 
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments = {},

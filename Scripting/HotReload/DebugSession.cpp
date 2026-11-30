@@ -70,26 +70,39 @@ namespace bitforge::scripting
 			std::shared_ptr<const Targets> snapshot;
 			NativeHost native;
 			std::size_t depth = 0;
+			DebugFaultTrace* trace = nullptr;
 
-			static RunResult Call(void* context, FunctionId id, const Scalar* args, std::size_t count) noexcept
+			static RunResult Call(void* context, FunctionId id, const Scalar* args, std::size_t count, SourceLocation caller) noexcept
 			{
 				auto& invocation = *static_cast<Invocation*>(context);
+				if (invocation.trace && invocation.depth != 0)
+					invocation.trace->callers[invocation.depth - 1] = caller;
+				const auto finish = [&](RunResult result)
+				{
+					if (result.fault != Fault::None && invocation.trace && invocation.trace->fault == Fault::None)
+					{
+						invocation.trace->fault = result.fault;
+						invocation.trace->location = result.location;
+						invocation.trace->count = invocation.depth;
+					}
+					return result;
+				};
 				const auto fault = [&](Fault reason) -> RunResult
 				{
 					return {reason, 0, {id, 0, 0}};
 				};
-				if (invocation.depth >= 128)
-					return fault(Fault::StackLimit);
+				if (invocation.depth >= DebugFaultTrace::MaxDepth)
+					return finish(fault(Fault::StackLimit));
 				const auto found = invocation.snapshot->find(id);
 				if (found == invocation.snapshot->end())
-					return fault(Fault::InvalidEntry);
+					return finish(fault(Fault::InvalidEntry));
 				const auto& target = found->second;
 				const auto& parameters = target.signature.parameters;
 				if (parameters.size() != count)
-					return fault(Fault::InvalidArguments);
+					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
 					if (parameters[i] == ValueType::Bool && args[i] != 0 && args[i] != 1)
-						return fault(Fault::InvalidArguments);
+						return finish(fault(Fault::InvalidArguments));
 
 				++invocation.depth;
 				RunResult result;
@@ -112,7 +125,7 @@ namespace bitforge::scripting
 					result = fault(Fault::Runtime);
 				}
 				--invocation.depth;
-				return result;
+				return finish(result);
 			}
 
 			static bool Native(void* context, BindingId id, const Scalar* args, std::size_t count,
@@ -155,6 +168,7 @@ namespace bitforge::scripting
 		std::uint64_t generation = 0;
 		bool running = true;
 		CompileError error;
+		DebugFaultTrace lifecycle_trace;
 		std::atomic<std::shared_ptr<const Targets>> active;
 		std::mutex invocation_gate;
 		std::atomic_size_t invocation_count{0};
@@ -490,8 +504,12 @@ namespace bitforge::scripting
 
 	const CompileError& DebugSession::Diagnostic() const { return state->error; }
 
+	const DebugFaultTrace& DebugSession::LifecycleFaultTrace() const noexcept { return state->lifecycle_trace; }
+
 	LifecycleBackend DebugSession::Lifecycle() noexcept
 	{
+		state->lifecycle_trace.fault = Fault::None;
+		state->lifecycle_trace.count = 0;
 		return {
 			this,
 			[](void* context, FunctionId id) noexcept
@@ -505,7 +523,9 @@ namespace bitforge::scripting
 			},
 			[](void* context, FunctionId id, NativeHost host) noexcept
 			{
-				return static_cast<DebugSession*>(context)->RunLifecycle(id, {}, host);
+				auto& session = *static_cast<DebugSession*>(context);
+				auto& trace = session.state->lifecycle_trace;
+				return session.RunLifecycle(id, {}, host, trace.fault == Fault::None ? &trace : nullptr);
 			},
 			[](void* context, Id asset, VariableInitializer initializer) noexcept
 			{
@@ -527,12 +547,26 @@ namespace bitforge::scripting
 		};
 	}
 
-	RunResult DebugSession::RunLifecycle(FunctionId id, std::span<const Scalar> parameters, NativeHost native) const
+	RunResult DebugSession::RunLifecycle(FunctionId id, std::span<const Scalar> parameters, NativeHost native,
+		DebugFaultTrace* trace) const
 	{
+		if (trace)
+		{
+			trace->count = 0;
+			trace->fault = Fault::None;
+		}
 		std::unique_lock gate(state->invocation_gate);
 		const auto snapshot = state->active.load(std::memory_order_acquire);
 		if (!snapshot)
-			return {Fault::InvalidEntry, 0, {id, 0, 0}};
+		{
+			const RunResult result{Fault::InvalidEntry, 0, {id, 0, 0}};
+			if (trace)
+			{
+				trace->fault = result.fault;
+				trace->location = result.location;
+			}
+			return result;
+		}
 		struct CountInvocation
 		{
 			std::atomic_size_t& count;
@@ -540,7 +574,7 @@ namespace bitforge::scripting
 			~CountInvocation() { --count; }
 		} counted(state->invocation_count);
 		gate.unlock();
-		Invocation invocation{snapshot, native};
-		return Invocation::Call(&invocation, id, parameters.data(), parameters.size());
+		Invocation invocation{snapshot, native, 0, trace};
+		return Invocation::Call(&invocation, id, parameters.data(), parameters.size(), {});
 	}
 }

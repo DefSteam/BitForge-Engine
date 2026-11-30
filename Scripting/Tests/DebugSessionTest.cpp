@@ -162,6 +162,62 @@ namespace
 		runtime.Stop();
 	}
 
+	void CheckFaultTrace(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		auto source = Read(samples / "Source" / "Answer.bf");
+		AddCaller(source);
+		auto& event = source.graphs.at(caller.graph);
+		event.kind = GraphKind::Event;
+		event.nodes.at(159).pins.erase(161);
+		std::erase(event.edges, Edge{155, 161});
+		auto& leaf = source.graphs.at(answer.graph);
+		leaf.nodes.emplace(110, Node{"divide", {
+			{111, {PinKind::DataIn, "left", "i32", "42", {}}},
+			{112, {PinKind::DataIn, "right", "i32", "1", {}}},
+			{113, {PinKind::DataOut, "value", "i32", "", {}}},
+		}, {}});
+		leaf.edges.push_back({113, 106});
+		const Source* input[]{&source};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(input), "compile stack trace fixture");
+		WaitForPatch(session);
+
+		DebugFaultTrace trace;
+		const auto check = [](RunResult result, const DebugFaultTrace& captured)
+		{
+			Require(result.fault == Fault::Arithmetic && result.location == SourceLocation{answer, 110, 113} &&
+				captured.fault == Fault::Arithmetic && captured.location == result.location && captured.count == 1 &&
+				captured.callers[0].function == caller && captured.callers[0].node == 156,
+				"trace preserves the fault and the caller's graph and node");
+		};
+		Require(session.RunLifecycle(caller, {}, {}, &trace).fault == Fault::None &&
+			trace.count == 0 && trace.fault == Fault::None, "successful invocation leaves no fault trace");
+		leaf.nodes.at(110).pins.at(112).default_value = "0";
+		Require(session.ManualCompile(input) && session.Target(caller) == TargetKind::Native &&
+			session.Target(answer) == TargetKind::Bytecode, "fault in bytecode called by native");
+		check(session.RunLifecycle(caller, {}, {}, &trace), trace);
+		WaitForPatch(session);
+		Require(session.Target(answer) == TargetKind::Native, "faulting callee is now native");
+		check(session.RunLifecycle(caller, {}, {}, &trace), trace);
+
+		event.nodes.at(153).pins.at(154).default_value = "2";
+		Require(session.ManualCompile(input) && session.Target(caller) == TargetKind::Bytecode &&
+			session.Target(answer) == TargetKind::Native, "fault in native called by bytecode");
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Fault trace actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create fault trace actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = caller.asset;
+		attachment.update = caller.graph;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()) && !world.Update(1.0f / 60.0f) && !world.Running(),
+			"fault stops the script world");
+		check(world.FaultResult(), session.LifecycleFaultTrace());
+	}
+
 	void CheckSerializedLifecycle(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -579,6 +635,7 @@ int main(int argc, char** argv)
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
 		CheckHybrid(samples, toolchain, registry, bindings);
+		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);

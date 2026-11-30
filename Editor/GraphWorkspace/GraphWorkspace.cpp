@@ -845,13 +845,11 @@ namespace bitforge::editor
 #endif
 		}
 
-		void Report(const CompileError& error)
+		void FocusLocation(const SourceLocation& location)
 		{
-			Status("Compile error · " + error.message + " [" + std::to_string(error.location.function.graph) +
-				"/" + std::to_string(error.location.node) + "/" + std::to_string(error.location.pin) + "]");
-			if (!document || document->Current().logic.id != error.location.function.asset)
+			if (!document || document->Current().logic.id != location.function.asset)
 				return;
-			const auto it = std::find(graphs_in_ui.begin(),graphs_in_ui.end(),error.location.function.graph);
+			const auto it = std::find(graphs_in_ui.begin(),graphs_in_ui.end(),location.function.graph);
 			if (it != graphs_in_ui.end())
 			{
 				std::vector<std::string> labels;
@@ -859,10 +857,39 @@ namespace bitforge::editor
 					labels.push_back(document->Current().logic.graphs.at(id).name);
 				(void)ui.set_options(graph_list,std::move(labels),std::size_t(it-graphs_in_ui.begin()));
 				ChooseGraph();
-				SetSelection({error.location.node,error.location.pin});
-				canvas.Center(error.location.node);
+				SetSelection({location.node,location.pin});
+				canvas.Center(location.node);
 			}
 		}
+
+		void Report(const CompileError& error)
+		{
+			Status("Compile error · " + error.message + " [" + std::to_string(error.location.function.graph) +
+				"/" + std::to_string(error.location.node) + "/" + std::to_string(error.location.pin) + "]");
+			FocusLocation(error.location);
+		}
+
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+		void ReportRuntimeFault(const RunResult& result, const char* message)
+		{
+			const auto location_text = [](SourceLocation location)
+			{
+				return "asset " + std::to_string(location.function.asset) + " · graph " +
+					std::to_string(location.function.graph) + " · node " + std::to_string(location.node) +
+					" · pin " + std::to_string(location.pin);
+			};
+			Status(std::string(message) + " · " + location_text(result.location));
+			const auto& trace = debug->LifecycleFaultTrace();
+			if (trace.count != 0 && trace.fault == result.fault && trace.location == result.location)
+			{
+				std::string stack = "[BitForge Scripting] Fault call stack\n  " + location_text(result.location);
+				for (auto index = trace.count; index != 0; --index)
+					stack += "\n  called from " + location_text(trace.callers[index - 1]);
+				wi::backlog::post(stack);
+			}
+			FocusLocation(result.location);
+		}
+#endif
 
 		void CompileProject()
 		{
@@ -969,8 +996,8 @@ namespace bitforge::editor
 			if (!world->Start(debug->Lifecycle()))
 			{
 				const auto fault = world->FaultResult();
+				ReportRuntimeFault(fault,"Play could not start");
 				Stop();
-				Status("Play could not start · graph " + std::to_string(fault.location.function.graph));
 				return;
 			}
 			(void)ui.set_enabled(debug_mode_list,false);
@@ -1300,8 +1327,8 @@ namespace bitforge::editor
 			if (world && !world->Update(dt))
 			{
 				const auto fault = world->FaultResult();
+				ReportRuntimeFault(fault,"Play stopped · runtime fault");
 				Stop();
-				Status("Play stopped · runtime fault in graph " + std::to_string(fault.location.function.graph));
 			}
 			if (play_scene)
 			{
