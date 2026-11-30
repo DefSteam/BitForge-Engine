@@ -6,7 +6,7 @@
 
 namespace bitforge::scripting
 {
-	enum class GraphMergePreference { None, Ours, Theirs };
+	enum class GraphMergePreference { None, Ours, Theirs, DropConnection };
 
 	struct GraphMergeConflict
 	{
@@ -20,6 +20,7 @@ namespace bitforge::scripting
 		std::optional<std::string> theirs;
 		std::string reason;
 		bool can_choose_side = false;
+		bool can_drop_connection = false;
 
 		bool SameField(const GraphMergeConflict& other) const;
 	};
@@ -47,6 +48,7 @@ namespace bitforge::scripting
 	// Compare three structurally valid revisions of the same asset, using stable
 	// IDs. Favoring one side resolves overlapping source edits only. The
 	// resulting graph still has to pass source-format integrity checks.
+	// A resolver may explicitly drop a connection with invalid endpoints.
 	GraphMergeResult MergeGraphSources(const Source& base, const Source& ours, const Source& theirs,
 		GraphMergePreference preference = GraphMergePreference::None, const GraphConflictResolver& resolve = {});
 

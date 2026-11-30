@@ -275,10 +275,22 @@ namespace
 
 		ours = theirs = base;
 		ours.graphs.at(101).nodes.erase(110);
+		ours.graphs.at(101).nodes.at(112).pins.emplace(118, Pin{PinKind::ExecOut, "then", "", "", {}});
+		ours.graphs.at(101).edges.push_back({118, 105});
 		theirs.graphs.at(101).edges.front().destination = 111;
 		const auto dangling = MergeGraphSources(base, ours, theirs);
 		Require(!dangling.source && dangling.conflicts.size() == 1 &&
-			dangling.conflicts.front().edge == Edge{103, 111}, "merge cannot publish an edge to a deleted node");
+			dangling.conflicts.front().edge == Edge{103, 111} && dangling.conflicts.front().can_drop_connection &&
+			!dangling.conflicts.front().can_choose_side, "merge requires a decision on a wire to a deleted node");
+		Require(!MergeGraphSources(base, ours, theirs, GraphMergePreference::Ours).source,
+			"preferred side does not silently discard a dangling wire");
+		const auto repaired = MergeGraphSources(base, ours, theirs, GraphMergePreference::None,
+			[&](const GraphMergeConflict& item) {
+				return item.SameField(dangling.conflicts.front()) ? GraphMergePreference::DropConnection :
+					GraphMergePreference::None;
+			});
+		Require(repaired.source && repaired.source->graphs.at(101).edges == std::vector<Edge>{{118, 105}},
+			"explicit drop removes only the selected invalid wire");
 
 		ours = theirs = base;
 		ours.graphs.at(101).nodes.at(110).pins.emplace(120, Pin{PinKind::ExecIn, "in", "", "", {}});

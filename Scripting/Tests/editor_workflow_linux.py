@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling"))
 args = parser.parse_args()
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
@@ -166,7 +166,7 @@ samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
 entry = graph
-if args.mode in ("dev", "cache", "diff", "merge", "merge-wires"):
+if args.mode in ("dev", "cache", "diff", "merge", "merge-wires", "merge-dangling"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "merge":
@@ -179,7 +179,7 @@ if args.mode in ("dev", "cache", "diff", "merge", "merge-wires"):
         (work / "base.bflayout").write_text(base_layout)
         (work / "incoming.bflayout").write_text(incoming_layout)
         layout.write_text(ours_layout)
-    elif args.mode == "merge-wires":
+    elif args.mode in ("merge-wires", "merge-dangling"):
         base_wiring = fixture.read_text().replace("  edge 103 105", """  node 110 "return"
     pin 111 exec-in "in" "" ""
     endpin
@@ -191,6 +191,10 @@ if args.mode in ("dev", "cache", "diff", "merge", "merge-wires"):
   edge 103 105""")
         ours_wiring = base_wiring.replace("edge 103 105", "edge 103 111")
         incoming_wiring = base_wiring.replace("edge 103 105", "edge 103 113")
+        if args.mode == "merge-dangling":
+            ours_wiring = base_wiring.replace(
+                '  node 110 "return"\n    pin 111 exec-in "in" "" ""\n    endpin\n  endnode\n', '')
+            incoming_wiring = base_wiring.replace("edge 103 105", "edge 103 111")
         (work / "base.bf").write_text(base_wiring)
         (work / "incoming.bf").write_text(incoming_wiring)
 elif args.mode == "search":
@@ -214,10 +218,10 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode == "merge-wires":
+if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -321,7 +325,7 @@ with log.open("w") as output:
             type_text("incoming.bf")
             click(1090,67)
             see("Merge conflicts · 1")
-            click(780,111)
+            click(610,111)
             see("pin #106 · default · base 42 | ours 7 | incoming 9")
             capture("merge-conflict.png")
             keyboard("z",True)
@@ -329,17 +333,17 @@ with log.open("w") as output:
             keyboard("y",True)
             click(1090,67)
             wait_for(lambda: text().count("Merge conflicts · 1") == 2)
-            click(905,111)
+            click(770,111)
             wait_for(lambda: text().count("Merge conflicts · 1") == 3)
-            click(1040,111)
+            click(915,111)
             wait_for(lambda: text().count("Merge conflicts · 1") == 4)
-            click(555,111)
+            click(430,111)
             keyboard("Down")
             keyboard("Return")
-            click(780,111)
+            click(610,111)
             see("node #102 · position · base 10240, 20480 | ours 20480, 20480 | incoming 30720, 20480")
             capture("merge-position-conflict.png")
-            click(1040,111)
+            click(915,111)
             see("Merge ready")
             click(1200,111)
             see("Merge applied · save to write the working asset")
@@ -364,10 +368,10 @@ with log.open("w") as output:
             type_text("incoming.bf")
             click(1090,67)
             see("Merge conflicts · 1")
-            click(780,111)
+            click(610,111)
             see("edge #103 · connection · base 103 → 105 | ours 103 → 111 | incoming 103 → 113")
             capture("wiring-conflict.png")
-            click(1040,111)
+            click(915,111)
             see("Merge ready")
             click(1200,111)
             see("Merge applied · save to write the working asset")
@@ -379,6 +383,31 @@ with log.open("w") as output:
             keyboard("s",True)
             wait_for(lambda: text().count("Graph saved") == 2)
             assert graph.read_text() == ours_wiring and (work / "incoming.bf").read_text() == incoming_wiring
+        elif args.mode=="merge-dangling":
+            keyboard("m",control=True,shift=True)
+            see("Enter the common base")
+            type_text("base.bf")
+            click(726,67)
+            type_text("incoming.bf")
+            click(1090,67)
+            see("Merge conflicts · 1")
+            click(610,111)
+            see("edge 103 → 111 · connection · connection has missing or incompatible endpoints")
+            click(915,111)
+            see("Select a conflict that offers a choice of sides.")
+            click(1055,111)
+            see("Merge ready")
+            click(1055,111)
+            wait_for(lambda: text().count("Merge conflicts · 1") == 2)
+            click(1055,111)
+            wait_for(lambda: text().count("Merge ready") == 2)
+            click(1200,111)
+            see("Merge applied · save to write the working asset")
+            assert graph.read_text() == ours_wiring
+            keyboard("s",True)
+            see("Graph saved")
+            assert "edge 103" not in graph.read_text()
+            assert (work / "incoming.bf").read_text() == incoming_wiring
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

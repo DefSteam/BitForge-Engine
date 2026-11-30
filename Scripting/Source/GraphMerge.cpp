@@ -67,8 +67,10 @@ namespace bitforge::scripting
 				if (resolve)
 				{
 					const auto choice = resolve(site);
-					if (choice != GraphMergePreference::None)
-						return choice == GraphMergePreference::Theirs ? theirs : ours;
+					if (choice == GraphMergePreference::Theirs)
+						return theirs;
+					if (choice == GraphMergePreference::Ours)
+						return ours;
 				}
 				conflicts.push_back(std::move(site));
 				return ours;
@@ -248,7 +250,8 @@ namespace bitforge::scripting
 			return *storage;
 		}
 
-		void CheckMergedTopology(const Source& source, std::vector<GraphMergeConflict>& conflicts)
+		void ResolveMergedTopology(Source& source, const GraphConflictResolver& resolve,
+			std::vector<GraphMergeConflict>& conflicts)
 		{
 			std::set<Id> ids{source.id};
 			const auto check_id = [&](Id id, GraphMergeConflict site)
@@ -261,7 +264,7 @@ namespace bitforge::scripting
 			};
 			for (const auto& [member, value] : source.members)
 				check_id(member, {.record = GraphChangeRecord::Member, .location = {{source.id, 0}, 0, 0}, .member = member});
-			for (const auto& [id, graph] : source.graphs)
+			for (auto& [id, graph] : source.graphs)
 			{
 				const FunctionId scope{source.id, id};
 				check_id(id, {.record = GraphChangeRecord::Graph, .location = {scope, 0, 0}});
@@ -276,22 +279,27 @@ namespace bitforge::scripting
 					}
 				}
 				std::set<Id> constrained_pins;
-				for (const auto edge : graph.edges)
+				std::erase_if(graph.edges, [&](Edge edge)
 				{
 					const auto from = pins.find(edge.source);
 					const auto to = pins.find(edge.destination);
 					if (from == pins.end() || to == pins.end() || !IsOutputPin(from->second) ||
 						IsOutputPin(to->second) || IsExecPin(from->second) != IsExecPin(to->second))
 					{
-						conflicts.push_back({.record = GraphChangeRecord::Edge, .location = {scope, 0, 0},
-							.edge = edge, .field = "connection", .reason = "connection has missing or incompatible endpoints after merge"});
-						continue;
+						GraphMergeConflict conflict{.record = GraphChangeRecord::Edge, .location = {scope, 0, 0},
+							.edge = edge, .field = "connection", .reason = "connection has missing or incompatible endpoints after merge",
+							.can_drop_connection = true};
+						if (resolve && resolve(conflict) == GraphMergePreference::DropConnection)
+							return true;
+						conflicts.push_back(std::move(conflict));
+						return false;
 					}
 					const auto constrained = IsExecPin(from->second) ? edge.source : edge.destination;
 					if (!constrained_pins.insert(constrained).second)
 						conflicts.push_back({.record = GraphChangeRecord::Edge, .location = {scope, 0, constrained},
 							.edge = edge, .field = "connection", .reason = "independent edits connect the same single-link pin"});
-				}
+					return false;
+				});
 			}
 		}
 	}
@@ -316,7 +324,7 @@ namespace bitforge::scripting
 		Merge merger{preference, resolve};
 		auto candidate = merger.Asset(origin, local, incoming);
 		if (merger.conflicts.empty())
-			CheckMergedTopology(candidate, merger.conflicts);
+			ResolveMergedTopology(candidate, resolve, merger.conflicts);
 		if (!merger.conflicts.empty())
 			return {std::nullopt, std::move(merger.conflicts)};
 

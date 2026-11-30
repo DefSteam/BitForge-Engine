@@ -189,7 +189,7 @@ namespace bitforge::editor
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
-			PreviewMerge, GoToConflict, UseOurs, UseTheirs, ApplyMerge, CloseMerge };
+			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -205,7 +205,7 @@ namespace bitforge::editor
 		bool diff_open = false;
 		veyra::WidgetHandle merge_base, merge_incoming, merge_list;
 		std::array<veyra::WidgetHandle,6> merge_inputs;
-		std::array<veyra::WidgetHandle,5> merge_actions;
+		std::array<veyra::WidgetHandle,6> merge_actions;
 		struct StagedMerge
 		{
 			std::shared_ptr<const GraphRevision> working;
@@ -401,6 +401,7 @@ namespace bitforge::editor
 				row_button("Preview merge",Action::PreviewMerge),row_button("Close",Action::CloseMerge)};
 			merge_actions = {merge_list,row_button("Go to conflict",Action::GoToConflict),
 				row_button("Use ours",Action::UseOurs),row_button("Use incoming",Action::UseTheirs),
+				row_button("Drop / restore wire",Action::DropConnection),
 				row_button("Apply merge",Action::ApplyMerge)};
 			for (const auto control : merge_inputs)
 				(void)ui.set_visible(control,false);
@@ -1013,13 +1014,14 @@ namespace bitforge::editor
 			stage.choices = std::move(choices);
 			stage.structural.clear();
 			for (auto& item : result.conflicts)
-				if (!item.can_choose_side)
+				if (!item.can_choose_side && !item.can_drop_connection)
 					stage.structural.push_back(std::move(item));
 			std::vector<std::string> labels;
 			for (const auto& choice : stage.choices)
 			{
 				const char* prefix = choice.preference == GraphMergePreference::Ours ? "Ours · " :
-					choice.preference == GraphMergePreference::Theirs ? "Incoming · " : "Unresolved · ";
+					choice.preference == GraphMergePreference::Theirs ? "Incoming · " :
+					choice.preference == GraphMergePreference::DropConnection ? "Dropped · " : "Unresolved · ";
 				labels.push_back(prefix + DescribeConflict(choice.conflict));
 			}
 			for (const auto& item : stage.structural)
@@ -1077,18 +1079,21 @@ namespace bitforge::editor
 			return true;
 		}
 
-		void ChooseMergeSide(GraphMergePreference preference)
+		void ChooseMergeResolution(GraphMergePreference preference)
 		{
 			if (!CheckMergePreview())
 				return;
 			const auto index = ui.selected_index(merge_list);
 			auto& stage = *staged_merge;
-			if (!index || index.value() >= stage.choices.size())
+			const bool drop = preference == GraphMergePreference::DropConnection;
+			if (!index || index.value() >= stage.choices.size() ||
+				!(drop ? stage.choices[index.value()].conflict.can_drop_connection : stage.choices[index.value()].conflict.can_choose_side))
 			{
-				Status("Select a field conflict to choose a side.");
+				Status(drop ? "Select a wire with invalid endpoints." : "Select a conflict that offers a choice of sides.");
 				return;
 			}
-			stage.choices[index.value()].preference = preference;
+			auto& choice = stage.choices[index.value()];
+			choice.preference = drop && choice.preference == preference ? GraphMergePreference::None : preference;
 			EvaluateMerge(index.value());
 		}
 
@@ -2215,8 +2220,9 @@ namespace bitforge::editor
 			case Action::CloseDiff: ShowDiff(false); break;
 			case Action::PreviewMerge: PreviewGraphMerge(); break;
 			case Action::GoToConflict: GoToMergeConflict(); break;
-			case Action::UseOurs: ChooseMergeSide(GraphMergePreference::Ours); break;
-			case Action::UseTheirs: ChooseMergeSide(GraphMergePreference::Theirs); break;
+			case Action::UseOurs: ChooseMergeResolution(GraphMergePreference::Ours); break;
+			case Action::UseTheirs: ChooseMergeResolution(GraphMergePreference::Theirs); break;
+			case Action::DropConnection: ChooseMergeResolution(GraphMergePreference::DropConnection); break;
 			case Action::ApplyMerge: ApplyGraphMerge(); break;
 			case Action::CloseMerge: ShowMerge(false); break;
 			case Action::ToggleProfile:
@@ -2529,7 +2535,7 @@ namespace bitforge::editor
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});
-				place_row(merge_actions,std::array{0.55f,0.12f,0.10f,0.12f,0.11f},search_height);
+				place_row(merge_actions,std::array{0.42f,0.12f,0.12f,0.12f,0.11f,0.11f},search_height);
 			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (editing_breakpoint)
