@@ -64,17 +64,15 @@ file(GLOB_RECURSE bitforge_sample_sources CONFIGURE_DEPENDS
     "${bitforge_sample_dir}/Actor/*.bf"
 )
 set(bitforge_sample_generated "${CMAKE_CURRENT_BINARY_DIR}/NativeDemo")
-file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/NativeDemoSources.txt" CONTENT "${bitforge_sample_sources}\n")
 add_custom_command(
-    OUTPUT "${bitforge_sample_generated}/DemoGraphs.cpp" "${bitforge_sample_generated}/DemoGraphs.h"
+    OUTPUT "${bitforge_sample_generated}/BitForgeGraphs.cpp" "${bitforge_sample_generated}/BitForgeGraphs.h"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${bitforge_sample_generated}"
-    COMMAND bitforge emit-cpp "${bitforge_sample_project}" "${bitforge_sample_generated}/DemoGraphs.cpp"
-    COMMAND bitforge emit-header "${bitforge_sample_project}" "${bitforge_sample_generated}/DemoGraphs.h"
+    COMMAND bitforge compile "${bitforge_sample_project}" "${bitforge_sample_generated}"
     DEPENDS bitforge "${bitforge_sample_project}"
-        "${CMAKE_CURRENT_BINARY_DIR}/NativeDemoSources.txt" ${bitforge_sample_sources}
+        ${bitforge_sample_sources}
     VERBATIM
 )
-add_library(BitForgeNativeDemoCode STATIC EXCLUDE_FROM_ALL "${bitforge_sample_generated}/DemoGraphs.cpp")
+add_library(BitForgeNativeDemoCode STATIC EXCLUDE_FROM_ALL "${bitforge_sample_generated}/BitForgeGraphs.cpp")
 target_include_directories(BitForgeNativeDemoCode PUBLIC Runtime "${bitforge_sample_generated}")
 bitforge_enable_exceptions(BitForgeNativeDemoCode)
 
@@ -82,6 +80,148 @@ add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL Runtime/ScriptWorld.cpp)
 target_include_directories(BitForgeScriptWorld PUBLIC Runtime)
 target_link_libraries(BitForgeScriptWorld PUBLIC WickedEngine)
 bitforge_enable_exceptions(BitForgeScriptWorld)
+
+if(BITFORGE_PROJECT_FILE)
+    function(bitforge_project_records project_file field output_variable)
+        file(STRINGS "${project_file}" records REGEX "^${field} ")
+        set(values)
+        foreach(record IN LISTS records)
+            if(NOT record MATCHES "^${field} \"([^\"]*)\"$")
+                message(FATAL_ERROR "Malformed ${field} record in ${project_file}")
+            endif()
+            set(value "${CMAKE_MATCH_1}")
+            if(value MATCHES ";")
+                message(FATAL_ERROR "Semicolons are not supported in BitForge project ${field} paths")
+            endif()
+            list(APPEND values "${value}")
+        endforeach()
+        set(${output_variable} "${values}" PARENT_SCOPE)
+    endfunction()
+
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" name bitforge_project_names)
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" game-source bitforge_project_game_sources)
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" source-root bitforge_project_source_roots)
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" content-root bitforge_project_content_roots)
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" module bitforge_project_modules)
+    file(STRINGS "${BITFORGE_PROJECT_FILE}" bitforge_project_build_settings REGEX "^build-setting ")
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" target bitforge_project_targets)
+    bitforge_project_records("${BITFORGE_PROJECT_FILE}" output bitforge_project_outputs)
+    list(LENGTH bitforge_project_names bitforge_project_name_count)
+    list(LENGTH bitforge_project_game_sources bitforge_project_game_source_count)
+    if(NOT bitforge_project_name_count EQUAL 1 OR NOT bitforge_project_game_source_count EQUAL 1)
+        message(FATAL_ERROR "A packaged BitForge project requires one name and one game-source record")
+    endif()
+    list(GET bitforge_project_names 0 bitforge_project_name)
+    list(GET bitforge_project_game_sources 0 bitforge_project_game_source)
+    get_filename_component(bitforge_project_root "${BITFORGE_PROJECT_FILE}" DIRECTORY)
+    get_filename_component(bitforge_project_game_source "${bitforge_project_game_source}" ABSOLUTE
+        BASE_DIR "${bitforge_project_root}")
+    if(NOT EXISTS "${bitforge_project_game_source}")
+        message(FATAL_ERROR "BitForge game-source does not exist: ${bitforge_project_game_source}")
+    endif()
+    if(NOT bitforge_project_source_roots)
+        message(FATAL_ERROR "A packaged BitForge project requires at least one source-root")
+    endif()
+    if(bitforge_project_modules OR bitforge_project_build_settings)
+        message(FATAL_ERROR "Project module registration and custom build-settings are not supported by this monolithic engine package target yet")
+    endif()
+    list(LENGTH bitforge_project_targets bitforge_project_target_count)
+    if(bitforge_project_target_count GREATER 1)
+        message(FATAL_ERROR "BitForge project repeats its target record")
+    elseif(bitforge_project_target_count EQUAL 1)
+        list(GET bitforge_project_targets 0 bitforge_project_target)
+        string(TOLOWER "${bitforge_project_target}" bitforge_project_target_lower)
+        string(TOLOWER "${CMAKE_SYSTEM_NAME}" bitforge_system_lower)
+        if(NOT bitforge_project_target_lower STREQUAL bitforge_system_lower)
+            message(FATAL_ERROR "Project target '${bitforge_project_target}' does not match this ${CMAKE_SYSTEM_NAME} build")
+        endif()
+    endif()
+    list(LENGTH bitforge_project_outputs bitforge_project_output_count)
+    if(bitforge_project_output_count GREATER 1)
+        message(FATAL_ERROR "BitForge project repeats its output record")
+    endif()
+
+    set(bitforge_project_sources)
+    foreach(source_root IN LISTS bitforge_project_source_roots)
+        get_filename_component(source_root "${source_root}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
+        if(NOT IS_DIRECTORY "${source_root}")
+            message(FATAL_ERROR "BitForge project source-root does not exist: ${source_root}")
+        endif()
+        file(GLOB_RECURSE root_sources CONFIGURE_DEPENDS LIST_DIRECTORIES false "${source_root}/*.bf")
+        list(APPEND bitforge_project_sources ${root_sources})
+    endforeach()
+    list(REMOVE_DUPLICATES bitforge_project_sources)
+    if(NOT bitforge_project_sources)
+        message(FATAL_ERROR "BitForge project has no .bf graph sources")
+    endif()
+
+    string(REGEX REPLACE "[^A-Za-z0-9._-]+" "_" bitforge_project_output_name "${bitforge_project_name}")
+    set(bitforge_project_generated "${CMAKE_CURRENT_BINARY_DIR}/BitForgeProject")
+    add_custom_command(
+        OUTPUT "${bitforge_project_generated}/BitForgeGraphs.cpp" "${bitforge_project_generated}/BitForgeGraphs.h"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${bitforge_project_generated}"
+        COMMAND bitforge compile "${BITFORGE_PROJECT_FILE}" "${bitforge_project_generated}"
+        DEPENDS bitforge "${BITFORGE_PROJECT_FILE}" ${bitforge_project_sources}
+        VERBATIM
+    )
+    add_library(BitForgeProjectCode STATIC EXCLUDE_FROM_ALL "${bitforge_project_generated}/BitForgeGraphs.cpp")
+    target_include_directories(BitForgeProjectCode PUBLIC Runtime "${bitforge_project_generated}")
+    target_compile_features(BitForgeProjectCode PUBLIC cxx_std_20)
+    bitforge_enable_exceptions(BitForgeProjectCode)
+
+    add_executable(BitForgeProjectGame EXCLUDE_FROM_ALL
+        "${bitforge_project_game_source}")
+    target_include_directories(BitForgeProjectGame PRIVATE "${bitforge_project_generated}")
+    target_link_libraries(BitForgeProjectGame PRIVATE BitForgeProjectCode BitForgeScriptWorld WickedEngine)
+    target_compile_features(BitForgeProjectGame PRIVATE cxx_std_20)
+    bitforge_enable_exceptions(BitForgeProjectGame)
+    set_target_properties(BitForgeProjectGame PROPERTIES OUTPUT_NAME "${bitforge_project_output_name}")
+    if(WICKED_TESTS)
+        set_target_properties(BitForgeProjectGame PROPERTIES EXCLUDE_FROM_ALL FALSE)
+    endif()
+
+    install(TARGETS BitForgeProjectGame RUNTIME DESTINATION bin COMPONENT BitForgeProject EXCLUDE_FROM_ALL)
+    if(WICKED_DYNAMIC_LIBRARY)
+        install(TARGETS WickedEngine
+            LIBRARY DESTINATION bin RUNTIME DESTINATION bin COMPONENT BitForgeProject EXCLUDE_FROM_ALL)
+    endif()
+    install(FILES "${PROJECT_SOURCE_DIR}/LICENSE.txt" "${PROJECT_SOURCE_DIR}/third_party_software.txt"
+        DESTINATION share/doc/${bitforge_project_output_name} COMPONENT BitForgeProject EXCLUDE_FROM_ALL)
+    set(bitforge_content_names)
+    foreach(content_root IN LISTS bitforge_project_content_roots)
+        get_filename_component(content_root "${content_root}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
+        if(NOT IS_DIRECTORY "${content_root}")
+            message(FATAL_ERROR "BitForge project content-root does not exist: ${content_root}")
+        endif()
+        get_filename_component(content_name "${content_root}" NAME)
+        if(content_name IN_LIST bitforge_content_names)
+            message(FATAL_ERROR "BitForge project has content-root directories with duplicate names: ${content_name}")
+        endif()
+        list(APPEND bitforge_content_names "${content_name}")
+        install(DIRECTORY "${content_root}/" DESTINATION "Content/${content_name}" COMPONENT BitForgeProject)
+    endforeach()
+    if(bitforge_project_output_count EQUAL 1)
+        list(GET bitforge_project_outputs 0 bitforge_project_output)
+        get_filename_component(bitforge_package_base "${bitforge_project_output}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
+    else()
+        set(bitforge_package_base "${CMAKE_CURRENT_BINARY_DIR}/packages")
+    endif()
+    add_custom_target(BitForgePackageProject
+        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
+            --config "$<CONFIG>" --component BitForgeProject
+            --prefix "${bitforge_package_base}/$<CONFIG>/${bitforge_project_output_name}"
+        DEPENDS BitForgeProjectGame
+        VERBATIM
+    )
+
+    if(WICKED_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_NM AND CMAKE_READELF)
+        add_test(NAME BitForgeProjectGameDependencies
+            COMMAND ${CMAKE_COMMAND}
+                "-DNM=${CMAKE_NM}" "-DREADELF=${CMAKE_READELF}"
+                "-DARTIFACT=$<TARGET_FILE:BitForgeProjectGame>"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CheckNativePackage.cmake")
+    endif()
+endif()
 
 add_executable(BitForgeNativeDemo EXCLUDE_FROM_ALL "${bitforge_sample_dir}/NativeGame.cpp")
 target_link_libraries(BitForgeNativeDemo PRIVATE BitForgeNativeDemoCode BitForgeScriptWorld)

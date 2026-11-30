@@ -36,6 +36,7 @@ namespace bitforge::scripting
 
 		Project result;
 		std::vector<std::string> roots;
+		std::vector<std::string> content_roots;
 		std::string text;
 		while (reader.Next(text))
 		{
@@ -49,11 +50,14 @@ namespace bitforge::scripting
 				valid = result.name.empty() && record.Text(result.name) && !result.name.empty() && record.Done();
 			else if (tag == "source-root")
 				valid = ReadUniqueText(record, roots);
+			else if (tag == "content-root")
+				valid = ReadUniqueText(record, content_roots);
 			else if (tag == "module")
 				valid = ReadUniqueText(record, result.modules);
-			else if (tag == "toolchain" || tag == "output")
+			else if (tag == "toolchain" || tag == "game-source" || tag == "output")
 			{
-				auto& path = tag == "toolchain" ? result.toolchain : result.output;
+				auto& path = tag == "toolchain" ? result.toolchain :
+					tag == "game-source" ? result.game_source : result.output;
 				valid = path.empty() && record.Text(value) && !value.empty() && record.Done();
 				if (valid)
 					path = PathFromUtf8(value);
@@ -75,6 +79,8 @@ namespace bitforge::scripting
 			return reader.Fail("project requires a name and at least one source root");
 		for (const auto& root : roots)
 			result.source_roots.emplace_back(PathFromUtf8(root));
+		for (const auto& root : content_roots)
+			result.content_roots.emplace_back(PathFromUtf8(root));
 		project = std::move(result);
 		return true;
 	}
@@ -90,12 +96,16 @@ namespace bitforge::scripting
 		output << "bitforge-project 1\nname " << std::quoted(project.name) << '\n';
 		for (const auto& root : project.source_roots)
 			write_path("source-root", root);
+		for (const auto& root : project.content_roots)
+			write_path("content-root", root);
 		for (const auto& module : project.modules)
 			output << "module " << std::quoted(module) << '\n';
 		if (!project.toolchain.empty())
 			write_path("toolchain", project.toolchain);
 		if (!project.target.empty())
 			output << "target " << std::quoted(project.target) << '\n';
+		if (!project.game_source.empty())
+			write_path("game-source", project.game_source);
 		if (!project.output.empty())
 			write_path("output", project.output);
 		for (const auto& [key, value] : project.build_settings)

@@ -1,4 +1,4 @@
-#include "DemoGraphs.h"
+#include "BitForgeGraphs.h"
 #include "ScriptWorld.h"
 #include "wiScene.h"
 

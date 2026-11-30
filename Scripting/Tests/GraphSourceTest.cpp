@@ -128,6 +128,26 @@ namespace
 		WriteProject(output, project);
 		Require(output.str() == text, "project golden output");
 
+		Project packaged = project;
+		packaged.content_roots.emplace_back("Assets/Models");
+		packaged.game_source = "Game Source/Main.cpp";
+		packaged.toolchain = "toolchains/Linux.cmake";
+		packaged.target = "Linux";
+		packaged.output = "Artifacts/Development";
+		packaged.modules.emplace_back("engine.gameplay");
+		packaged.build_settings.emplace("optimization", "speed");
+		std::ostringstream package_output;
+		WriteProject(package_output, packaged);
+		std::istringstream package_input(package_output.str());
+		Project package_round_trip;
+		Require(ReadProject(package_input, package_round_trip, diagnostic) &&
+			package_round_trip.content_roots == packaged.content_roots &&
+			package_round_trip.game_source == packaged.game_source &&
+			package_round_trip.toolchain == packaged.toolchain &&
+			package_round_trip.target == packaged.target && package_round_trip.output == packaged.output &&
+			package_round_trip.modules == packaged.modules && package_round_trip.build_settings == packaged.build_settings,
+			"project package configuration fields round-trip");
+
 		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
 		std::filesystem::path problem;

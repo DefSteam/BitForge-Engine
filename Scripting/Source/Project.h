@@ -10,9 +10,11 @@ namespace bitforge::scripting
 	{
 		std::string name;
 		std::vector<std::filesystem::path> source_roots;
+		std::vector<std::filesystem::path> content_roots;
 		std::vector<std::string> modules;
 		std::filesystem::path toolchain;
 		std::string target;
+		std::filesystem::path game_source;
 		std::filesystem::path output;
 		std::map<std::string, std::string> build_settings;
 	};
