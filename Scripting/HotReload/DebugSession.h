@@ -35,6 +35,15 @@ namespace bitforge::scripting
 		std::uint64_t self_wall_ns = 0;
 	};
 
+	struct DebugNodeProfile
+	{
+		FunctionId function;
+		Id node;
+		TargetKind backend;
+		std::uint64_t operations = 0;
+		std::uint64_t self_wall_ns = 0;
+	};
+
 	// Editor-internal play-session controller. The owner calls ManualCompile,
 	// Publish and Stop between world updates. Job workers only build modules.
 	class DebugSession
@@ -54,8 +63,8 @@ namespace bitforge::scripting
 		bool WaitingForNative() const;
 		bool LastNativeBuildReusedObject() const noexcept;
 		// Owner-thread controls. In-flight calls retain the capture they started with.
-		void StartProfiling();
-		std::vector<DebugFunctionProfile> FinishProfiling();
+		void StartProfiling(bool include_nodes = false);
+		std::vector<DebugFunctionProfile> FinishProfiling(std::vector<DebugNodeProfile>* nodes = nullptr);
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;
 		// Owner-thread only. Creating the lifecycle adapter clears its fault trace.

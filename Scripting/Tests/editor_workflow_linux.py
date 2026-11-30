@@ -347,6 +347,7 @@ with log.open("w") as output:
             click(1218,26)
             see("Profile stopped · see engine backlog")
             see("Profile summary · 0 graph/backend rows")
+            see("Node profile · 0 node/backend rows")
         elif args.mode=="debug":
             click(1100,538)
             see("Event assigned to scene actor")

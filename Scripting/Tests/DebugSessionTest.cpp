@@ -168,7 +168,7 @@ namespace
 		AddCaller(source);
 		const Source* input[]{&source};
 		DebugSession session(toolchain, {});
-		session.StartProfiling();
+		session.StartProfiling(true);
 		Require(session.ManualCompile(input), "compile profile fixture");
 		CheckValue(session, caller, 42);
 		CheckValue(session, caller, 42);
@@ -178,7 +178,8 @@ namespace
 		Require(session.ManualCompile(input), "compile profiled edit");
 		CheckValue(session, caller, 7);
 
-		auto rows = session.FinishProfiling();
+		std::vector<DebugNodeProfile> nodes;
+		auto rows = session.FinishProfiling(&nodes);
 		const auto check = [&](FunctionId id, TargetKind backend, std::uint64_t calls)
 		{
 			const auto row = std::find_if(rows.begin(), rows.end(), [=](const auto& entry) {
@@ -194,6 +195,20 @@ namespace
 		check(caller, TargetKind::Native, 2);
 		check(answer, TargetKind::Bytecode, 3);
 		check(answer, TargetKind::Native, 1);
+		const auto operations = [&](FunctionId function, Id node, TargetKind backend)
+		{
+			const auto row = std::find_if(nodes.begin(), nodes.end(), [=](const auto& entry) {
+				return entry.function == function && entry.node == node && entry.backend == backend;
+			});
+			Require(row != nodes.end() && row->self_wall_ns > 0, "time is available for the source node");
+			return row->operations;
+		};
+		// The call node lowers to both a call and its successor jump.
+		Require(operations(caller, 156, TargetKind::Bytecode) == 4 &&
+			operations(caller, 156, TargetKind::Native) == 4 &&
+			operations(answer, 104, TargetKind::Bytecode) == 3 * operations(answer, 104, TargetKind::Native),
+			"lowered node operations follow stable identities across both backends");
+
 		CheckValue(session, caller, 7);
 		Require(session.FinishProfiling().empty(), "disabled profiling does not record calls");
 
@@ -209,10 +224,17 @@ namespace
 		const auto unprofiled = time_calls();
 		session.StartProfiling();
 		const auto profiled = time_calls();
-		rows = session.FinishProfiling();
-		Require(rows.size() == 1 && rows.front().calls == repetitions, "fresh capture has only the new calls");
+		rows = session.FinishProfiling(&nodes);
+		Require(rows.size() == 1 && rows.front().calls == repetitions && nodes.empty(),
+			"function-only capture has no node samples");
+
+		session.StartProfiling(true);
+		const auto profiled_nodes = time_calls();
+		rows = session.FinishProfiling(&nodes);
+		Require(rows.size() == 1 && rows.front().calls == repetitions &&
+			operations(answer, 104, TargetKind::Native) >= repetitions, "node capture reports new samples");
 		std::cout << "Profile fixture " << repetitions << " native calls: off " << unprofiled
-			<< " ms, on " << profiled << " ms\n";
+			<< " ms, functions " << profiled << " ms, functions and nodes " << profiled_nodes << " ms\n";
 	}
 
 	void CheckNativeObjectCache(const std::filesystem::path& samples, NativePatch::Toolchain toolchain)
@@ -228,7 +250,7 @@ namespace
 				std::filesystem::remove_all(path, ignored);
 			}
 		} workspace{temporary};
-		for (const auto* name : {"Execution.h", "Scalar.h", "SourceId.h"})
+		for (const auto* name : {"Execution.h", "Scalar.h", "SourceId.h", "DebugOperation.h"})
 			std::filesystem::copy_file(toolchain.runtime_headers / name, workspace.path / name);
 		std::filesystem::copy_file(toolchain.debug_headers / "PatchABI.h", workspace.path / "PatchABI.h");
 		toolchain.runtime_headers = toolchain.debug_headers = workspace.path;

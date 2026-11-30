@@ -72,13 +72,35 @@ namespace bitforge::scripting
 		{
 			std::mutex mutex;
 			std::map<FunctionId, std::array<DebugFunctionProfile, 2>> statistics;
+			using NodeKey = std::pair<FunctionId, Id>;
+			std::map<NodeKey, std::array<DebugNodeProfile, 2>> nodes;
+			const bool include_nodes;
+
+			explicit FunctionCapture(bool include_nodes) : include_nodes(include_nodes) {}
 
 			void Register(const ProgramIR& program)
 			{
 				std::scoped_lock lock(mutex);
 				for (const auto& [id, function] : program.functions)
+				{
 					statistics.try_emplace(id, std::array<DebugFunctionProfile, 2>{
 						DebugFunctionProfile{id, TargetKind::Bytecode}, DebugFunctionProfile{id, TargetKind::Native}});
+					if (!include_nodes)
+						continue;
+					const auto register_node = [&](SourceLocation source)
+					{
+						if (source.node)
+							nodes.try_emplace(NodeKey{id, source.node}, std::array<DebugNodeProfile, 2>{
+								DebugNodeProfile{id, source.node, TargetKind::Bytecode},
+								DebugNodeProfile{id, source.node, TargetKind::Native}});
+					};
+					for (const auto& block : function.blocks)
+					{
+						for (const auto& instruction : block.instructions)
+							register_node(instruction.source);
+						register_node(block.end.source);
+					}
+				}
 			}
 
 			void Record(FunctionId id, bool native, Fault fault, ProfileClock::duration wall,
@@ -97,7 +119,18 @@ namespace bitforge::scripting
 				entry.self_wall_ns += duration_cast<nanoseconds>(wall - std::min(wall, children)).count();
 			}
 
-			std::vector<DebugFunctionProfile> Snapshot()
+			void RecordNode(SourceLocation source, bool native, std::uint64_t self_ns)
+			{
+				std::scoped_lock lock(mutex);
+				const auto found = nodes.find(NodeKey{source.function, source.node});
+				if (found == nodes.end())
+					return;
+				auto& entry = found->second[native ? 1 : 0];
+				++entry.operations;
+				entry.self_wall_ns += self_ns;
+			}
+
+			std::vector<DebugFunctionProfile> Snapshot(std::vector<DebugNodeProfile>* node_rows)
 			{
 				std::scoped_lock lock(mutex);
 				std::vector<DebugFunctionProfile> result;
@@ -105,6 +138,11 @@ namespace bitforge::scripting
 					for (const auto& entry : entries)
 						if (entry.calls)
 							result.push_back(entry);
+				if (node_rows)
+					for (const auto& [key, entries] : nodes)
+						for (const auto& entry : entries)
+							if (entry.operations)
+								node_rows->push_back(entry);
 				return result;
 			}
 		};
@@ -117,6 +155,33 @@ namespace bitforge::scripting
 			DebugFaultTrace* trace = nullptr;
 			FunctionCapture* profile = nullptr;
 			ProfileClock::duration child_wall{};
+
+			static std::uint64_t Nanoseconds(ProfileClock::duration duration) noexcept
+			{
+				return std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count();
+			}
+
+			static DebugOperationToken BeginOperation(void* context) noexcept
+			{
+				const auto& invocation = *static_cast<Invocation*>(context);
+				return {Nanoseconds(ProfileClock::now().time_since_epoch()), Nanoseconds(invocation.child_wall)};
+			}
+
+			template<bool Native>
+			static void EndOperation(void* context, SourceLocation source, DebugOperationToken token) noexcept
+			{
+				const auto wall = Nanoseconds(ProfileClock::now().time_since_epoch()) - token.started_ns;
+				const auto& invocation = *static_cast<Invocation*>(context);
+				const auto children = Nanoseconds(invocation.child_wall) - token.children_ns;
+				invocation.profile->RecordNode(source, Native, wall - std::min(wall, children));
+			}
+
+			DebugOperationHooks Operations(bool native) noexcept
+			{
+				if (!profile || !profile->include_nodes)
+					return {};
+				return {this, BeginOperation, native ? EndOperation<true> : EndOperation<false>};
+			}
 
 			static RunResult Call(void* context, FunctionId id, const Scalar* args, std::size_t count, SourceLocation caller) noexcept
 			{
@@ -164,12 +229,12 @@ namespace bitforge::scripting
 					if (target.module)
 					{
 						const auto entry = target.module->Find(id);
-						result = entry ? entry({&invocation, Call, Native}, args, count) : fault(Fault::InvalidEntry);
+						result = entry ? entry({&invocation, Call, Native, invocation.Operations(true)}, args, count) : fault(Fault::InvalidEntry);
 					}
 					else
 					{
 						result = Execute(*target.bytecode, id, {args, count}, invocation.native, {},
-							{&invocation, Call});
+							{&invocation, Call, invocation.Operations(false)});
 					}
 				}
 				catch (...)
@@ -556,22 +621,24 @@ namespace bitforge::scripting
 	bool DebugSession::WaitingForNative() const { return state->latest != nullptr; }
 	bool DebugSession::LastNativeBuildReusedObject() const noexcept { return state->reused_native_object; }
 
-	void DebugSession::StartProfiling()
+	void DebugSession::StartProfiling(bool include_nodes)
 	{
-		auto capture = std::make_shared<FunctionCapture>();
+		auto capture = std::make_shared<FunctionCapture>(include_nodes);
 		capture->Register(state->last_compiled);
 		std::scoped_lock lock(state->invocation_gate);
 		state->profile = std::move(capture);
 	}
 
-	std::vector<DebugFunctionProfile> DebugSession::FinishProfiling()
+	std::vector<DebugFunctionProfile> DebugSession::FinishProfiling(std::vector<DebugNodeProfile>* nodes)
 	{
+		if (nodes)
+			nodes->clear();
 		std::shared_ptr<FunctionCapture> capture;
 		{
 			std::scoped_lock lock(state->invocation_gate);
 			capture = std::exchange(state->profile, {});
 		}
-		return capture ? capture->Snapshot() : std::vector<DebugFunctionProfile>{};
+		return capture ? capture->Snapshot(nodes) : std::vector<DebugFunctionProfile>{};
 	}
 
 	TargetKind DebugSession::Target(FunctionId id) const

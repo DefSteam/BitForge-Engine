@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Execution.h"
+#include "DebugOperation.h"
 
 #include <type_traits>
 
@@ -8,14 +8,15 @@ namespace bitforge::scripting
 {
 	// This protocol is private to Debug builds. No ownership or C++ container
 	// crosses the module boundary. Calls carry a host-owned snapshot context.
-	inline constexpr std::uint64_t PatchABI = 0x4246534352495002ull;
-	inline constexpr char PatchSymbol[] = "bitforge_script_patch_v2";
+	inline constexpr std::uint64_t PatchABI = 0x4246534352495003ull;
+	inline constexpr char PatchSymbol[] = "bitforge_script_patch_v3";
 
 	struct PatchHost
 	{
 		void* context = nullptr;
 		RunResult (*script)(void*, FunctionId, const Scalar*, std::size_t, SourceLocation) noexcept = nullptr;
 		bool (*native)(void*, BindingId, const Scalar*, std::size_t, Scalar*) noexcept = nullptr;
+		DebugOperationHooks operations;
 	};
 
 	using PatchEntry = RunResult (*)(PatchHost, const Scalar*, std::size_t) noexcept;

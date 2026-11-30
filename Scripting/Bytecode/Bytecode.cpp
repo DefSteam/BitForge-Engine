@@ -337,6 +337,7 @@ namespace bitforge::scripting
 					call_arguments.push_back(r[slot]);
 			};
 
+			const DebugOperationScope operation(dispatch.operations, location);
 			bool success = true;
 			switch (op.opcode)
 			{

@@ -972,7 +972,8 @@ namespace bitforge::editor
 		{
 			profile_requested = false;
 			(void)ui.set_text(profile_button,"Profile");
-			auto rows = debug ? debug->FinishProfiling() : std::vector<DebugFunctionProfile>{};
+			std::vector<DebugNodeProfile> nodes;
+			auto rows = debug ? debug->FinishProfiling(&nodes) : std::vector<DebugFunctionProfile>{};
 			std::ranges::stable_sort(rows,std::greater{},&DebugFunctionProfile::self_wall_ns);
 			std::ostringstream output;
 			output << "[BitForge Scripting] Profile summary · " << rows.size() << " graph/backend rows";
@@ -986,6 +987,16 @@ namespace bitforge::editor
 			}
 			if (rows.size() > 20)
 				output << "\n  Showing the 20 rows with the highest self wall time.";
+			std::ranges::stable_sort(nodes,std::greater{},&DebugNodeProfile::self_wall_ns);
+			output << "\n  Node profile · " << nodes.size() << " node/backend rows";
+			for (const auto& node : nodes | std::views::take(20))
+			{
+				output << "\n    " << node.function.asset << '/' << node.function.graph << '/' << node.node
+					<< (node.backend == TargetKind::Native ? " native" : " bytecode")
+					<< " · " << node.operations << " operations · " << node.self_wall_ns / 1e6 << " ms self wall";
+			}
+			if (nodes.size() > 20)
+				output << "\n  Showing the 20 nodes with the highest self wall time.";
 			wi::backlog::post(output.str());
 		}
 
@@ -1000,7 +1011,7 @@ namespace bitforge::editor
 			profile_requested = true;
 			(void)ui.set_text(profile_button,"Profile on");
 			if (world)
-				debug->StartProfiling();
+				debug->StartProfiling(true);
 			Status(world ? "Script profiling started" : "Script profiling armed for play");
 		}
 #endif
@@ -1229,7 +1240,7 @@ namespace bitforge::editor
 			play_scene->Serialize(archive);
 			world = std::make_unique<ScriptWorld>(*play_scene,registry);
 			if (profile_requested)
-				debug->StartProfiling();
+				debug->StartProfiling(true);
 			if (!world->Start(debug->Lifecycle()))
 			{
 				const auto fault = world->FaultResult();

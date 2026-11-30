@@ -170,6 +170,13 @@ namespace bitforge::scripting
 			}
 		}
 
+		void BeginPatchOperation(std::ostream& output, SourceLocation source)
+		{
+			output << "  { const DebugOperationScope operation(host.operations,";
+			At(output, source);
+			output << ");\n";
+		}
+
 		void Body(std::ostream& output, FunctionId id, const FunctionIR& fn, bool patch)
 		{
 			if (patch)
@@ -206,8 +213,16 @@ namespace bitforge::scripting
 				const auto& block = fn.blocks[i];
 				output << 'b' << i << ":\n";
 				for (const auto& step : block.instructions)
+				{
+					if (patch)
+						BeginPatchOperation(output, step.source);
 					Step(output, step, fn, patch);
+					if (patch)
+						output << "  }\n";
+				}
 				const auto& end = block.end;
+				if (patch)
+					BeginPatchOperation(output, end.source);
 				switch (end.kind)
 				{
 				case Terminator::Kind::Jump:
@@ -228,6 +243,8 @@ namespace bitforge::scripting
 					output << "};\n";
 					break;
 				}
+				if (patch)
+					output << "  }\n";
 			}
 			output << "}\n";
 		}
@@ -307,7 +324,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v2() noexcept {\n"
+			<< "bitforge_script_patch_v3() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Compiler.h"
+#include "DebugOperation.h"
 
 namespace bitforge::scripting
 {
@@ -62,6 +63,7 @@ namespace bitforge::scripting
 	{
 		void* context = nullptr;
 		RunResult (*call)(void*, FunctionId, const Scalar*, std::size_t, SourceLocation) noexcept = nullptr;
+		DebugOperationHooks operations;
 	};
 
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments = {},
