@@ -4,6 +4,7 @@
 #include "EngineBinding.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 #include "wiScene.h"
 #include "wiJobSystem.h"
 
@@ -324,7 +325,8 @@ namespace bitforge::scripting
 				if (parameters.size() != count)
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
-				if (!IsEnumType(parameters[i]) && !ValidValue(parameters[i], args[i], invocation.native.strings))
+					if (!IsEnumType(parameters[i]) && !IsStructType(parameters[i]) &&
+						!ValidValue(parameters[i], args[i], invocation.native.strings))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;
@@ -341,8 +343,9 @@ namespace bitforge::scripting
 					if (target.module)
 					{
 						const auto entry = target.module->Find(id);
-						result = entry ? entry({&invocation, Call, Native, invocation.Operations(true), invocation.native.strings},
-							args, count) : fault(Fault::InvalidEntry);
+						const PatchHost host{&invocation, Call, Native, invocation.Operations(true),
+							invocation.native.strings, invocation.native.structs};
+						result = entry ? entry(host, args, count) : fault(Fault::InvalidEntry);
 					}
 					else
 					{
@@ -502,6 +505,7 @@ namespace bitforge::scripting
 		ScriptWorld* update_world = nullptr;
 		std::size_t update_actor = 0;
 		StringStorage paused_strings;
+		StructStorage paused_structs;
 		std::unique_ptr<BytecodeExecution> paused_update;
 		wi::gameplay::ObjectHandle paused_actor;
 		std::atomic<std::shared_ptr<const Targets>> active;
@@ -616,6 +620,12 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
+		if (s.generation && ir.struct_layouts != s.last_compiled.struct_layouts)
+		{
+			s.error = {{}, "struct declarations changed during play"};
+			Stop();
+			return false;
+		}
 		std::set<FunctionId> changed;
 		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
 			return structural_failure({});
@@ -1084,6 +1094,7 @@ namespace bitforge::scripting
 	{
 		state->paused_update.reset();
 		state->paused_strings.Reset();
+		state->paused_structs.Reset();
 		state->resumable_profile.Clear();
 		state->paused_actor = {};
 		state->update_world = nullptr;
@@ -1150,12 +1161,12 @@ namespace bitforge::scripting
 			else
 			{
 				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id,
-					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access());
+					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access(), s.paused_structs.Access());
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
-				s.paused_strings.Access()};
+				s.paused_strings.Access(), s.paused_structs.Access()};
 			const auto capture = s.profile;
 			Invocation observer;
 			observer.profile = capture.get();
@@ -1172,6 +1183,7 @@ namespace bitforge::scripting
 				return true;
 			s.paused_update.reset();
 			s.paused_strings.Reset();
+			s.paused_structs.Reset();
 			if (result.result.fault != Fault::None)
 				return fail(result.result, result.fault_callers_written);
 			action = DebugResume::Wait;

@@ -259,7 +259,14 @@ namespace bitforge::editor
 		std::optional<GraphDocument> document;
 		fs::path project_file;
 		GraphAssetRegistry project_assets;
-		std::vector<std::pair<std::string, std::string>> enum_pin_options;
+		std::vector<std::pair<std::string, std::string>> declared_pin_options;
+		struct StructNodeOption
+		{
+			ValueType type;
+			std::vector<StructField> pins; // Constructor inputs or one field to read.
+			bool constructor;
+		};
+		std::vector<StructNodeOption> struct_node_options;
 		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
 		std::map<Id,std::string> debug_instance_values;
 		Id selected_member = 0;
@@ -551,30 +558,56 @@ namespace bitforge::editor
 		{
 			const auto selection = ui.selected_index(scalar_type_list);
 			const auto selected = selection ? selection.value() : 0;
-			const auto old_index = selected >= scalar_types.size() ? selected - scalar_types.size() : enum_pin_options.size();
-			const std::string old_type = old_index < enum_pin_options.size() ? enum_pin_options[old_index].first : "";
-			enum_pin_options.clear();
+			const auto old_index = selected >= scalar_types.size() ? selected - scalar_types.size() : declared_pin_options.size();
+			const std::string old_type = old_index < declared_pin_options.size() ? declared_pin_options[old_index].first : "";
+			declared_pin_options.clear();
 			std::vector<std::string> labels(scalar_types.begin(), scalar_types.end());
 			std::size_t index = selected < scalar_types.size() ? selected : 0;
-			std::set<Id> seen;
+			const auto old_node = ui.selected_index(node_list);
+			auto selected_node = old_node && old_node.value() < palette.size() ? old_node.value() : 0;
+			std::optional<std::pair<ValueType, Id>> old_struct_node;
+			if (old_node && old_node.value() >= palette.size())
+			{
+				const auto row = old_node.value() - palette.size();
+				if (row < struct_node_options.size())
+				{
+					const auto& option = struct_node_options[row];
+					old_struct_node.emplace(option.type, option.constructor ? 0 : option.pins.front().id);
+				}
+			}
+			struct_node_options.clear();
+			std::set<ValueType> seen;
+			std::vector<std::pair<ValueType, const Member*>> structs;
 			const auto add = [&](const Source& source) {
 				for (const auto& [id, member] : source.members)
 				{
-					if (member.kind != MemberKind::Enum || id == 0 || id >= EnumTypeBit ||
-						member.metadata.empty() || !seen.insert(id).second)
+					if (id == 0 || member.metadata.empty())
 						continue;
-					const auto type = TypeName(EnumType(id));
+					ValueType type;
 					std::string first;
-					for (const auto& [key, label] : member.metadata)
-						if (ValidPinLiteral(EnumType(id), key) &&
-							(first.empty() || key.size() < first.size() || (key.size() == first.size() && key < first)))
-							first = key;
-					if (first.empty())
+					if (member.kind == MemberKind::Enum && id < EnumTypeBit)
+					{
+						type = EnumType(id);
+						for (const auto& [key, label] : member.metadata)
+							if (ValidPinLiteral(type, key) &&
+								(first.empty() || key.size() < first.size() || (key.size() == first.size() && key < first)))
+								first = key;
+						if (first.empty())
+							continue;
+					}
+					else if (member.kind == MemberKind::Struct && id < StructTypeBit)
+						type = StructType(id);
+					else
 						continue;
-					if (type == old_type)
+					if (!seen.insert(type).second)
+						continue;
+					if (IsStructType(type))
+						structs.emplace_back(type, &member);
+					auto type_name = TypeName(type);
+					if (type_name == old_type)
 						index = labels.size();
 					labels.push_back(member.name);
-					enum_pin_options.emplace_back(type, std::move(first));
+					declared_pin_options.emplace_back(std::move(type_name), std::move(first));
 				}
 			};
 			if (document)
@@ -583,6 +616,34 @@ namespace bitforge::editor
 				if (!document || id != document->Current().logic.id)
 					add(asset.source);
 			(void)ui.set_options(scalar_type_list, std::move(labels), index);
+
+			std::vector<std::string> node_names(palette.begin(), palette.end());
+			const auto preserve_node = [&](ValueType type, Id field) {
+				if (old_struct_node == std::pair{type, field})
+					selected_node = node_names.size();
+			};
+			for (const auto& [type, member] : structs)
+			{
+				std::map<Id, StructFieldDeclaration> fields;
+				for (const auto& [id, spec] : member->metadata)
+					if (const auto field = ParseStructField(id, spec))
+						fields.emplace(field->id, *field);
+				if (fields.size() != member->metadata.size() || fields.size() > MaxStructFields)
+					continue;
+				preserve_node(type, 0);
+				node_names.push_back("Make " + member->name);
+				StructNodeOption constructor{type, {}, true};
+				for (const auto& [id, field] : fields)
+					constructor.pins.push_back({id, field.type, 0});
+				struct_node_options.push_back(std::move(constructor));
+				for (const auto& [id, field] : fields)
+				{
+					preserve_node(type, id);
+					node_names.push_back("Read " + member->name + "." + std::string(field.name));
+					struct_node_options.push_back({type, {{id, field.type, 0}}, false});
+				}
+			}
+			(void)ui.set_options(node_list, std::move(node_names), selected_node);
 		}
 
 		void RefreshMembers()
@@ -639,7 +700,8 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
-			return ParsePinType(type).has_value();
+			const auto parsed = ParsePinType(type);
+			return parsed && (optional_default || !IsStructType(*parsed));
 		}
 
 		void ChooseGraph()
@@ -1758,10 +1820,13 @@ namespace bitforge::editor
 		{
 			const auto choice = ui.selected_index(node_list);
 			const auto* current = GraphSource();
-			if (!choice || choice.value() >= palette.size() || !current)
+			if (!choice || choice.value() >= palette.size() + struct_node_options.size() || !current)
 				return;
 			Node node;
-			node.operation = palette[choice.value()];
+			const auto* struct_node = choice.value() < palette.size() ? nullptr :
+				&struct_node_options[choice.value() - palette.size()];
+			node.operation = struct_node ? (struct_node->constructor ? "make_struct" : "struct_get") :
+				palette[choice.value()];
 			const auto id = document->NewId();
 			const auto add = [&](PinKind kind,const char* name,const char* type = "",const char* value = "")
 			{
@@ -1770,17 +1835,43 @@ namespace bitforge::editor
 			using enum PinKind;
 			const auto selection = ui.selected_index(scalar_type_list);
 			const auto selected_type = selection ? selection.value() : 0;
-			const auto enum_index = selected_type >= scalar_types.size() ? selected_type - scalar_types.size() :
-				enum_pin_options.size();
-			const auto* enum_option = enum_index < enum_pin_options.size() ? &enum_pin_options[enum_index] : nullptr;
-			const char* scalar_type = enum_option ? enum_option->first.c_str() :
+			const auto declared_index = selected_type >= scalar_types.size() ? selected_type - scalar_types.size() :
+				declared_pin_options.size();
+			const auto* type_option = declared_index < declared_pin_options.size() ? &declared_pin_options[declared_index] : nullptr;
+			const char* scalar_type = type_option ? type_option->first.c_str() :
 				selected_type < scalar_types.size() ? scalar_types[selected_type] : scalar_types.front();
 			const auto selected_scalar = *ParsePinType(scalar_type);
-			const char* zero = enum_option ? enum_option->second.c_str() :
+			const char* zero = type_option ? type_option->second.c_str() :
 				selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
-			if (op == "entry") add(ExecOut,"then");
+			if (struct_node)
+			{
+				const auto type = TypeName(struct_node->type);
+				if (struct_node->constructor)
+				{
+					for (const auto& field : struct_node->pins)
+					{
+						const auto field_type = TypeName(field.type);
+						const auto declared_default = std::ranges::find_if(declared_pin_options, [&](const auto& option) {
+							return option.first == field_type;
+						});
+						const char* initial = declared_default != declared_pin_options.end() ?
+							declared_default->second.c_str() : field.type == ValueType::String ? "" :
+							field.type == ValueType::Bool ? "false" : "0";
+						add(DataIn, ("field_" + std::to_string(field.id)).c_str(), field_type.c_str(), initial);
+					}
+					add(DataOut, "value", type.c_str());
+				}
+				else
+				{
+					const auto& field = struct_node->pins.front();
+					node.metadata["field"] = std::to_string(field.id);
+					add(DataIn, "input", type.c_str());
+					add(DataOut, "value", TypeName(field.type).c_str());
+				}
+			}
+			else if (op == "entry") add(ExecOut,"then");
 			else if (op == "return")
 			{
 				add(ExecIn,"in");
@@ -1864,11 +1955,11 @@ namespace bitforge::editor
 					return;
 				}
 				const auto& type = output->second.type;
-				const auto default_enum = std::ranges::find_if(enum_pin_options, [&](const auto& option) {
+				const auto declared_default = std::ranges::find_if(declared_pin_options, [&](const auto& option) {
 					return option.first == type;
 				});
 				exec();
-				add(DataIn,"value",type.c_str(), default_enum != enum_pin_options.end() ? default_enum->second.c_str() :
+				add(DataIn,"value",type.c_str(), declared_default != declared_pin_options.end() ? declared_default->second.c_str() :
 					type == "string" ? "" : type == "bool" ? "false" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
@@ -1946,7 +2037,7 @@ namespace bitforge::editor
 					Status("Choose a signed integer or floating-point type for negate.");
 					return;
 				}
-				if (!IsNumeric(selected_scalar) && !logical && !equality)
+				if (IsStructType(selected_scalar) || (!IsNumeric(selected_scalar) && !logical && !equality))
 				{
 					Status("Choose a numeric type for this node.");
 					return;
@@ -1954,7 +2045,7 @@ namespace bitforge::editor
 				const char* operand_type = logical ? "bool" : scalar_type;
 				const bool boolean_operand = logical || selected_scalar == ValueType::Bool;
 				const char* left = boolean_operand ? "false" : zero;
-				const char* right = boolean_operand ? "true" : enum_option ? enum_option->second.c_str() :
+				const char* right = boolean_operand ? "true" : type_option ? type_option->second.c_str() :
 					selected_scalar == ValueType::String ? "" : "1";
 				if (op == "bit_not" || op == "bool_not" || op == "negate")
 					add(DataIn,"input",operand_type,left);

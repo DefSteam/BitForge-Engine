@@ -1,0 +1,186 @@
+bitforge-source 4
+asset 5200 library "Struct values"
+member 5290 struct "Item" "" ""
+  meta "10" "Label:string"
+  meta "2" "Count:i32"
+  meta "27" "State:enum:4890"
+endmember
+graph 5201 function "Make item"
+  node 5202 "entry"
+    pin 5203 exec-out "then" "" ""
+    endpin
+    pin 5204 data-out "count" "i32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5205 "make_struct"
+    pin 5206 data-in "field_2" "i32" ""
+    endpin
+    pin 5207 data-in "field_10" "string" "Café"
+    endpin
+    pin 5208 data-in "field_27" "enum:4890" "18446744073709551615"
+    endpin
+    pin 5209 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5210 "return"
+    pin 5211 exec-in "in" "" ""
+    endpin
+    pin 5212 data-in "value" "struct:5290" ""
+    endpin
+  endnode
+  edge 5203 5211
+  edge 5204 5206
+  edge 5209 5212
+endgraph
+graph 5221 function "Read item count"
+  node 5222 "entry"
+    pin 5223 exec-out "then" "" ""
+    endpin
+    pin 5224 data-out "item" "struct:5290" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5225 "struct_get"
+    meta "field" "2"
+    pin 5226 data-in "input" "struct:5290" ""
+    endpin
+    pin 5227 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 5228 "return"
+    pin 5229 exec-in "in" "" ""
+    endpin
+    pin 5230 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 5223 5229
+  edge 5224 5226
+  edge 5227 5230
+endgraph
+graph 5241 function "Read item label"
+  node 5242 "entry"
+    pin 5243 exec-out "then" "" ""
+    endpin
+    pin 5244 data-out "item" "struct:5290" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5245 "struct_get"
+    meta "field" "10"
+    pin 5246 data-in "input" "struct:5290" ""
+    endpin
+    pin 5247 data-out "value" "string" ""
+    endpin
+  endnode
+  node 5248 "return"
+    pin 5249 exec-in "in" "" ""
+    endpin
+    pin 5250 data-in "value" "string" ""
+    endpin
+  endnode
+  edge 5243 5249
+  edge 5244 5246
+  edge 5247 5250
+endgraph
+graph 5301 function "Copy item then replace original"
+  node 5302 "entry"
+    pin 5303 exec-out "then" "" ""
+    endpin
+    pin 5304 data-out "count" "i32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5305 "local"
+    pin 5306 data-in "initial" "struct:5290" ""
+    endpin
+    pin 5307 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5308 "local"
+    pin 5309 data-in "initial" "struct:5290" ""
+    endpin
+    pin 5310 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5311 "local"
+    pin 5312 data-in "initial" "i32" "0"
+    endpin
+    pin 5313 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 5314 "call"
+    meta "graph" "5201"
+    meta "result" "5305"
+    pin 5315 exec-in "in" "" ""
+    endpin
+    pin 5316 exec-out "then" "" ""
+    endpin
+    pin 5317 data-in "arg0" "i32" ""
+    endpin
+  endnode
+  node 5318 "store"
+    meta "local" "5308"
+    pin 5319 exec-in "in" "" ""
+    endpin
+    pin 5320 exec-out "then" "" ""
+    endpin
+    pin 5321 data-in "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5322 "call"
+    meta "graph" "5201"
+    meta "result" "5305"
+    pin 5323 exec-in "in" "" ""
+    endpin
+    pin 5324 exec-out "then" "" ""
+    endpin
+    pin 5325 data-in "arg0" "i32" "99"
+    endpin
+  endnode
+  node 5326 "call"
+    meta "graph" "5221"
+    meta "result" "5311"
+    pin 5327 exec-in "in" "" ""
+    endpin
+    pin 5328 exec-out "then" "" ""
+    endpin
+    pin 5329 data-in "arg0" "struct:5290" ""
+    endpin
+  endnode
+  node 5330 "return"
+    pin 5331 exec-in "in" "" ""
+    endpin
+    pin 5332 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 5303 5315
+  edge 5304 5317
+  edge 5307 5321
+  edge 5310 5329
+  edge 5313 5332
+  edge 5316 5319
+  edge 5320 5323
+  edge 5324 5327
+  edge 5328 5331
+endgraph
+graph 5351 function "Default item"
+  node 5352 "entry"
+    pin 5353 exec-out "then" "" ""
+    endpin
+  endnode
+  node 5354 "local"
+    pin 5355 data-in "initial" "struct:5290" ""
+    endpin
+    pin 5356 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5357 "return"
+    pin 5358 exec-in "in" "" ""
+    endpin
+    pin 5359 data-in "value" "struct:5290" ""
+    endpin
+  endnode
+  edge 5353 5358
+  edge 5356 5359
+endgraph

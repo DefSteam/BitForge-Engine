@@ -43,6 +43,24 @@ Enum type IDs are project-wide and use the range 1 through 2⁶³−1. Case IDs 
 
 Native callers create a `StringStorage` and supply its access table as `NativeHost::strings`. Intern arguments through that table and resolve returned handles with the same table. The caller owns the bytes until it resets or destroys the storage. Read views expire on either action. Values stay valid across patch activation and retirement while their host domain lives. A different domain rejects a nonempty handle. A domain supports up to 4096 distinct nonempty strings and 4 MiB of string bytes. Materializing a nonempty literal without storage or when capacity is exhausted reports a runtime fault. The engine scopes a transient domain to each lifecycle invocation and keeps it alive while a Debug update is paused. Paused frame and actor watches display string text.
 
+### Struct values
+
+Use `bitforge-source 4` in a source file that declares a struct. The declaration below defines `struct:5290`. The project-wide struct ID is in the range 1 through 2⁶²−1. Each field has a nonzero unsigned 64-bit ID and a unique label within its struct.
+
+```text
+member 5290 struct "Item" "" ""
+  meta "10" "Label:string"
+  meta "2" "Count:i32"
+  meta "27" "State:enum:4890"
+endmember
+```
+
+In an open project containing this declaration and its enum, choose **Make Item** from the palette and connect its data inputs or set their defaults. The source operation is `make_struct`, with a `field_<id>` input for each declared field. **Read Item.Count** uses `struct_get` with `meta "field" "2"`. These nodes use stable field IDs, so changing a label preserves existing connections. Choose the struct in the graph type menu for locals and returns, or enter `item:struct:5290` when adding a parameter. Fields can be numeric, Boolean, string, or enum values. An empty initializer on a struct local uses zero for numeric fields, false for Boolean fields, empty for strings, and the lowest case ID for enums. Function parameters require wires for struct values. Assigning a struct or passing it through a function copies its value. Reassigning the source leaves copies intact.
+
+Each invocation owns a `StructStorage` domain. Engine lifecycle events build it alongside string storage and paused Debug updates retain both domains. Native callers of generated functions can supply the same access tables in `NativeHost::structs` and `NativeHost::strings`. Struct arguments and results use an opaque `Scalar` handle. `StructAccess::Read` borrows a read-only field span that expires on reset or destruction. Both backends validate the nominal type, layout, and contained string and enum values from host calls. Each owner-thread domain supports up to 4,096 values and 65,536 field records with up to 256 fields in each value. Construction reports a runtime fault on exhaustion. Reset invalidates handles, including across later invocations. Keep the string domain alive as long as any struct in the invocation can refer to its strings. The Debug patch ABI v7 borrows these domains from the host.
+
+Struct declarations are authored in source. Debug supports body edits while the compiled struct declarations remain stable. A changed layout or default field representation stops the session. Scene-owned struct fields, nested values, field mutation, aggregate pin expansion, and struct literals at CLI entry points remain pending. The CLI can run a graph that uses structs internally and returns a scalar, string, or enum.
+
 Function parameters can declare typed defaults on trailing entry outputs using `meta "default" "value"`. Select the parameter pin and use **Apply default** in the editor. Clear the text to make that parameter required. A graph call inherits the callee's default when its `argN` pin is absent or has neither a wire nor a literal. A wire takes precedence over a call-site literal. Both override the declaration. The compiler inserts inherited literals into call sites, so Debug can update callers that use a changed default while keeping the callee and other callers native. Direct VM and C++ entry points still take the full argument list.
 
 Open **Parameters and calls** below the graph controls. In a function with an entry node, enter `name:type` or `name:type=default`, then click **Add parameter**. Choose a function from the current asset or open project and click **Add call** to create typed argument pins. Connect the execution pins, wire required inputs or give them literals, and wire the generated result local where you need the return value. The call and a result local, when present, share an undoable edit. Use **Compile** to validate the completed graph.

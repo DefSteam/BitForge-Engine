@@ -110,7 +110,28 @@ namespace bitforge::scripting
 				return EnumType(id);
 			return std::nullopt;
 		}
+		if (name.starts_with("struct:"))
+		{
+			Id id = 0;
+			const auto digits = name.substr(7);
+			if (ParseInteger(digits, id) && id > 0 && id < StructTypeBit && digits.front() != '0')
+				return StructType(id);
+			return std::nullopt;
+		}
 		return name == "string" ? std::optional{ValueType::String} : ParseScalarType(name);
+	}
+
+	std::optional<StructFieldDeclaration> ParseStructField(std::string_view key, std::string_view spec)
+	{
+		Id id;
+		const auto separator = spec.find(':');
+		if (!ParseInteger(key, id) || id == 0 || key.front() == '0' ||
+			separator == 0 || separator == std::string_view::npos)
+			return std::nullopt;
+		const auto type = ParsePinType(spec.substr(separator + 1));
+		if (!type || *type == ValueType::Void || IsStructType(*type))
+			return std::nullopt;
+		return StructFieldDeclaration{id, spec.substr(0, separator), *type};
 	}
 
 	bool ValidPinLiteral(ValueType type, std::string_view text)
@@ -141,6 +162,8 @@ namespace bitforge::scripting
 	{
 		if (IsEnumType(type))
 			return "enum:" + std::to_string(EnumTypeId(type));
+		if (IsStructType(type))
+			return "struct:" + std::to_string(StructTypeId(type));
 		switch (type)
 		{
 		case ValueType::I32: return "i32";
@@ -271,7 +294,7 @@ namespace bitforge::scripting
 			enum class Kind
 			{
 				Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert,
-				BitNot, BoolNot, Negate, StringByteLength
+				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField
 			} kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
@@ -279,11 +302,13 @@ namespace bitforge::scripting
 			Slot local = NoSlot;
 			FunctionId callee;
 			BindingId binding;
+			Id field = 0;
 
 			bool IsExpression() const
 			{
 				return kind == Kind::Binary || kind == Kind::Convert ||
-					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate || kind == Kind::StringByteLength;
+					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate || kind == Kind::StringByteLength ||
+					kind == Kind::MakeStruct || kind == Kind::GetStructField;
 			}
 		};
 
@@ -328,6 +353,7 @@ namespace bitforge::scripting
 			FunctionId current;
 			std::map<FunctionId, Function> functions;
 			const EnumCases* enums = nullptr;
+			const StructLayouts* structs = nullptr;
 		};
 
 		// Input and output pins have independent name spaces. Using pin IDs for
@@ -384,6 +410,8 @@ namespace bitforge::scripting
 						return Fail("unsupported pin type: " + pin.type, node_id, pin_id);
 					if (enums && IsEnumType(*type) && !enums->contains(*type))
 						return Fail("undeclared enum pin type: " + pin.type, node_id, pin_id);
+					if (structs && IsStructType(*type) && !structs->contains(*type))
+						return Fail("undeclared struct pin type: " + pin.type, node_id, pin_id);
 					if ((IsExecution(pin.kind) && !pin.type.empty()) ||
 						(pin.kind != PinKind::DataIn && !pin.default_value.empty()))
 						return Fail("invalid type or default on pin", node_id, pin_id);
@@ -418,6 +446,8 @@ namespace bitforge::scripting
 					// case in numeric ID order once the project registry is available.
 					if (initial.pin && IsEnumType(initial.type) && initial.pin->default_value.empty())
 						literal = Literal{enums ? EncodeU64(enums->at(initial.type).front()) : 0, {}};
+					if (initial.pin && IsStructType(initial.type) && initial.pin->default_value.empty())
+						literal = Literal{};
 					if (!value.pin || initial.type != value.type || !literal || !ports.Done())
 						return Fail("local requires a typed initial literal and matching value output", node_id);
 					if (fn.initial.size() >= max_registers)
@@ -668,6 +698,30 @@ namespace bitforge::scripting
 					if (!data("input", ValueType::String) || !output("value", ValueType::I32))
 						return false;
 				}
+				else if (op == "make_struct")
+				{
+					info.kind = Kind::MakeStruct;
+					const auto result = ports.Take(PinKind::DataOut, "value");
+					if (!result.pin || !IsStructType(result.type))
+						return Fail("make_struct requires a declared struct output", id, result.id);
+					for (const auto& field : structs->at(result.type))
+						if (!data("field_" + std::to_string(field.id), field.type))
+							return false;
+				}
+				else if (op == "struct_get")
+				{
+					info.kind = Kind::GetStructField;
+					const auto input = ports.Take(PinKind::DataIn, "input");
+					info.field = ReadNodeReference(node, "field");
+					if (!input.pin || !IsStructType(input.type))
+						return Fail("struct_get requires a declared struct input", id, input.id);
+					const auto& fields = structs->at(input.type);
+					const auto field = std::ranges::find(fields, info.field, &StructField::id);
+					if (field == fields.end())
+						return Fail("unknown struct field", id);
+					if (!output("value", field->type) || !read_input(input))
+						return false;
+				}
 				else if (const auto binary = ParseBinary(op))
 				{
 					info.kind = Kind::Binary;
@@ -823,10 +877,23 @@ namespace bitforge::scripting
 					case Kind::BoolNot: step.kind = Instruction::Kind::BoolNot; break;
 					case Kind::Negate: step.kind = Instruction::Kind::Negate; break;
 					case Kind::StringByteLength: step.kind = Instruction::Kind::StringByteLength; break;
+					case Kind::MakeStruct: step.kind = Instruction::Kind::MakeStruct; break;
+					case Kind::GetStructField: step.kind = Instruction::Kind::GetStructField; break;
 					default: step.kind = Instruction::Kind::Convert; break;
 					}
 					step.binary = node.binary;
-					if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
+					step.field = node.field;
+					if (node.kind == Kind::MakeStruct)
+					{
+						for (const auto& field : node.inputs)
+						{
+							Slot argument;
+							if (!Expression(fn, output, block, field, argument, reuse, active))
+								return false;
+							step.arguments.push_back(argument);
+						}
+					}
+					else if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
 						(binary && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
 						return false;
 					active.erase(origin.id);
@@ -1002,11 +1069,21 @@ namespace bitforge::scripting
 				if (IsEnumType(type))
 					output.enum_cases.try_emplace(type, enums->at(type));
 			};
-			for (const auto type : output.registers)
+			const auto record_type = [&](ValueType type) {
 				record_enum(type);
+				if (IsStructType(type))
+				{
+					const auto& layout = structs->at(type);
+					output.struct_layouts.try_emplace(type, layout);
+					for (const auto& field : layout)
+						record_enum(field.type);
+				}
+			};
+			for (const auto type : output.registers)
+				record_type(type);
 			for (const auto& local : output.locals)
-				record_enum(local.type);
-			record_enum(output.signature.result);
+				record_type(local.type);
+			record_type(output.signature.result);
 			return reachable_return || Fail("no reachable return");
 		}
 
@@ -1029,7 +1106,9 @@ namespace bitforge::scripting
 			std::set<Id> asset_ids;
 			ProgramIR program;
 			EnumCases declared;
+			auto& layouts = program.struct_layouts;
 			enums = &declared;
+			structs = &layouts;
 			for (const auto* asset : assets)
 			{
 				current = {asset ? asset->id : 0, 0};
@@ -1061,6 +1140,32 @@ namespace bitforge::scripting
 			for (const auto* asset : assets)
 			{
 				current = {asset->id, 0};
+				for (const auto& [id, member] : asset->members)
+				{
+					if (member.kind != MemberKind::Struct)
+						continue;
+					if (id == 0 || id >= StructTypeBit || member.name.empty() || !member.type.empty() ||
+						!member.default_value.empty() || member.metadata.empty() || member.metadata.size() > MaxStructFields)
+						return Fail("invalid struct declaration " + std::to_string(id));
+					const auto [it, added] = layouts.try_emplace(StructType(id));
+					if (!added)
+						return Fail("duplicate project struct type ID " + std::to_string(id));
+					std::set<std::string_view> names;
+					for (const auto& [key, spec] : member.metadata)
+					{
+						const auto field = ParseStructField(key, spec);
+						if (!field || !names.insert(field->name).second ||
+							(IsEnumType(field->type) && !declared.contains(field->type)))
+							return Fail("invalid struct field in " + member.name);
+						const Scalar initial = IsEnumType(field->type) ? EncodeU64(declared.at(field->type).front()) : 0;
+						it->second.push_back({field->id, field->type, initial});
+					}
+					std::ranges::sort(it->second, {}, &StructField::id);
+				}
+			}
+			for (const auto* asset : assets)
+			{
+				current = {asset->id, 0};
 				auto* class_members = asset->kind == AssetKind::Class ?
 					&program.class_variables.emplace(asset->id, std::vector<ScriptVariableDefinition>{}).first->second : nullptr;
 				std::set<Id> ids{asset->id};
@@ -1069,7 +1174,7 @@ namespace bitforge::scripting
 					current.graph = 0;
 					if (!member_id || !ids.insert(member_id).second)
 						return Fail("invalid or duplicate source member ID");
-					if (member.kind == MemberKind::Enum)
+					if (member.kind == MemberKind::Enum || member.kind == MemberKind::Struct)
 						continue;
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
@@ -1152,7 +1257,10 @@ namespace bitforge::scripting
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
 			{
 				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = ";
-				WriteValue(output, fn.locals[i].type, fn.locals[i].initial);
+				if (IsStructType(fn.locals[i].type))
+					output << "default";
+				else
+					WriteValue(output, fn.locals[i].type, fn.locals[i].initial);
 				output << '\n';
 			}
 			for (std::size_t i = 0; i < fn.blocks.size(); ++i)
@@ -1191,6 +1299,14 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::StringByteLength:
 						output << '%' << step.destination << " = string_byte_length %" << step.a;
+						break;
+					case Instruction::Kind::MakeStruct:
+						output << '%' << step.destination << " = make_struct " << TypeName(fn.registers[step.destination]);
+						for (const auto arg : step.arguments)
+							output << " %" << arg;
+						break;
+					case Instruction::Kind::GetStructField:
+						output << '%' << step.destination << " = struct_get %" << step.a << " field " << step.field;
 						break;
 					case Instruction::Kind::Convert:
 					case Instruction::Kind::Widen:

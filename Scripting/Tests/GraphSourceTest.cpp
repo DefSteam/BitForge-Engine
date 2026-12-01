@@ -90,10 +90,25 @@ namespace
 			Canonical(source).starts_with("bitforge-source 2\nasset 100 class "), "v1 to v2 migration");
 	}
 
+	void TestStructSource(const std::filesystem::path& samples)
+	{
+		auto fixture = ReadFile(samples / "ControlFlow" / "Structs.bf");
+		std::istringstream input(fixture);
+		Source source;
+		Diagnostic diagnostic;
+		Require(ReadSource(input, source, diagnostic) && source.members.at(5290).kind == MemberKind::Struct &&
+			Canonical(source) == fixture, "version 4 struct source remains canonical");
+		fixture.replace(16, 1, "3");
+		std::istringstream old(fixture);
+		Require(!ReadSource(old, source, diagnostic) &&
+			diagnostic.message.starts_with("struct declarations require source version 4"),
+			"a struct declaration requires source version 4");
+	}
+
 	void TestMalformed()
 	{
 		constexpr std::string_view bad[] = {
-			"bitforge-source 4\nasset 1 library \"a\"\n",
+			"bitforge-source 5\nasset 1 library \"a\"\n",
 			"bitforge-source 2\nasset 0 library \"a\"\n",
 			"bitforge-source 2\nasset 1 library \"a\"extra\n",
 			"bitforge-source 2\nasset 1 library \"\\q\"\n",
@@ -350,6 +365,7 @@ int main(int argc, char** argv)
 		Require(argc == 2, "expected sample directory");
 		const std::filesystem::path samples = argv[1];
 		TestSource(samples);
+		TestStructSource(samples);
 		TestMalformed();
 		TestProject(samples);
 		TestDiff(samples);

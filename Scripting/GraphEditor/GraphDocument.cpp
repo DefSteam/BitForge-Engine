@@ -385,7 +385,9 @@ namespace bitforge::scripting
 			const std::string type(TypeName(signature.result));
 			Node result{"local", {}, {}};
 			result.pins.emplace(NewId(), Pin{PinKind::DataIn, "initial", type,
-				signature.result == ValueType::Bool ? "false" : IsEnumType(signature.result) ? "" : "0", {}});
+				signature.result == ValueType::Bool ? "false" :
+				(IsEnumType(signature.result) || IsStructType(signature.result) ||
+					signature.result == ValueType::String) ? "" : "0", {}});
 			result.pins.emplace(NewId(), Pin{PinKind::DataOut, "value", type, {}, {}});
 			call.metadata.emplace("result", std::to_string(result_id));
 			parent->second.nodes.emplace(result_id, std::move(result));

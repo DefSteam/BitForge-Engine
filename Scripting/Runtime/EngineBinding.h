@@ -44,6 +44,7 @@ namespace bitforge::scripting
 		wi::gameplay::ActorScriptComponent* script_instance = nullptr;
 		Id script_asset = 0;
 		StringAccess strings{};
+		StructAccess structs{};
 
 		NativeHost Host() noexcept;
 	};
@@ -150,6 +151,6 @@ namespace bitforge::scripting
 				}
 			}
 			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);
-		}, strings};
+		}, strings, structs};
 	}
 }

@@ -19,6 +19,14 @@ namespace bitforge::scripting
 	std::string TypeName(ValueType type);
 	bool CanConnectPinTypes(std::string_view from, std::string_view to);
 
+	struct StructFieldDeclaration
+	{
+		Id id;
+		std::string_view name;
+		ValueType type;
+	};
+	std::optional<StructFieldDeclaration> ParseStructField(std::string_view id, std::string_view spec);
+
 	struct CompileError
 	{
 		SourceLocation location;
@@ -40,7 +48,7 @@ namespace bitforge::scripting
 	{
 		enum class Kind
 		{
-			Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen, BitNot, BoolNot, Negate, StringByteLength
+			Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen, BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField
 		} kind;
 		SourceLocation source;
 		Slot destination = NoSlot;
@@ -52,6 +60,7 @@ namespace bitforge::scripting
 		BindingId binding;
 		std::vector<Slot> arguments;
 		std::string text{};
+		Id field = 0;
 		bool operator==(const Instruction&) const = default;
 	};
 
@@ -82,6 +91,7 @@ namespace bitforge::scripting
 	};
 
 	using EnumCases = std::map<ValueType, std::vector<Id>>;
+	using StructLayouts = std::map<ValueType, std::vector<StructField>>;
 
 	struct FunctionIR
 	{
@@ -91,6 +101,7 @@ namespace bitforge::scripting
 		std::vector<LocalSlot> locals;
 		std::vector<BasicBlock> blocks; // block 0 is entry
 		EnumCases enum_cases;
+		StructLayouts struct_layouts;
 		bool operator==(const FunctionIR&) const = default;
 	};
 
@@ -111,6 +122,7 @@ namespace bitforge::scripting
 		// Defaults belong to the compiled class shape and are shared by VM and
 		// native lifecycle initialization.
 		ScriptVariableDefinitions class_variables;
+		StructLayouts struct_layouts;
 	};
 
 	// Source models can also come from unsaved editor transactions. Validation

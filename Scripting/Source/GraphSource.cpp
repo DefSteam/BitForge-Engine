@@ -34,7 +34,7 @@ namespace bitforge::scripting
 		constexpr auto asset_names = std::array{"class"sv, "library"sv};
 		constexpr auto graph_names = std::array{"event"sv, "function"sv, "macro"sv, "construction"sv, "collapsed"sv};
 		constexpr auto pin_names = std::array{"data-in"sv, "data-out"sv, "exec-in"sv, "exec-out"sv};
-		constexpr auto member_names = std::array{"variable"sv, "function"sv, "graph"sv, "enum"sv};
+		constexpr auto member_names = std::array{"variable"sv, "function"sv, "graph"sv, "enum"sv, "struct"sv};
 
 		bool ReadMetadata(Record& record, std::map<std::string, std::string>& metadata)
 		{
@@ -63,7 +63,7 @@ namespace bitforge::scripting
 		diagnostic = {};
 		Reader reader{input, diagnostic};
 		unsigned version;
-		if (!reader.Header("bitforge-source", version, 3))
+		if (!reader.Header("bitforge-source", version, 4))
 			return false;
 
 		Source result;
@@ -114,6 +114,8 @@ namespace bitforge::scripting
 					return reader.Fail("invalid member record or duplicate ID");
 				if (value.kind == MemberKind::Enum && (version < 3 || !value.type.empty() || !value.default_value.empty()))
 					return reader.Fail("enum declarations require source version 3 and empty type and default fields");
+				if (value.kind == MemberKind::Struct && (version < 4 || !value.type.empty() || !value.default_value.empty()))
+					return reader.Fail("struct declarations require source version 4 and empty type and default fields");
 				member = &result.members.emplace(id, std::move(value)).first->second;
 			}
 			else if (tag == "endmember" && member && record.Done())
@@ -252,7 +254,9 @@ namespace bitforge::scripting
 		text.imbue(std::locale::classic());
 		const bool declares_enums = std::ranges::any_of(source.members,
 			[](const auto& entry) { return entry.second.kind == MemberKind::Enum; });
-		text << "bitforge-source " << (declares_enums ? 3 : 2) << "\nasset " << source.id << ' '
+		const bool declares_structs = std::ranges::any_of(source.members,
+			[](const auto& entry) { return entry.second.kind == MemberKind::Struct; });
+		text << "bitforge-source " << (declares_structs ? 4 : declares_enums ? 3 : 2) << "\nasset " << source.id << ' '
 			<< SourceKindName(source.kind) << ' ' << std::quoted(source.name) << '\n';
 		WriteMetadata(text, "", source.metadata);
 		for (const auto& [id, member] : source.members)

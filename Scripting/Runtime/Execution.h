@@ -2,6 +2,7 @@
 
 #include "Scalar.h"
 #include "ScriptStrings.h"
+#include "ScriptStructs.h"
 #include "SourceId.h"
 
 #include <compare>
@@ -134,6 +135,7 @@ namespace bitforge::scripting
 		// Arguments and result use Scalar payloads interpreted by the registered signature.
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
 		StringAccess strings{};
+		StructAccess structs{};
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.

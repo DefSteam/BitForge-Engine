@@ -15,7 +15,7 @@ namespace bitforge::scripting
 				return false;
 			for (const auto& [member_id, member] : asset->members)
 			{
-				if (member.kind == MemberKind::Enum)
+				if (member.kind == MemberKind::Enum || member.kind == MemberKind::Struct)
 					continue;
 				if (member.kind != MemberKind::Variable)
 					return false;

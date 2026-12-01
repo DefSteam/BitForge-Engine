@@ -3,6 +3,7 @@
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 #include "wiScene.h"
 
 #include <array>
@@ -703,6 +704,102 @@ namespace
 			"enum type IDs must be unique across a project");
 	}
 
+	void CheckStructs(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Structs.bf");
+		auto enums = Load(samples / "ControlFlow" / "Enums.bf");
+		const Source* sources[]{&source, &enums};
+		constexpr auto item = StructType(5290);
+		constexpr FunctionId make{5200, 5201}, read{5200, 5221}, label{5200, 5241};
+		constexpr FunctionId copy{5200, 5301}, default_item{5200, 5351};
+		ProgramIR ir;
+		CompileError error;
+		if (!Compile(sources, {}, ir, error))
+			throw std::runtime_error(error.message);
+		const auto bytecode = Encode(ir);
+		const auto vm = VerifiedBytecode::Verify(bytecode, {}, error);
+		Require(vm.has_value(), error.message);
+
+		StringStorage strings, foreign_strings;
+		StructStorage structs, foreign;
+		const NativeHost host{.strings = strings.Access(), .structs = structs.Access()};
+		const auto dual = [&](Scalar value, Fault fault = Fault::None) {
+			const auto interpreted = Execute(*vm, read, std::array{value}, host);
+			const auto native = generated::graph_5200_5221(host, value);
+			Require(interpreted.fault == fault && native.fault == fault && interpreted.value == native.value,
+				"VM and generated C++ agree on struct argument validity and field value");
+			return native.value;
+		};
+		for (const std::int32_t count : {-42, 0, 99, INT32_MAX})
+		{
+			const auto copied = Execute(*vm, copy, std::array{static_cast<Scalar>(count)}, host);
+			const auto native_copy = generated::graph_5200_5301(host, count);
+			Require(copied.fault == Fault::None && native_copy.fault == Fault::None &&
+				copied.value == count && native_copy.value == count,
+				"copy retains the original value across a later assignment to its source");
+		}
+		const auto a = Execute(*vm, make, std::array{Scalar{-12}}, host);
+		const auto b = generated::graph_5200_5201(host, -13);
+		Require(a.fault == Fault::None && b.fault == Fault::None && dual(a.value) == -12 && dual(b.value) == -13,
+			"either backend can consume values from the invocation domain");
+		const auto text_vm = Execute(*vm, label, std::array{b.value}, host);
+		const auto text_native = generated::graph_5200_5241(host, a.value);
+		std::string_view text;
+		Require(text_vm.fault == Fault::None && text_native.fault == Fault::None &&
+			text_vm.value == text_native.value && host.strings.Read(text_vm.value, text) && text == "Café",
+			"field reads preserve immutable UTF-8 bytes");
+		const auto d1 = Execute(*vm, default_item, {}, host);
+		const auto d2 = generated::graph_5200_5351(host);
+		std::span<const StructField> left, right;
+		Require(d1.fault == Fault::None && d2.fault == Fault::None &&
+			host.structs.Read(item, d1.value, left) && host.structs.Read(item, d2.value, right) &&
+			std::ranges::equal(left, right) && left.size() == 3 && left[0].id == 2 && left[0].value == 0 &&
+			left[1].id == 10 && left[1].value == 0 && left[2].id == 27 && left[2].value == 123,
+			"defaults preserve numeric zero, empty string, and the lowest enum case in stable field order");
+
+		Scalar malformed;
+		Require(foreign.Access().Create(item, left, malformed), "create a struct in a foreign domain");
+		dual(malformed, Fault::InvalidArguments);
+		Require(host.structs.Create(StructType(5291), left, malformed), "create a different nominal struct");
+		dual(malformed, Fault::InvalidArguments);
+		Require(host.structs.Create(item, left.first(1), malformed), "create a struct with an incomplete layout");
+		dual(malformed, Fault::InvalidArguments);
+		auto fields = std::vector(left.begin(), left.end());
+		fields[2].value = EncodeU64(456);
+		Require(host.structs.Create(item, fields, malformed), "create a struct with an invalid host enum field");
+		dual(malformed, Fault::InvalidArguments);
+		fields[2].value = EncodeU64(UINT64_MAX);
+		Require(foreign_strings.Access().Intern("foreign", fields[1].value) &&
+			host.structs.Create(item, fields, malformed), "create a struct with a foreign string token");
+		dual(malformed, Fault::InvalidArguments);
+		structs.Reset();
+		dual(a.value, Fault::InvalidArguments);
+		Require(Execute(*vm, make, std::array{Scalar{1}}, {.strings = host.strings}).fault == Fault::Runtime &&
+			generated::graph_5200_5201({.strings = host.strings}, 1).fault == Fault::Runtime,
+			"constructing without a host struct domain fails");
+
+		auto invalid = bytecode;
+		for (auto& op : invalid.at(make).code)
+			if (op.opcode == Opcode::MakeStruct)
+				std::swap(op.arguments[0], op.arguments[1]);
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject reordered constructor operands");
+		invalid = bytecode;
+		for (auto& op : invalid.at(read).code)
+			if (op.opcode == Opcode::GetStructField)
+				op.immediate = EncodeU64(10);
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject field reads with the wrong result type");
+		invalid = bytecode;
+		invalid.at(read).struct_layouts.at(item).back().id = 28;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject inconsistent layouts across functions");
+		source.graphs.at(read.graph).nodes.at(5225).metadata.at("field") = "99";
+		Require(!Compile(sources, {}, ir, error) && error.location.node == 5225 &&
+			error.message == "unknown struct field", "reject missing stable field at the source node");
+		source.graphs.at(read.graph).nodes.at(5225).metadata.at("field") = "2";
+		enums.members.emplace(5290, source.members.at(5290));
+		Require(!Compile(sources, {}, ir, error) && error.message.find("duplicate project struct") != std::string::npos,
+			"reject duplicate project struct IDs");
+	}
+
 	void CheckStringOperations(const std::filesystem::path& samples)
 	{
 		const auto source = Load(samples / "ControlFlow" / "Strings.bf");
@@ -1360,6 +1457,7 @@ int main(int argc, char** argv)
 		CheckStrings(samples);
 		CheckStringOperations(samples);
 		CheckEnums(samples);
+		CheckStructs(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

@@ -1,5 +1,6 @@
 #include "DebugSession.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "ScriptWorld.h"
@@ -567,7 +568,7 @@ namespace
 				std::filesystem::remove_all(path, ignored);
 			}
 		} workspace{temporary};
-		for (const auto* name : {"Execution.h", "Scalar.h", "ScriptStrings.h", "SourceId.h", "DebugOperation.h"})
+		for (const auto* name : {"Execution.h", "Scalar.h", "ScriptStrings.h", "ScriptStructs.h", "SourceId.h", "DebugOperation.h"})
 			std::filesystem::copy_file(toolchain.runtime_headers / name, workspace.path / name);
 		std::filesystem::copy_file(toolchain.debug_headers / "PatchABI.h", workspace.path / "PatchABI.h");
 		toolchain.runtime_headers = toolchain.debug_headers = workspace.path;
@@ -962,6 +963,54 @@ namespace
 		check(TargetKind::Native, EncodeU64(UINT64_MAX));
 		const auto updated = session.RunLifecycle(echo, added);
 		Require(updated.fault == Fault::None && updated.value == 456, "updated patch accepts a new case");
+	}
+
+	void CheckStructs(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto enums = Read(samples / "ControlFlow" / "Enums.bf");
+		auto items = Read(samples / "ControlFlow" / "Structs.bf");
+		const Source* assets[]{&enums, &items};
+		constexpr FunctionId ctor{5200, 5201}, caller{5200, 5301}, read{5200, 5241};
+		StringStorage strings;
+		StructStorage structs;
+		const NativeHost host{.strings = strings.Access(), .structs = structs.Access()};
+		const std::array args{Scalar{42}};
+		DebugSession session(toolchain, {});
+		const auto check = [&](TargetKind constructor, TargetKind consumer, std::string_view expected) {
+			Require(session.Target(ctor) == constructor && session.Target(caller) == consumer,
+				"constructor and unaffected consumers use the expected backends");
+			const auto copied = session.RunLifecycle(caller, args, host);
+			Require(copied.fault == Fault::None && copied.value == 42, "struct copies cross the hybrid boundary");
+			const auto item = session.RunLifecycle(ctor, args, host);
+			const auto label = session.RunLifecycle(read, std::array{item.value}, host);
+			std::string_view text;
+			Require(item.fault == Fault::None && label.fault == Fault::None &&
+				host.strings.Read(label.value, text) && text == expected, "updated constructor bytes reach the consumer");
+			return item.value;
+		};
+		Require(session.ManualCompile(assets), "compile structs in Debug");
+		check(TargetKind::Bytecode, TargetKind::Bytecode, "Café");
+		WaitForPatch(session);
+		check(TargetKind::Native, TargetKind::Native, "Café");
+		items.graphs.at(ctor.graph).nodes.at(5205).pins.at(5207).default_value = "New label";
+		Require(session.ManualCompile(assets), "compile a struct body edit");
+		check(TargetKind::Bytecode, TargetKind::Native, "New label");
+		WaitForPatch(session);
+		check(TargetKind::Native, TargetKind::Native, "New label");
+		items.graphs.at(caller.graph).nodes.at(5322).pins.at(5325).default_value = "77";
+		Require(session.ManualCompile(assets), "compile a caller while the constructor remains native");
+		const auto live_value = check(TargetKind::Native, TargetKind::Bytecode, "New label");
+		WaitForPatch(session);
+		structs.Reset();
+		Require(session.RunLifecycle(read, std::array{live_value}, host).fault == Fault::InvalidArguments,
+			"patch rejects a stale struct argument");
+		auto& declaration = items.members.at(5290).metadata;
+		declaration["28"] = declaration.at("27");
+		declaration.erase("27");
+		items.graphs.at(ctor.graph).nodes.at(5205).pins.at(5208).name = "field_28";
+		Require(!session.ManualCompile(assets) && !session.Running() &&
+			session.Diagnostic().message == "struct declarations changed during play",
+			"live reload rejects layout edits and stops the affected session");
 	}
 
 	void CheckEnumFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -1560,6 +1609,7 @@ int main(int argc, char** argv)
 		CheckStrings(samples, toolchain, registry);
 		CheckStringFields(samples, toolchain, registry);
 		CheckEnums(samples, toolchain);
+		CheckStructs(samples, toolchain);
 		CheckEnumFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);

@@ -15,6 +15,8 @@ namespace bitforge::scripting
 		{
 			if (IsEnumType(type))
 				return "Enum_" + std::to_string(EnumTypeId(type));
+			if (IsStructType(type))
+				return "Scalar";
 			switch (type)
 			{
 			case ValueType::Bool: return "bool";
@@ -98,6 +100,55 @@ namespace bitforge::scripting
 					output << "  case " << id << "ULL:\n";
 				output << "    return true;\n  default: return false;\n  }\n}\n";
 			}
+		}
+
+		void WriteType(std::ostream& output, ValueType type)
+		{
+			output << "static_cast<ValueType>(" << static_cast<std::uint64_t>(type) << "ULL)";
+		}
+
+		void WriteStructs(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>* selected = nullptr)
+		{
+			std::map<ValueType, const std::vector<StructField>*> types;
+			for (const auto& [id, fn] : program.functions)
+				if (!selected || selected->contains(id))
+					for (const auto& [type, fields] : fn.struct_layouts)
+						types.try_emplace(type, &fields);
+			for (const auto& [type, fields] : types)
+			{
+				const auto id = StructTypeId(type);
+				output << "static constexpr std::array<StructField," << fields->size() << "> Layout_" << id << "{{\n";
+				for (const auto& field : *fields)
+				{
+					output << "  {" << field.id << "ULL,";
+					WriteType(output, field.type);
+					output << ",EncodeU64(" << DecodeU64(field.value) << "ULL)},\n";
+				}
+				output << "}};\n[[maybe_unused]] static bool IsStruct_" << id
+					<< "(StructAccess structs, [[maybe_unused]] StringAccess strings, Scalar value) noexcept {\n"
+					<< "  std::span<const StructField> fields;\n  if (!structs.Read(";
+				WriteType(output, type);
+				output << ",value,fields) || fields.size() != Layout_" << id << ".size()) return false;\n"
+					<< "  for (std::size_t i = 0; i < fields.size(); ++i) {\n"
+					<< "    if (fields[i].id != Layout_" << id << "[i].id || fields[i].type != Layout_" << id
+					<< "[i].type) return false;\n  }\n";
+				for (std::size_t i = 0; i < fields->size(); ++i)
+				{
+					const auto field_type = (*fields)[i].type;
+					if (IsEnumType(field_type))
+						output << "  if (!IsCase_" << EnumTypeId(field_type) << "(DecodeU64(fields[" << i
+							<< "].value))) return false;\n";
+					else
+						output << "  if (!ValidValue(fields[" << i << "].type,fields[" << i
+							<< "].value,strings)) return false;\n";
+				}
+				output << "  return true;\n}\n";
+			}
+		}
+
+		void CheckStruct(std::ostream& output, ValueType type, std::string_view value)
+		{
+			output << "  if (!IsStruct_" << StructTypeId(type) << "(host.structs,host.strings," << value << ")) ";
 		}
 
 		void WriteConversion(std::ostream& output, ValueType from, ValueType to, Slot input)
@@ -229,6 +280,41 @@ namespace bitforge::scripting
 				output << "  if (!host.strings.ByteLength(r" << step.a << ",r" << step.destination << ")) ";
 				FaultAt(output, "Runtime", step.source);
 				break;
+			case Kind::MakeStruct:
+			{
+				const auto type = fn.registers[step.destination];
+				const auto& fields = fn.struct_layouts.at(type);
+				output << "  { const std::array<StructField," << fields.size() << "> fields{{\n";
+				for (std::size_t i = 0; i < fields.size(); ++i)
+				{
+					const auto& field = fields[i];
+					output << "    {" << field.id << "ULL,";
+					WriteType(output, field.type);
+					output << ',';
+					WritePacked(output, field.type, "r" + std::to_string(step.arguments[i]));
+					output << "},\n";
+				}
+				output << "  }};\n    if (!host.structs.Create(";
+				WriteType(output, type);
+				output << ",fields,r" << step.destination << ")) ";
+				FaultAt(output, "Runtime", step.source);
+				output << "  }\n";
+				break;
+			}
+			case Kind::GetStructField:
+			{
+				const auto type = fn.registers[step.destination];
+				output << "  { Scalar value;\n    if (!host.structs.Get(";
+				WriteType(output, fn.registers[step.a]);
+				output << ",r" << step.a << ',' << step.field << "ULL,";
+				WriteType(output, type);
+				output << ",value)) ";
+				FaultAt(output, "Runtime", step.source);
+				output << "    r" << step.destination << " = ";
+				WriteFromScalar(output, type, "value");
+				output << ";\n  }\n";
+				break;
+			}
 			case Kind::Negate:
 			{
 				const auto type = fn.registers[step.a];
@@ -295,6 +381,11 @@ namespace bitforge::scripting
 						output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(result.value))) ";
 						FaultAt(output, "Runtime", step.source);
 					}
+					if (patch && IsStructType(type))
+					{
+						CheckStruct(output, type, "result.value");
+						FaultAt(output, "Runtime", step.source);
+					}
 					output << "    l" << step.destination << " = ";
 					WriteFromScalar(output, type, "result.value");
 					output << ";\n";
@@ -321,6 +412,8 @@ namespace bitforge::scripting
 					const auto type = fn.locals[step.destination].type;
 					if (IsEnumType(type))
 						output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(value))) ";
+					else if (IsStructType(type))
+						CheckStruct(output, type, "value");
 					else
 						output << "    if (!ValidValue(static_cast<ValueType>("
 							<< static_cast<unsigned>(type) << "),value,host.strings)) ";
@@ -370,6 +463,8 @@ namespace bitforge::scripting
 					output << "  if (!IsCase_" << EnumTypeId(type) << "(static_cast<std::uint64_t>(r" << i << "))) ";
 				else if (type == ValueType::String)
 					output << "  if (!ValidValue(ValueType::String,r" << i << ",host.strings)) ";
+				else if (IsStructType(type))
+					CheckStruct(output, type, "r" + std::to_string(i));
 				else
 					continue;
 				FaultAt(output, "InvalidArguments", fn.blocks.front().end.source);
@@ -384,6 +479,13 @@ namespace bitforge::scripting
 				{
 					output << "{};\n";
 					WriteStringLiteral(output, local.text, 'l', i, fn.blocks.front().end.source);
+				}
+				else if (IsStructType(local.type))
+				{
+					output << "{};\n  if (!host.structs.Create(";
+					WriteType(output, local.type);
+					output << ",Layout_" << StructTypeId(local.type) << ",l" << i << ")) ";
+					FaultAt(output, "Runtime", fn.blocks.front().end.source);
 				}
 				else
 				{
@@ -516,6 +618,8 @@ namespace bitforge::scripting
 			output << "#include <array>\n";
 		output << "namespace bitforge::scripting::generated {\n";
 		WriteEnums(output, program);
+		if (!declarations)
+			WriteStructs(output, program);
 		for (const auto& [id, fn] : program.functions)
 		{
 			Prototype(output, id, fn.signature, declarations);
@@ -532,6 +636,7 @@ namespace bitforge::scripting
 		output << "#include \"PatchABI.h\"\n#include <array>\n"
 			<< "using namespace bitforge::scripting;\n";
 		WriteEnums(output, program, &functions);
+		WriteStructs(output, program, &functions);
 		for (const auto id : functions)
 			Body(output, id, program.functions.at(id), true);
 		output << "static constexpr std::array<PatchFunction," << functions.size() << "> entries{{\n";
@@ -540,7 +645,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v6() noexcept {\n"
+			<< "bitforge_script_patch_v7() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

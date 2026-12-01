@@ -11,6 +11,22 @@ namespace bitforge::scripting
 {
 	enum class ValueType : std::uint64_t { Void, Bool, I32, F32, U32, F64, I64, U64, String };
 	inline constexpr std::uint64_t EnumTypeBit = UINT64_C(1) << 63;
+	inline constexpr std::uint64_t StructTypeBit = UINT64_C(1) << 62;
+
+	constexpr bool IsStructType(ValueType type) noexcept
+	{
+		return (static_cast<std::uint64_t>(type) & (EnumTypeBit | StructTypeBit)) == StructTypeBit;
+	}
+
+	constexpr std::uint64_t StructTypeId(ValueType type) noexcept
+	{
+		return static_cast<std::uint64_t>(type) & ~StructTypeBit;
+	}
+
+	constexpr ValueType StructType(std::uint64_t id) noexcept
+	{
+		return static_cast<ValueType>(StructTypeBit | id);
+	}
 
 	constexpr bool IsEnumType(ValueType type) noexcept
 	{

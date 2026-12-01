@@ -125,3 +125,11 @@ Use `debug` to check compilation failure during play, `hybrid` to check live rep
 `Actor/StringFields.bf` gets the actor’s `message:string` field, appends text, and writes it back. The native demo verifies the UTF-8 class default, writes a saved override containing an embedded NUL, and resumes the event after reopening the scene.
 
 `Actor/EnumFields.bf` uses the state enum from `ControlFlow/Enums.bf`. Its event reads the saved state and changes Idle to Running. The installed native demo saves and reloads the full-width Running case and checks that an unknown saved case fails startup.
+
+`ControlFlow/Structs.bf` declares an `Item` with numeric, string, and enum fields. Its copy example creates an item from a count, copies the value, replaces the original, and reads the old count from the copy.
+
+```sh
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5301 42 42
+```
+
+In the editor, open the project and choose **Make Item** and **Read Item.Count** from the node palette. Connect the typed value between them and return the count. The Linux smoke driver’s `struct-values` mode authors this graph, saves it, and waits for native patch activation before testing the saved source.

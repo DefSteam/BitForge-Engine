@@ -2,6 +2,7 @@
 #include "EngineBinding.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 #include "wiScene.h"
 
 #include <bit>
@@ -220,6 +221,8 @@ int main()
 	const auto string_result = generated::graph_4400_4421({.strings = access});
 	const auto concatenated_length = generated::graph_4400_4521({.strings = access});
 	const auto enum_result = generated::graph_4900_4901({});
+	StructStorage structs;
+	const auto copied = generated::graph_5200_5301({.strings = access, .structs = structs.Access()}, 42);
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -245,6 +248,7 @@ int main()
 		string_result.fault != Fault::None || !access.Read(string_result.value, string_text) ||
 		concatenated_length.fault != Fault::None || concatenated_length.value != 8 ||
 		enum_result.fault != Fault::None || DecodeU64(enum_result.value) != UINT64_MAX ||
+		copied.fault != Fault::None || copied.value != 42 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||

@@ -1,6 +1,7 @@
 #include "Bytecode.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <set>
 
@@ -86,7 +87,8 @@ namespace bitforge::scripting
 
 		bool IsValue(ValueType type)
 		{
-			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type) || IsEnumType(type);
+			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type) || IsEnumType(type) ||
+				IsStructType(type);
 		}
 
 		bool ValidEnumCase(const EnumCases& cases, ValueType type, Scalar value)
@@ -95,9 +97,25 @@ namespace bitforge::scripting
 			return found != cases.end() && std::ranges::binary_search(found->second, DecodeU64(value));
 		}
 
-		bool ValidArgument(const EnumCases& cases, ValueType type, Scalar value, StringAccess strings)
+		bool ValidLeaf(const EnumCases& cases, ValueType type, Scalar value, StringAccess strings)
 		{
 			return IsEnumType(type) ? ValidEnumCase(cases, type, value) : ValidValue(type, value, strings);
+		}
+
+		bool ValidArgument(const BytecodeFunction& fn, ValueType type, Scalar value,
+			StringAccess strings, StructAccess structs)
+		{
+			if (!IsStructType(type))
+				return ValidLeaf(fn.enum_cases, type, value, strings);
+			const auto& layout = fn.struct_layouts.at(type);
+			std::span<const StructField> fields;
+			if (!structs.Read(type, value, fields) || fields.size() != layout.size())
+				return false;
+			for (std::size_t i = 0; i < fields.size(); ++i)
+				if (fields[i].id != layout[i].id || fields[i].type != layout[i].type ||
+					!ValidLeaf(fn.enum_cases, fields[i].type, fields[i].value, strings))
+					return false;
+			return true;
 		}
 
 		bool CheckSignature(const Signature& signature)
@@ -121,6 +139,7 @@ namespace bitforge::scripting
 			const BindingSignatures& bindings;
 			CompileError& error;
 			std::map<ValueType, const std::vector<Id>*> enum_registry;
+			std::map<ValueType, const std::vector<StructField>*> struct_registry;
 		};
 
 		bool Verifier::Function(FunctionId id, const BytecodeFunction& fn)
@@ -148,13 +167,41 @@ namespace bitforge::scripting
 				if (!inserted && *entry->second != cases)
 					return fail("inconsistent bytecode enum declaration");
 			}
-			const auto declared = [&](ValueType type) { return !IsEnumType(type) || fn.enum_cases.contains(type); };
+			for (const auto& [type, fields] : fn.struct_layouts)
+			{
+				if (!IsStructType(type) || StructTypeId(type) == 0 || fields.empty() || fields.size() > MaxStructFields)
+					return fail("invalid bytecode struct declaration");
+				Id previous = 0;
+				for (const auto& field : fields)
+				{
+					if (field.id <= previous || !IsValue(field.type) || IsStructType(field.type) ||
+						!ValidLeaf(fn.enum_cases, field.type, field.value, {}))
+						return fail("invalid bytecode struct field");
+					previous = field.id;
+				}
+				const auto [entry, inserted] = struct_registry.try_emplace(type, &fields);
+				if (!inserted && *entry->second != fields)
+					return fail("inconsistent bytecode struct declaration");
+			}
+			const auto declared = [&](ValueType type) {
+				if (IsEnumType(type))
+					return fn.enum_cases.contains(type);
+				if (IsStructType(type))
+					return fn.struct_layouts.contains(type);
+				return true;
+			};
 			if (!declared(fn.signature.result) || !std::ranges::all_of(fn.registers, declared))
-				return fail("undeclared bytecode enum type");
+				return fail("undeclared bytecode nominal type");
 			for (const auto& local : fn.locals)
-				if (local.type == ValueType::String ? local.initial != 0 || local.text.size() > MaxScriptStringBytes :
-					!local.text.empty() || !ValidArgument(fn.enum_cases, local.type, local.initial, {}))
+			{
+				const bool valid = local.type == ValueType::String ?
+					local.initial == 0 && local.text.size() <= MaxScriptStringBytes :
+					local.text.empty() && (IsStructType(local.type) ?
+						declared(local.type) && local.initial == 0 :
+						ValidLeaf(fn.enum_cases, local.type, local.initial, {}));
+				if (!valid)
 					return fail("invalid bytecode local initializer");
+			}
 
 			std::set<Slot> starts;
 			for (Slot start : fn.blocks)
@@ -252,6 +299,28 @@ namespace bitforge::scripting
 				return read(op.y, ValueType::String) && read(op.z, ValueType::String) && write(op.x, ValueType::String);
 			case Opcode::StringByteLength:
 				return read(op.y, ValueType::String) && write(op.x, ValueType::I32);
+			case Opcode::MakeStruct:
+			{
+				if (op.x >= fn.registers.size())
+					return false;
+				const auto layout = fn.struct_layouts.find(fn.registers[op.x]);
+				if (layout == fn.struct_layouts.end() || layout->second.size() != op.arguments.size())
+					return false;
+				for (std::size_t i = 0; i < op.arguments.size(); ++i)
+					if (!read(op.arguments[i], layout->second[i].type))
+						return false;
+				return write(op.x, layout->first);
+			}
+			case Opcode::GetStructField:
+			{
+				if (op.y >= fn.registers.size())
+					return false;
+				const auto layout = fn.struct_layouts.find(fn.registers[op.y]);
+				if (layout == fn.struct_layouts.end() || !read(op.y, layout->first))
+					return false;
+				const auto field = std::ranges::find(layout->second, DecodeU64(op.immediate), &StructField::id);
+				return field != layout->second.end() && write(op.x, field->type);
+			}
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -333,6 +402,7 @@ namespace bitforge::scripting
 			body.registers = fn.registers;
 			body.locals = fn.locals;
 			body.enum_cases = fn.enum_cases;
+			body.struct_layouts = fn.struct_layouts;
 			Slot address = 0;
 			for (const auto& block : fn.blocks)
 			{
@@ -380,6 +450,14 @@ namespace bitforge::scripting
 					case Instruction::Kind::BoolNot: op.opcode = Opcode::BoolNot; break;
 					case Instruction::Kind::Negate: op.opcode = Opcode::Negate; break;
 					case Instruction::Kind::StringByteLength: op.opcode = Opcode::StringByteLength; break;
+					case Instruction::Kind::MakeStruct:
+						op.opcode = Opcode::MakeStruct;
+						op.arguments = step.arguments;
+						break;
+					case Instruction::Kind::GetStructField:
+						op.opcode = Opcode::GetStructField;
+						op.immediate = EncodeU64(step.field);
+						break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
 					case Instruction::Kind::Widen: op.opcode = Opcode::Widen; break;
 					case Instruction::Kind::Call:
@@ -445,8 +523,8 @@ namespace bitforge::scripting
 		{
 		public:
 			Machine(const VerifiedBytecode* program, FunctionId entry, std::span<const Scalar> arguments, Limits limits,
-				StringAccess strings)
-				: functions(program ? &program->Functions() : nullptr), limits(limits), strings(strings), location{entry, 0, 0}
+				StringAccess strings, StructAccess structs)
+				: functions(program ? &program->Functions() : nullptr), limits(limits), strings(strings), structs(structs), location{entry, 0, 0}
 			{
 				if (!functions)
 				{
@@ -462,7 +540,7 @@ namespace bitforge::scripting
 				const auto& signature = start->second.signature;
 				bool valid = arguments.size() == signature.parameters.size();
 				for (std::size_t i = 0; valid && i < arguments.size(); ++i)
-					valid = ValidArgument(start->second.enum_cases, signature.parameters[i], arguments[i], strings);
+					valid = ValidArgument(start->second, signature.parameters[i], arguments[i], strings, structs);
 				if (!valid)
 				{
 					Finish({Fault::InvalidArguments, 0, location}, 0);
@@ -506,6 +584,8 @@ namespace bitforge::scripting
 					Scalar initial = local.initial;
 					if (local.type == ValueType::String && !strings.Intern(local.text, initial))
 						return Fault::Runtime;
+					if (IsStructType(local.type) && !structs.Create(local.type, fn.struct_layouts.at(local.type), initial))
+						return Fault::Runtime;
 					frame.locals.push_back(initial);
 				}
 				stack.push_back(std::move(frame));
@@ -531,6 +611,7 @@ namespace bitforge::scripting
 			const Bytecode* functions;
 			Limits limits;
 			StringAccess strings;
+			StructAccess structs;
 			SourceLocation location;
 			std::vector<Frame> stack;
 			std::vector<Scalar> call_arguments;
@@ -613,6 +694,22 @@ namespace bitforge::scripting
 					r[op.x] = length;
 					break;
 				}
+				case Opcode::MakeStruct:
+				{
+					const auto type = frame.fn->registers[op.x];
+					const auto& layout = frame.fn->struct_layouts.at(type);
+					std::array<StructField, MaxStructFields> fields;
+					for (std::size_t i = 0; i < layout.size(); ++i)
+						fields[i] = {layout[i].id, layout[i].type, r[op.arguments[i]]};
+					if (!structs.Create(type, {fields.data(), layout.size()}, r[op.x]))
+						return finish({Fault::Runtime, 0, location});
+					break;
+				}
+				case Opcode::GetStructField:
+					if (!structs.Get(frame.fn->registers[op.y], r[op.y], DecodeU64(op.immediate),
+						frame.fn->registers[op.x], r[op.x]))
+						return finish({Fault::Runtime, 0, location});
+					break;
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
 				case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
 				case Opcode::I32Add: success = binary(Binary::Add); break;
@@ -680,8 +777,8 @@ namespace bitforge::scripting
 						if (op.x != NoSlot)
 						{
 							const auto type = frame.fn->locals[op.x].type;
-							if ((type == ValueType::String || IsEnumType(type)) &&
-								!ValidArgument(frame.fn->enum_cases, type, result.value, strings))
+							if ((type == ValueType::String || IsEnumType(type) || IsStructType(type)) &&
+								!ValidArgument(*frame.fn, type, result.value, strings, structs))
 								return finish({Fault::Runtime, 0, location});
 							frame.locals[op.x] = result.value;
 						}
@@ -703,7 +800,7 @@ namespace bitforge::scripting
 						return finish({Fault::Native, 0, location});
 					if (op.x != NoSlot)
 					{
-						if (!ValidArgument(frame.fn->enum_cases, frame.fn->locals[op.x].type, value, strings))
+						if (!ValidArgument(*frame.fn, frame.fn->locals[op.x].type, value, strings, structs))
 							return finish({Fault::Native, 0, location});
 						frame.locals[op.x] = value;
 					}
@@ -736,13 +833,13 @@ namespace bitforge::scripting
 		Machine machine;
 
 		State(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-			std::span<const Scalar> arguments, Limits limits, StringAccess strings)
-			: program(std::move(program)), machine(this->program.get(), entry, arguments, limits, strings) {}
+			std::span<const Scalar> arguments, Limits limits, StringAccess strings, StructAccess structs)
+			: program(std::move(program)), machine(this->program.get(), entry, arguments, limits, strings, structs) {}
 	};
 
 	BytecodeExecution::BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-		std::span<const Scalar> arguments, Limits limits, StringAccess strings)
-		: state(std::make_unique<State>(std::move(program), entry, arguments, limits, strings)) {}
+		std::span<const Scalar> arguments, Limits limits, StringAccess strings, StructAccess structs)
+		: state(std::make_unique<State>(std::move(program), entry, arguments, limits, strings, structs)) {}
 
 	BytecodeExecution::~BytecodeExecution() = default;
 
@@ -771,7 +868,7 @@ namespace bitforge::scripting
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments,
 		NativeHost host, Limits limits, ScriptDispatch dispatch)
 	{
-		Machine machine(&program, entry, arguments, limits, host.strings);
+		Machine machine(&program, entry, arguments, limits, host.strings, host.structs);
 		return machine.Run(host, SIZE_MAX, dispatch, {}).result;
 	}
 }

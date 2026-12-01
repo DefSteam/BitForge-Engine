@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -225,6 +225,11 @@ elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "re
         shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
+elif args.mode == "struct-values":
+    fixture = samples / "Source" / "Answer.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    entry = work / "Structs.bfproj"
+    entry.write_text('bitforge-project 1\nname "Struct authoring smoke"\nsource-root "."\n')
 elif args.mode == "recover-conversion":
     fixture = samples / "ControlFlow" / "Recover.bf"
     layout.write_text("""bitforge-layout 1
@@ -261,6 +266,12 @@ if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "rema
                    "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32", "enum-values": "bool"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
+if args.mode == "struct-values":
+    source = graph.read_text().replace("bitforge-source 2", "bitforge-source 4")
+    declaration = 'member 5290 struct "Item" "" ""\n  meta "2" "Count:i32"\nendmember\n'
+    source = source.replace("graph 101", declaration + "graph 101", 1)
+    parameter = '    pin 107 data-out "count" "i32" ""\n      meta "index" "0"\n    endpin\n'
+    graph.write_text(source.replace('  endnode\n  node 104', parameter + '  endnode\n  node 104', 1))
 if args.mode == "enum-values":
     fixture = graph.read_text().replace("bitforge-source 2", "bitforge-source 3")
     declaration = 'member 4890 enum "State" "" ""\n  meta "123" "Idle"\n  meta "456" "Active"\nendmember\n'
@@ -282,7 +293,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -750,6 +761,28 @@ with log.open("w") as output:
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
+        elif args.mode == "struct-values":
+            for index in (39, 40):
+                click(1090,251)
+                for _ in range(index):
+                    keyboard("Down")
+                keyboard("Return")
+                click(1090,288)
+            capture("struct-nodes.png")
+            for number, (start, finish) in enumerate((
+                ((245,172),(508,158)), ((714,158),(732,158)), ((938,158),(269,172)),
+            ), 1):
+                drag(start,finish)
+                wait_for(lambda: text().count("Wire updated") >= number)
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            assert '"make_struct"' in saved and '"struct_get"\n    meta "field" "2"' in saved
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"100","101","42","42"],check=True)
+            capture("wired-struct.png")
         elif args.mode == "recover-conversion":
             click(334,125)
             click(1222,249)

@@ -8,8 +8,8 @@ namespace bitforge::scripting
 {
 	// This protocol is private to Debug builds. No ownership or C++ container
 	// crosses the module boundary. Calls carry a host-owned snapshot context.
-	inline constexpr std::uint64_t PatchABI = 0x4246534352495006ull;
-	inline constexpr char PatchSymbol[] = "bitforge_script_patch_v6";
+	inline constexpr std::uint64_t PatchABI = 0x4246534352495007ull;
+	inline constexpr char PatchSymbol[] = "bitforge_script_patch_v7";
 
 	struct PatchHost
 	{
@@ -18,6 +18,7 @@ namespace bitforge::scripting
 		bool (*native)(void*, BindingId, const Scalar*, std::size_t, Scalar*) noexcept = nullptr;
 		DebugOperationHooks operations;
 		StringAccess strings{};
+		StructAccess structs{};
 	};
 
 	using PatchEntry = RunResult (*)(PatchHost, const Scalar*, std::size_t) noexcept;

@@ -9,6 +9,7 @@
 #include "GraphSearch.h"
 #include "Project.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 #include "wiScene.h"
 
 #include <algorithm>
@@ -364,6 +365,9 @@ namespace
 			return Report(path, {0, "test target is not a compiled function graph"});
 
 		const auto& signature = function->second.signature;
+		if (IsStructType(signature.result) || std::ranges::any_of(signature.parameters, IsStructType))
+			return Report(path, {0, "test requires a function with scalar, enum, or string inputs and result"});
+		StructStorage structs;
 		StringStorage strings;
 		const auto access = strings.Access();
 		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
@@ -428,6 +432,7 @@ namespace
 		ActorBinding native_host{objects, actor, registry};
 		auto host = native_host.Host();
 		host.strings = access;
+		host.structs = structs.Access();
 		const auto result = Execute(*verified, entry, arguments, host);
 		if (result.fault != Fault::None)
 			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +

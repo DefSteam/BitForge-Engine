@@ -1,5 +1,6 @@
 #include "ScriptWorld.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 
 #include "EngineBinding.h"
 #include "wiScene.h"
@@ -193,7 +194,8 @@ namespace bitforge::scripting
 			return false;
 		}
 		StringStorage strings;
-		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access()};
+		StructStorage structs;
+		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access()};
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;
