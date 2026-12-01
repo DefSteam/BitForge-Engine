@@ -60,12 +60,12 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32, U32 };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64 };
 		struct Variable
 		{
 			uint64_t id = 0;
 			VariableType type = VariableType::I32;
-			uint64_t value = 0; // canonical bool or the low 32 bits of i32/f32 payloads
+			uint64_t value = 0; // canonical bool, low 32 bits for narrow types, or all 64 bits for f64
 		};
 		wi::vector<Variable> variables;
 

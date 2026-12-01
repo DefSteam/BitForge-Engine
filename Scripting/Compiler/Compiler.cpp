@@ -40,13 +40,21 @@ namespace bitforge::scripting
 			return ValueType::Bool;
 		if (type == "f32")
 			return ValueType::F32;
+		if (type == "f64")
+			return ValueType::F64;
 		return std::nullopt;
 	}
 
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value)
 	{
 		if (type == ValueType::I32)
-			return ParseInteger(text, value);
+		{
+			std::int32_t parsed;
+			if (!ParseInteger(text, parsed))
+				return false;
+			value = parsed;
+			return true;
+		}
 		if (type == ValueType::U32)
 		{
 			std::uint32_t parsed;
@@ -55,17 +63,20 @@ namespace bitforge::scripting
 			value = EncodeU32(parsed);
 			return true;
 		}
-		if (type == ValueType::F32)
+		if (type == ValueType::F32 || type == ValueType::F64)
 		{
 			if (text.empty())
 				return false;
-			float parsed = 0;
 			const auto end = text.data() + text.size();
-			const auto result = std::from_chars(text.data(), end, parsed, std::chars_format::general);
-			if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed))
-				return false;
-			value = EncodeF32(parsed);
-			return true;
+			const auto read = [&]<typename Float>(Scalar (*encode)(Float) noexcept) {
+				Float parsed;
+				const auto result = std::from_chars(text.data(), end, parsed, std::chars_format::general);
+				if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed))
+					return false;
+				value = encode(parsed);
+				return true;
+			};
+			return type == ValueType::F32 ? read(EncodeF32) : read(EncodeF64);
 		}
 		if (type != ValueType::Bool || (text != "true" && text != "false"))
 			return false;
@@ -82,6 +93,7 @@ namespace bitforge::scripting
 		case ValueType::Bool: return "bool";
 		case ValueType::Void: return "void";
 		case ValueType::F32: return "f32";
+		case ValueType::F64: return "f64";
 		}
 		return "?";
 	}
@@ -104,7 +116,7 @@ namespace bitforge::scripting
 
 		void WriteValue(std::ostream& output, ValueType type, Scalar value)
 		{
-			if (type != ValueType::F32)
+			if (type != ValueType::F32 && type != ValueType::F64)
 			{
 				if (type == ValueType::U32)
 					output << DecodeU32(value);
@@ -113,8 +125,10 @@ namespace bitforge::scripting
 				return;
 			}
 			char text[64];
-			const auto result = std::to_chars(text, text + sizeof(text), DecodeF32(value),
-				std::chars_format::general, std::numeric_limits<float>::max_digits10);
+			const auto result = type == ValueType::F64 ?
+				std::to_chars(text, text + sizeof(text), DecodeF64(value), std::chars_format::general) :
+				std::to_chars(text, text + sizeof(text), DecodeF32(value),
+					std::chars_format::general, std::numeric_limits<float>::max_digits10);
 			if (result.ec == std::errc{})
 				output.write(text, result.ptr - text);
 		}
@@ -501,7 +515,7 @@ namespace bitforge::scripting
 						!IsNumeric(left.type) ||
 						right.type != left.type ||
 						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
-						return Fail("binary node requires matching i32, u32 or f32 inputs and a compatible output", id);
+						return Fail("binary node requires matching numeric inputs and a compatible output", id);
 					if (!read_input(left) || !read_input(right))
 						return false;
 				}
@@ -626,15 +640,18 @@ namespace bitforge::scripting
 					Scalar folded = 0;
 					bool valid = true;
 					const auto type = output.registers[step.a];
-					if (type == ValueType::F32)
+					if (type == ValueType::F32 || type == ValueType::F64)
 					{
-						const float a = DecodeF32(*left);
-						const float b = DecodeF32(*right);
+						const double a = type == ValueType::F64 ? DecodeF64(*left) : DecodeF32(*left);
+						const double b = type == ValueType::F64 ? DecodeF64(*right) : DecodeF32(*right);
 						switch (step.binary)
 						{
 						case Binary::Equal: folded = a == b; break;
 						case Binary::Less: folded = a < b; break;
-						default: valid = FloatArithmetic(step.binary, *left, *right, folded); break;
+						default:
+							valid = type == ValueType::F64 ? DoubleArithmetic(step.binary, *left, *right, folded) :
+								FloatArithmetic(step.binary, *left, *right, folded);
+							break;
 						}
 					}
 					else if (type == ValueType::U32)

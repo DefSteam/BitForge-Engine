@@ -74,6 +74,12 @@ if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 1005")
     message(FATAL_ERROR "explicit conversion did not report its range fault: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1700 1780 2.0000000000000004 1.0000000000000002
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1700/1780 returned 2\\.0000000000000004")
+    message(FATAL_ERROR "binary64 CLI test lost precision: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

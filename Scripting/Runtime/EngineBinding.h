@@ -15,9 +15,20 @@ namespace bitforge::scripting
 		case ValueType::Bool: return Stored::Bool;
 		case ValueType::I32: return Stored::I32;
 		case ValueType::F32: return Stored::F32;
+		case ValueType::F64: return Stored::F64;
 		case ValueType::U32: return Stored::U32;
 		default: return std::nullopt;
 		}
+	}
+
+	inline Scalar FromStoredScriptValue(ValueType type, std::uint64_t payload) noexcept
+	{
+		return type == ValueType::F64 ? std::bit_cast<Scalar>(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
+	}
+
+	inline std::uint64_t ToStoredScriptValue(ValueType type, Scalar value) noexcept
+	{
+		return type == ValueType::F64 ? std::bit_cast<std::uint64_t>(value) : DecodeU32(value);
 	}
 
 	// Registered gameplay callbacks and reflected properties use the owner's
@@ -53,6 +64,7 @@ namespace bitforge::scripting
 					case wi::gameplay::ActorScriptComponent::VariableType::Bool: type = ValueType::Bool; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::I32: type = ValueType::I32; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F32: type = ValueType::F32; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::F64: type = ValueType::F64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
 					default: return false;
 					}
@@ -61,16 +73,14 @@ namespace bitforge::scripting
 						uint64_t payload = 0;
 						if (!arguments.empty() || !binding.script_instance->ReadVariable(variable.id, variable.type, payload))
 							return false;
-						result = type == ValueType::Bool ? static_cast<Scalar>(payload) :
-							std::bit_cast<Scalar>(static_cast<uint32_t>(payload));
+						result = FromStoredScriptValue(type, payload);
 						return true;
 					}
 					if (id.member == ScriptVariableWriteBindingMemberId(variable.id, type))
 					{
-						if (arguments.size() != 1 || (type == ValueType::Bool && arguments.front() != 0 && arguments.front() != 1))
+						if (arguments.size() != 1 || !ValidScalar(type, arguments.front()))
 							return false;
-						const uint64_t payload = type == ValueType::Bool ? static_cast<uint64_t>(arguments.front()) :
-							static_cast<uint64_t>(std::bit_cast<uint32_t>(arguments.front()));
+						const auto payload = ToStoredScriptValue(type, arguments.front());
 						return binding.script_instance->WriteVariable(variable.id, variable.type, payload);
 					}
 				}
@@ -91,7 +101,8 @@ namespace bitforge::scripting
 				}
 				if (id.member == PropertyWriteBindingMemberId(property.id))
 				{
-					return arguments.size() == 1 && binding.runtime.WriteFloat(binding.actor, id.type,
+					return arguments.size() == 1 && ValidScalar(ValueType::F32, arguments.front()) &&
+						binding.runtime.WriteFloat(binding.actor, id.type,
 						property.id, DecodeF32(arguments.front()));
 				}
 			}

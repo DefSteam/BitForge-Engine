@@ -114,7 +114,7 @@ namespace bitforge::scripting
 	struct RunResult
 	{
 		Fault fault = Fault::None;
-		Scalar value = 0; // i32, canonical bool 0/1, or a packed u32/f32 value.
+		Scalar value = 0; // i32, canonical bool 0/1, or a packed u32/f32/f64 value.
 		SourceLocation location;
 	};
 

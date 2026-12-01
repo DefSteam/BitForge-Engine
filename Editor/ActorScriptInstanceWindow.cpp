@@ -3,6 +3,7 @@
 
 #include <bit>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 
 using namespace wi::scene;
@@ -69,6 +70,10 @@ void ActorScriptInstanceWindow::RefreshValues()
 				case wi::gameplay::ActorScriptComponent::VariableType::F32:
 					text << "f32 = " << std::setprecision(7) <<
 						std::bit_cast<float>(static_cast<uint32_t>(variable.value));
+					break;
+				case wi::gameplay::ActorScriptComponent::VariableType::F64:
+					text << "f64 = " << std::setprecision(std::numeric_limits<double>::max_digits10) <<
+						std::bit_cast<double>(variable.value);
 					break;
 				default:
 					text << "unknown type";

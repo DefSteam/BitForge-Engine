@@ -911,6 +911,45 @@ namespace
 			persisted == 4294967295u, "unsigned member access preserves all 32 bits");
 	}
 
+	void CheckDoubleDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		const auto values = Read(samples / "Double" / "Values.bf");
+		const auto counter = Read(samples / "Double" / "Counter.bf");
+		const Source* input[]{&values, &counter};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(input), "compile binary64 Debug graphs");
+		constexpr FunctionId id{1700, 1780};
+		const std::array arguments{EncodeF64(1.0000000000000002)};
+		const auto check = [&](TargetKind target) {
+			const auto result = session.RunLifecycle(id, arguments, {});
+			Require(session.Target(id) == target && result.fault == Fault::None &&
+				result.value == EncodeF64(2.0000000000000004), "Debug call preserves the binary64 payload");
+		};
+		check(TargetKind::Bytecode);
+		WaitForPatch(session);
+		check(TargetKind::Native);
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Binary64 actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create binary64 actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = 1800;
+		attachment.update = 1801;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "initialize the binary64 field");
+		const auto condition = ParseBreakpointCondition("local0:f64=-0");
+		Require(condition && condition->type == ValueType::F64, "parse signed zero in a binary64 condition");
+		session.SetBreakpoint({1800, 1801}, 1807, true, condition);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "numeric floating equality matches signed zero");
+		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) && session.Paused(), "step over binary64 member read");
+		const auto watch = session.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 0}});
+		Require(watch && watch->type == ValueType::F64 && watch->value == arguments.front(),
+			"watch preserves the least-significant bits");
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "continue binary64 actor update");
+	}
+
 	void CheckScalarConversions(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -920,8 +959,8 @@ namespace
 		struct Conversion
 		{
 			Type source, destination;
-			uint32_t input;
-			uint32_t expected;
+			uint64_t input;
+			uint64_t expected;
 			bool accepted;
 		};
 		const Conversion cases[]{
@@ -947,13 +986,20 @@ namespace
 			{Type::F32, Type::U32, bits(4294967040.0f), 4294967040u, true},
 			{Type::F32, Type::U32, bits(4294967296.0f), 0, false},
 			{Type::F32, Type::U32, bits(-0.0f), 0, false},
+			{Type::F32, Type::F64, bits(-0.0f), std::bit_cast<uint64_t>(-0.0), true},
+			{Type::F64, Type::F32, std::bit_cast<uint64_t>(-0.0), bits(-0.0f), true},
+			{Type::F64, Type::F32, std::bit_cast<uint64_t>(1.0000000000000002), 0, false},
+			{Type::U32, Type::F64, 4294967295u, std::bit_cast<uint64_t>(4294967295.0), true},
+			{Type::F64, Type::U32, std::bit_cast<uint64_t>(4294967295.0), 4294967295u, true},
+			{Type::F64, Type::I32, std::bit_cast<uint64_t>(-0.0), 0, false},
 		};
 		for (const auto& example : cases)
 		{
 			const auto name = [](Type type) {
-				return type == Type::I32 ? "i32" : type == Type::U32 ? "u32" : "f32";
+				return type == Type::I32 ? "i32" : type == Type::U32 ? "u32" : type == Type::F64 ? "f64" : "f32";
 			};
-			const auto safe = example.source == Type::F32 ? bits(5.0f) : 5u;
+			const uint64_t safe = example.source == Type::F64 ? std::bit_cast<uint64_t>(5.0) :
+				example.source == Type::F32 ? bits(5.0f) : 5u;
 			auto source = Read(samples / "Actor" / "Boost.bf");
 			source.members.emplace(member, Member{MemberKind::Variable, "value",
 				name(example.source), "0", {}});
@@ -1206,6 +1252,7 @@ int main(int argc, char** argv)
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
+		CheckDoubleDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);
 		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);

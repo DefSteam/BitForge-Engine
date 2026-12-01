@@ -14,7 +14,8 @@ namespace bitforge::scripting
 		Call, Native, Jump, Branch, Return,
 		F32Constant, F32Add, F32Subtract, F32Multiply, F32Divide, F32Equal, F32Less,
 		U32Constant, U32Add, U32Subtract, U32Multiply, U32Divide, U32Equal, U32Less,
-		Convert
+		Convert,
+		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide, F64Equal, F64Less
 	};
 
 	struct BytecodeOp

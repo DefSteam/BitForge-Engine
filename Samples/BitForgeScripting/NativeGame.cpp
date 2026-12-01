@@ -10,27 +10,27 @@
 
 namespace
 {
-	bool CheckUnsignedActor(const wi::gameplay::TypeRegistry& registry)
+	bool CheckActorField(const wi::gameplay::TypeRegistry& registry, bitforge::scripting::FunctionId event,
+		bitforge::scripting::Id field, wi::gameplay::ActorScriptComponent::VariableType type,
+		uint64_t default_value, uint64_t override_value)
 	{
 		using namespace bitforge::scripting;
 		using namespace wi::gameplay;
-		constexpr auto maximum = std::numeric_limits<uint32_t>::max();
-		constexpr auto override_value = uint32_t{1} << 31;
 		wi::scene::Scene source;
 		ObjectRuntime setup(source, registry);
-		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Unsigned counter"));
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Scalar counter"));
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		auto& script = source.actor_scripts.Create(entity);
-		script.asset = 900;
-		script.start = script.update = 901;
+		script.asset = event.asset;
+		script.start = script.update = event.graph;
 		ScriptWorld original(source, registry);
 		uint64_t stored = 0;
 		if (!original.Start(generated::ActorLifecycle()) || !original.Update(0) ||
-			!script.ReadVariable(950, ActorScriptComponent::VariableType::U32, stored) || stored != maximum)
+			!script.ReadVariable(field, type, stored) || stored != default_value)
 			return false;
 		original.Stop();
-		if (!script.WriteVariable(950, ActorScriptComponent::VariableType::U32, override_value))
+		if (!script.WriteVariable(field, type, override_value))
 			return false;
 
 		wi::Archive archive;
@@ -42,7 +42,7 @@ namespace
 		ScriptWorld restored(round_trip, registry);
 		return restored.Start(generated::ActorLifecycle()) && restored.Update(0) &&
 			round_trip.actor_scripts.GetCount() == 1 &&
-			round_trip.actor_scripts[0].ReadVariable(950, ActorScriptComponent::VariableType::U32, stored) &&
+			round_trip.actor_scripts[0].ReadVariable(field, type, stored) &&
 			stored == override_value;
 	}
 }
@@ -128,6 +128,8 @@ int main()
 	const auto unsigned_call = generated::graph_700_840({}, 4294967294u, 1u);
 	const auto converted = generated::graph_1000_1101({}, 1.75f);
 	const auto default_args = generated::graph_1300_1341({});
+	const auto double_call = generated::graph_1700_1780({}, 1.0000000000000002);
+	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
 		factorial.fault != Fault::None || factorial.value != 3628800 ||
@@ -139,7 +141,10 @@ int main()
 		unsigned_call.fault != Fault::None || DecodeU32(unsigned_call.value) != 4294967295u ||
 		converted.fault != Fault::None || DecodeU32(converted.value) != 1u ||
 		default_args.fault != Fault::None || DecodeU32(default_args.value) != 42u ||
-		!CheckUnsignedActor(registry) ||
+		double_call.fault != Fault::None || DecodeF64(double_call.value) != 2.0000000000000004 ||
+		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
+		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
+			std::bit_cast<uint64_t>(-0.0)) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||

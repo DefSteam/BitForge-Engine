@@ -17,8 +17,9 @@ namespace bitforge::scripting
 			{
 			case ValueType::Bool: return "bool";
 			case ValueType::F32: return "float";
+			case ValueType::F64: return "double";
 			case ValueType::U32: return "std::uint32_t";
-			default: return "Scalar";
+			default: return "std::int32_t";
 			}
 		}
 
@@ -26,6 +27,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "EncodeF32(" << expression << ')';
+			else if (type == ValueType::F64)
+				output << "EncodeF64(" << expression << ')';
 			else if (type == ValueType::U32)
 				output << "EncodeU32(" << expression << ')';
 			else
@@ -36,6 +39,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "DecodeF32(" << expression << ')';
+			else if (type == ValueType::F64)
+				output << "DecodeF64(" << expression << ')';
 			else if (type == ValueType::U32)
 				output << "DecodeU32(" << expression << ')';
 			else if (type == ValueType::Bool)
@@ -48,6 +53,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "DecodeF32(static_cast<Scalar>(" << value << "))";
+			else if (type == ValueType::F64)
+				output << "DecodeF64(std::bit_cast<Scalar>(std::uint64_t{" << std::bit_cast<std::uint64_t>(value) << "ULL}))";
 			else if (type == ValueType::U32)
 				output << DecodeU32(value) << 'u';
 			else
@@ -106,7 +113,7 @@ namespace bitforge::scripting
 				else
 				{
 					const auto type = fn.registers[step.a];
-					const char* function = type == ValueType::F32 ? "FloatArithmetic" :
+					const char* function = type == ValueType::F32 || type == ValueType::F64 ? "FloatArithmetic" :
 						type == ValueType::U32 ? "UnsignedArithmetic" : "IntegerArithmetic";
 					output << "  if (!" << function << "(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
 						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";
@@ -171,11 +178,9 @@ namespace bitforge::scripting
 				FaultAt(output, "Native", step.source);
 				if (step.destination != NoSlot)
 				{
-					if (fn.locals[step.destination].type == ValueType::Bool)
-					{
-						output << "    if (value != 0 && value != 1) ";
-						FaultAt(output, "Native", step.source);
-					}
+					output << "    if (!ValidScalar(static_cast<ValueType>("
+						<< static_cast<unsigned>(fn.locals[step.destination].type) << "),value)) ";
+					FaultAt(output, "Native", step.source);
 					output << "    l" << step.destination << " = ";
 					WriteFromScalar(output, fn.locals[step.destination].type, "value");
 					output << ";\n";
@@ -296,10 +301,9 @@ namespace bitforge::scripting
 				output << "defaults.initialize != nullptr";
 				for (const auto& variable : variables)
 				{
-					const char* type = variable.type == ValueType::Bool ? "Bool" :
-						variable.type == ValueType::I32 ? "I32" : variable.type == ValueType::U32 ? "U32" : "F32";
 					output << "\n      && defaults.initialize(defaults.context," << variable.member << "ULL,"
-						<< "ValueType::" << type << ",static_cast<Scalar>(" << variable.initial << "))";
+						<< "static_cast<ValueType>(" << static_cast<unsigned>(variable.type) << "),"
+						<< "std::bit_cast<Scalar>(std::uint64_t{" << std::bit_cast<std::uint64_t>(variable.initial) << "ULL}))";
 				}
 				output << ";\n";
 			}
@@ -339,7 +343,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v3() noexcept {\n"
+			<< "bitforge_script_patch_v4() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

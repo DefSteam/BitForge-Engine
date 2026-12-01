@@ -30,6 +30,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <ranges>
 #include <sstream>
@@ -61,9 +62,9 @@ namespace bitforge::editor
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
-			"convert to i32", "convert to u32", "convert to f32"
+			"convert to i32", "convert to u32", "convert to f32", "convert to f64"
 		};
-		constexpr std::array numeric_types{"i32", "u32", "f32"};
+		constexpr std::array numeric_types{"i32", "u32", "f32", "f64"};
 
 		void Require(bool valid)
 		{
@@ -2023,6 +2024,8 @@ namespace bitforge::editor
 				output << (value ? "true" : "false");
 			else if (type == ValueType::F32)
 				output << DecodeF32(value);
+			else if (type == ValueType::F64)
+				output << std::setprecision(std::numeric_limits<double>::max_digits10) << DecodeF64(value);
 			else if (type == ValueType::U32)
 				output << DecodeU32(value);
 			else
@@ -2332,6 +2335,10 @@ namespace bitforge::editor
 						actor_text << "f32 = " << std::setprecision(7) <<
 							std::bit_cast<float>(static_cast<uint32_t>(variable.value));
 						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::F64:
+						actor_text << "f64 = " << std::setprecision(std::numeric_limits<double>::max_digits10) <<
+							std::bit_cast<double>(variable.value);
+						break;
 					default:
 						actor_text << "unknown type";
 						break;
@@ -2604,7 +2611,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value with i32, u32, bool or f32.");
+						Status("Use name:type=value with i32, u32, bool, f32 or f64.");
 						break;
 					}
 					if (selected_member != 0)

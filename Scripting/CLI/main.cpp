@@ -364,18 +364,33 @@ namespace
 
 		const auto& signature = function->second.signature;
 		const auto parse = [](ValueType type, std::string_view text, Scalar& value) {
-			return type == ValueType::U32 ? ParseScalarLiteral(type, text, value) : ParseInteger(text, value);
+			if (type == ValueType::U32 || type == ValueType::F64)
+				return ParseScalarLiteral(type, text, value);
+			std::int32_t narrow;
+			if (!ParseInteger(text, narrow))
+				return false;
+			value = narrow;
+			return true;
 		};
 		if (argument_text.size() != signature.parameters.size())
 			return Report(path, {0, "test arguments must match the function's parameter count"});
 		std::vector<Scalar> arguments(argument_text.size());
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
-				return Report(path, {0, "invalid 32-bit integer argument at slot " + std::to_string(i)});
+				return Report(path, {0, std::string(signature.parameters[i] == ValueType::F64 ?
+					"invalid f64 argument at slot " : "invalid 32-bit integer argument at slot ") + std::to_string(i)});
 		Scalar expected;
 		if (!parse(signature.result, expected_text, expected))
-			return Report(path, {0, "invalid expected 32-bit integer result"});
+			return Report(path, {0, signature.result == ValueType::F64 ?
+				"invalid expected f64 result" : "invalid expected 32-bit integer result"});
 		const auto format = [&](Scalar value) {
+			if (signature.result == ValueType::F64)
+			{
+				char buffer[64];
+				const auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), DecodeF64(value),
+					std::chars_format::general);
+				return std::string(buffer, formatted.ptr);
+			}
 			return signature.result == ValueType::U32 ? std::to_string(DecodeU32(value)) : std::to_string(value);
 		};
 
@@ -476,7 +491,7 @@ namespace
 			"       bitforge validate <asset.bf> [layout.bflayout]\n"
 			"       bitforge validate <project.bfproj>\n"
 			"       bitforge compile <asset.bf|project.bfproj> <output-directory>\n"
-			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-integer> [argument-integer ...]\n"
+			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-scalar> [argument-scalar ...]\n"
 			"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
 			"       bitforge ir <asset.bf|project.bfproj>\n"
 			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"

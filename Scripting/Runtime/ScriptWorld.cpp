@@ -3,7 +3,6 @@
 #include "EngineBinding.h"
 #include "wiScene.h"
 
-#include <bit>
 #include <utility>
 #include <vector>
 
@@ -15,10 +14,9 @@ namespace bitforge::scripting
 		if (component == nullptr)
 			return false;
 		const auto component_type = StoredScriptType(type);
-		if (!component_type)
+		if (!component_type || !ValidScalar(type, value))
 			return false;
-		const uint64_t payload = type == ValueType::Bool ? static_cast<uint64_t>(value) :
-			static_cast<uint64_t>(std::bit_cast<uint32_t>(value));
+		const auto payload = ToStoredScriptValue(type, value);
 		return component->InitializeVariable(member, *component_type, payload);
 	}
 

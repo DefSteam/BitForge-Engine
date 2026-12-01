@@ -31,13 +31,13 @@ namespace bitforge::scripting
 			uint64_t payload = 0;
 			Scalar converted;
 			if (!component.ReadVariable(member, *from, payload) ||
-				!ConvertNumeric(source, destination, EncodeU32(static_cast<uint32_t>(payload)), converted,
+				!ConvertNumeric(source, destination, FromStoredScriptValue(source, payload), converted,
 					NumericConversion::Exact))
 				return false;
 			const auto field = std::lower_bound(component.variables.begin(), component.variables.end(), member,
 				[](const auto& variable, Id key) { return variable.id < key; });
 			field->type = *to;
-			field->value = DecodeU32(converted);
+			field->value = ToStoredScriptValue(destination, converted);
 			return true;
 		}
 
@@ -311,7 +311,7 @@ namespace bitforge::scripting
 				if (parameters.size() != count)
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
-					if (parameters[i] == ValueType::Bool && args[i] != 0 && args[i] != 1)
+					if (!ValidScalar(parameters[i], args[i]))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;
@@ -439,8 +439,11 @@ namespace bitforge::scripting
 				const auto observed = ReadDebugSlot(frame, condition.slot);
 				if (!observed || observed->type != condition.type)
 					return false;
-				return observed->type == ValueType::F32 ?
-					DecodeF32(observed->value) == DecodeF32(condition.equals) : observed->value == condition.equals;
+				if (observed->type == ValueType::F32)
+					return DecodeF32(observed->value) == DecodeF32(condition.equals);
+				if (observed->type == ValueType::F64)
+					return DecodeF64(observed->value) == DecodeF64(condition.equals);
+				return observed->value == condition.equals;
 			}
 		};
 

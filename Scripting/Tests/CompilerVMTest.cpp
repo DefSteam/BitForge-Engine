@@ -146,7 +146,7 @@ namespace
 
 		Scalar result = 20;
 		Require(!IntegerArithmetic(Binary::Divide, 2, 0, result) && result == 20, "division by zero");
-		Require(!IntegerArithmetic(Binary::Divide, std::numeric_limits<Scalar>::min(), -1, result),
+		Require(!IntegerArithmetic(Binary::Divide, std::numeric_limits<std::int32_t>::min(), -1, result),
 			"minimum integer divided by negative one");
 		Require(IntegerArithmetic(Binary::Divide, -7, 2, result) && result == -3, "division rounds toward zero");
 	}
@@ -395,6 +395,64 @@ namespace
 		}
 	}
 
+	void CheckDouble(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "Double" / "Values.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile binary64 sample");
+		const auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify binary64 bytecode");
+		const auto compare = [](RunResult vm, RunResult native, Scalar expected) {
+			Require(vm.fault == Fault::None && native.fault == Fault::None &&
+				vm.value == expected && native.value == expected, "binary64 backend results differ");
+		};
+		compare(Execute(*verified, {1700, 1701}), generated::graph_1700_1701({}), EncodeF64(-0.0));
+		const double precise = 1.0000000000000002;
+		const std::array unary{EncodeF64(precise)};
+		compare(Execute(*verified, {1700, 1780}, unary), generated::graph_1700_1780({}, precise), EncodeF64(2 * precise));
+		const std::array ordered{EncodeF64(1), EncodeF64(precise)};
+		compare(Execute(*verified, {1700, 1720}, ordered), generated::graph_1700_1720({}, 1, precise), 1);
+		compare(Execute(*verified, {1700, 1941}, ordered), generated::graph_1700_1941({}, 1, precise),
+			EncodeF64(-std::numeric_limits<double>::epsilon()));
+		const std::array signed_zero{EncodeF64(-0.0), EncodeF64(0.0)};
+		compare(Execute(*verified, {1700, 1961}, signed_zero), generated::graph_1700_1961({}, -0.0, 0.0), 1);
+		const std::array divide{EncodeF64(1), EncodeF64(-0.0)};
+		compare(Execute(*verified, {1700, 1760}, divide), generated::graph_1700_1760({}, 1, -0.0),
+			EncodeF64(-std::numeric_limits<double>::infinity()));
+		const auto nan = std::numeric_limits<double>::quiet_NaN();
+		const std::array unordered{EncodeF64(nan), EncodeF64(precise)};
+		compare(Execute(*verified, {1700, 1720}, unordered), generated::graph_1700_1720({}, nan, precise), 0);
+		compare(Execute(*verified, {1700, 1901}, unary), generated::graph_1700_1901({}, precise), EncodeF32(1));
+		const std::array negative_zero{EncodeF32(-0.0f)};
+		compare(Execute(*verified, {1700, 1921}, negative_zero), generated::graph_1700_1921({}, -0.0f), EncodeF64(-0.0));
+		for (const auto invalid : {std::numeric_limits<double>::max(), nan})
+		{
+			const std::array arguments{EncodeF64(invalid)};
+			const auto vm = Execute(*verified, {1700, 1901}, arguments);
+			const auto native = generated::graph_1700_1901({}, invalid);
+			Require(vm.fault == Fault::Arithmetic && vm.fault == native.fault && vm.location == native.location,
+				"out-of-range or unordered conversions fault at the same source");
+		}
+		std::mt19937_64 random(0x4d91a3);
+		for (int i = 0; i < 100; ++i)
+		{
+			const double sample = std::bit_cast<double>((random() & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
+			const std::array arguments{EncodeF64(sample)};
+			compare(Execute(*verified, {1700, 1780}, arguments), generated::graph_1700_1780({}, sample),
+				EncodeF64(sample * 2));
+		}
+		auto malformed = encoded;
+		for (auto& op : malformed.at({1700, 1701}).code)
+			if (op.opcode == Opcode::F64Constant)
+				op.opcode = Opcode::F32Constant;
+		Require(!VerifiedBytecode::Verify(std::move(malformed), {}, error), "reject a narrow opcode for a wide value");
+		source.graphs.at(1701).nodes.at(1704).pins.at(1707).default_value = "1e309";
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1707, "reject an out-of-range f64 literal");
+	}
+
 	void CheckNumericConversions(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "Unsigned" / "Conversions.bf");
@@ -418,8 +476,8 @@ namespace
 			if (fault != Fault::None)
 				Require(vm.location == SourceLocation{{1000, graph}, graph + 4, graph + 6}, "conversion fault source");
 		};
-		const auto max_i = std::numeric_limits<Scalar>::max();
-		const auto min_i = std::numeric_limits<Scalar>::min();
+		const auto max_i = std::numeric_limits<std::int32_t>::max();
+		const auto min_i = std::numeric_limits<std::int32_t>::min();
 		const auto max_u = std::numeric_limits<std::uint32_t>::max();
 		check(1001, max_i, generated::graph_1000_1001({}, max_i), EncodeU32(max_i));
 		check(1001, -1, generated::graph_1000_1001({}, -1), 0, Fault::Arithmetic);
@@ -630,6 +688,7 @@ int main(int argc, char** argv)
 		CheckResumableExecution(samples);
 		CheckFloatingPoint(samples);
 		CheckUnsigned(samples);
+		CheckDouble(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();
