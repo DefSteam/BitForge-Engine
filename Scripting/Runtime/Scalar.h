@@ -10,7 +10,7 @@
 namespace bitforge::scripting
 {
 	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64 };
-	enum class Binary : std::uint8_t { Add, Subtract, Multiply, Divide, Equal, Less };
+	enum class Binary : std::uint8_t { Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight };
 	using Scalar = std::int64_t;
 
 	static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559,
@@ -38,6 +38,61 @@ namespace bitforge::scripting
 	constexpr bool IsNumeric(ValueType type) noexcept
 	{
 		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::F32 || IsWideScalar(type);
+	}
+
+	constexpr bool IsInteger(ValueType type) noexcept
+	{
+		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::I64 || type == ValueType::U64;
+	}
+
+	constexpr bool IsShift(Binary op) noexcept
+	{
+		return op == Binary::ShiftLeft || op == Binary::ShiftRight;
+	}
+
+	constexpr bool IsBitwise(Binary op) noexcept
+	{
+		return op == Binary::BitAnd || op == Binary::BitOr || op == Binary::BitXor || IsShift(op);
+	}
+
+	constexpr Scalar IntegerFromBits(ValueType type, std::uint64_t bits) noexcept
+	{
+		return IsWideScalar(type) ? EncodeU64(bits) : EncodeU32(static_cast<std::uint32_t>(bits));
+	}
+
+	constexpr Scalar BitNot(ValueType type, Scalar input) noexcept
+	{
+		return IntegerFromBits(type, ~DecodeU64(input));
+	}
+
+	// Bitwise operations use each type's fixed-width representation. Left shifts
+	// discard high bits. Right shifts explicitly extend the sign for signed types.
+	constexpr bool BitwiseArithmetic(Binary op, ValueType type, Scalar a, Scalar b, Scalar& result) noexcept
+	{
+		const auto left = DecodeU64(a);
+		const auto right = DecodeU64(b);
+		const unsigned width = IsWideScalar(type) ? 64 : 32;
+		if (IsShift(op) && (b < 0 || b >= width))
+			return false;
+		std::uint64_t bits;
+		switch (op)
+		{
+		case Binary::BitAnd: bits = left & right; break;
+		case Binary::BitOr: bits = left | right; break;
+		case Binary::BitXor: bits = left ^ right; break;
+		case Binary::ShiftLeft: bits = left << right; break;
+		case Binary::ShiftRight:
+		{
+			const auto mask = UINT64_MAX >> (64 - width);
+			bits = (left & mask) >> right;
+			if ((type == ValueType::I32 || type == ValueType::I64) && a < 0)
+				bits |= mask ^ (mask >> right);
+			break;
+		}
+		default: return false;
+		}
+		result = IntegerFromBits(type, bits);
+		return true;
 	}
 
 	constexpr bool ValidScalar(ValueType type, Scalar value) noexcept

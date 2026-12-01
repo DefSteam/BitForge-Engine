@@ -135,6 +135,11 @@ namespace bitforge::scripting
 			case Binary::Divide: return "divide";
 			case Binary::Equal: return "equal";
 			case Binary::Less: return "less";
+			case Binary::BitAnd: return "bit_and";
+			case Binary::BitOr: return "bit_or";
+			case Binary::BitXor: return "bit_xor";
+			case Binary::ShiftLeft: return "shift_left";
+			case Binary::ShiftRight: return "shift_right";
 			}
 			return "?";
 		}
@@ -162,7 +167,8 @@ namespace bitforge::scripting
 
 		std::optional<Binary> ParseBinary(std::string_view op)
 		{
-			for (auto value : {Binary::Add, Binary::Subtract, Binary::Multiply, Binary::Divide, Binary::Equal, Binary::Less})
+			for (auto value : {Binary::Add, Binary::Subtract, Binary::Multiply, Binary::Divide, Binary::Equal, Binary::Less,
+				Binary::BitAnd, Binary::BitOr, Binary::BitXor, Binary::ShiftLeft, Binary::ShiftRight})
 			{
 				if (op == BinaryName(value))
 					return value;
@@ -184,7 +190,7 @@ namespace bitforge::scripting
 
 		struct SemanticNode
 		{
-			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert } kind;
+			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert, BitNot } kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
 			Binary binary = Binary::Add;
@@ -192,7 +198,7 @@ namespace bitforge::scripting
 			FunctionId callee;
 			BindingId binding;
 
-			bool IsExpression() const { return kind == Kind::Binary || kind == Kind::Convert; }
+			bool IsExpression() const { return kind == Kind::Binary || kind == Kind::Convert || kind == Kind::BitNot; }
 		};
 
 		struct Function
@@ -543,6 +549,16 @@ namespace bitforge::scripting
 					if (!read_input(input))
 						return false;
 				}
+				else if (op == "bit_not")
+				{
+					info.kind = Kind::BitNot;
+					const auto input = ports.Take(PinKind::DataIn, "input");
+					const auto result = ports.Take(PinKind::DataOut, "value");
+					if (!input.pin || !result.pin || !IsInteger(input.type) || result.type != input.type)
+						return Fail("bit_not requires matching integer input and output", id);
+					if (!read_input(input))
+						return false;
+				}
 				else if (const auto binary = ParseBinary(op))
 				{
 					info.kind = Kind::Binary;
@@ -550,11 +566,13 @@ namespace bitforge::scripting
 					const auto left = ports.Take(PinKind::DataIn, "left");
 					const auto right = ports.Take(PinKind::DataIn, "right");
 					const auto result = ports.Take(PinKind::DataOut, "value");
+					const bool bits = IsBitwise(*binary);
 					if (!left.pin || !right.pin || !result.pin ||
-						!IsNumeric(left.type) ||
-						right.type != left.type ||
+						(bits ? !IsInteger(left.type) : !IsNumeric(left.type)) ||
+						right.type != (IsShift(*binary) ? ValueType::I32 : left.type) ||
 						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
-						return Fail("binary node requires matching numeric inputs and a compatible output", id);
+						return Fail(bits ? "bitwise node requires integer operands, an i32 shift count for shifts, and a matching output" :
+							"binary node requires matching numeric inputs and a compatible output", id);
 					if (!read_input(left) || !read_input(right))
 						return false;
 				}
@@ -678,7 +696,8 @@ namespace bitforge::scripting
 					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
 						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
 					const bool binary = node.kind == Kind::Binary;
-					step.kind = binary ? Instruction::Kind::Binary : Instruction::Kind::Convert;
+					step.kind = binary ? Instruction::Kind::Binary : node.kind == Kind::BitNot ?
+						Instruction::Kind::BitNot : Instruction::Kind::Convert;
 					step.binary = node.binary;
 					if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
 						(binary && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
@@ -688,19 +707,28 @@ namespace bitforge::scripting
 				else
 					return Fail("invalid data producer", origin.node, origin.id);
 			}
-			if (step.kind == Instruction::Kind::Binary)
+			const auto defining_constant = [&](Slot slot) -> std::optional<Scalar>
+			{
+				const auto base = output.registers.size() - block.instructions.size();
+				if (slot < base)
+					return std::nullopt;
+				const auto& definition = block.instructions[slot - base];
+				return definition.kind == Instruction::Kind::Constant ?
+					std::optional<Scalar>{definition.constant} : std::nullopt;
+			};
+			if (step.kind == Instruction::Kind::BitNot)
+			{
+				if (const auto constant = defining_constant(step.a))
+				{
+					step.kind = Instruction::Kind::Constant;
+					step.constant = BitNot(input.type, *constant);
+					step.a = NoSlot;
+				}
+			}
+			else if (step.kind == Instruction::Kind::Binary)
 			{
 				// Fold known values; retain checked integer operations that can fail.
 				// Fault timing and source location remain observable.
-				const auto defining_constant = [&](Slot slot) -> std::optional<Scalar>
-				{
-					const auto base = output.registers.size() - block.instructions.size();
-					if (slot < base)
-						return std::nullopt;
-					const auto& definition = block.instructions[slot - base];
-					return definition.kind == Instruction::Kind::Constant ?
-						std::optional<Scalar>{definition.constant} : std::nullopt;
-				};
 				const auto left = defining_constant(step.a);
 				const auto right = defining_constant(step.b);
 				if (left && right)
@@ -708,7 +736,9 @@ namespace bitforge::scripting
 					Scalar folded = 0;
 					bool valid = true;
 					const auto type = output.registers[step.a];
-					if (type == ValueType::F32 || type == ValueType::F64)
+					if (IsBitwise(step.binary))
+						valid = BitwiseArithmetic(step.binary, type, *left, *right, folded);
+					else if (type == ValueType::F32 || type == ValueType::F64)
 					{
 						const double a = type == ValueType::F64 ? DecodeF64(*left) : DecodeF32(*left);
 						const double b = type == ValueType::F64 ? DecodeF64(*right) : DecodeF32(*right);
@@ -989,6 +1019,9 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::Binary:
 						output << '%' << step.destination << " = " << BinaryName(step.binary) << " %" << step.a << " %" << step.b;
+						break;
+					case Instruction::Kind::BitNot:
+						output << '%' << step.destination << " = bit_not %" << step.a;
 						break;
 					case Instruction::Kind::Convert:
 					case Instruction::Kind::Widen:

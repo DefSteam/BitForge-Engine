@@ -108,6 +108,17 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3300/3301 returned -17")
     message(FATAL_ERROR "graph conversion did not recover: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3400 3441 -1 -9223372036854775808 63
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3400/3441 returned -1")
+    message(FATAL_ERROR "signed shift did not extend its sign: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3400 3401 0 1 32
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 3406")
+    message(FATAL_ERROR "shift accepted its bit width as a count: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

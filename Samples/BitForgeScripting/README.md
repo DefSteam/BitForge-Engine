@@ -35,6 +35,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 
 `WideInteger/Widen.bf` shows the six permitted implicit conversions. Graph 3141 connects a single `u32` local to `i64` and `u64` call parameters and preserves the value 4294967295.
 
+`WideInteger/Bits.bf` shows fixed-width integer bit operations and shifts. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3400 3441 -1 -9223372036854775808 63` to check sign extension on an `i64` right shift. Graph 3401 reports an arithmetic fault for a shift count of 32 on an `i32` value.
+
 `ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
 `ControlFlow/Defaults.bf` sums a required argument and two default parameters. Graph `1341` passes 30 and uses the defaults 7 and 5 to return 42. Graph `1381` overrides the second argument with a pin literal and uses the third parameter's default to return 43. To edit the default, open **Add three values**, click its **second** entry output, change the value in the inspector, and click **Apply default**, **Save**, and **Compile**. Save controls the CLI-visible source. Compile controls Debug activation.

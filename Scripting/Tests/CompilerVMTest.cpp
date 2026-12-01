@@ -453,6 +453,72 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1707, "reject an out-of-range f64 literal");
 	}
 
+	void CheckIntegerBits(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "WideInteger" / "Bits.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile integer bit operations");
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("const i64 9223372036854775807 @3606/3609") != std::string_view::npos,
+			"constant complement uses the full signed width");
+		const auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify integer bit operation bytecode");
+		const auto check = [&](Id graph, std::span<const Scalar> args, RunResult native,
+			Scalar value, Fault fault = Fault::None) {
+			const auto vm = Execute(*verified, {3400, graph}, args);
+			Require(vm.fault == fault && vm.value == value && vm.fault == native.fault && vm.value == native.value &&
+				vm.location == native.location, "bit operation has matching VM and native behavior");
+			if (fault != Fault::None)
+				Require(vm.location == SourceLocation{{3400, graph}, graph + 5, graph + 8}, "shift fault identifies the output");
+		};
+		check(3401, std::array<Scalar, 2>{1, 31}, generated::graph_3400_3401({}, 1, 31), INT32_MIN);
+		check(3401, std::array<Scalar, 2>{INT32_MIN, 1}, generated::graph_3400_3401({}, INT32_MIN, 1), 0);
+		check(3421, std::array<Scalar, 2>{-17, 3}, generated::graph_3400_3421({}, -17, 3), -3);
+		check(3421, std::array<Scalar, 2>{INT32_MIN, 0}, generated::graph_3400_3421({}, INT32_MIN, 0), INT32_MIN);
+		check(3441, std::array<Scalar, 2>{INT64_MIN, 63}, generated::graph_3400_3441({}, INT64_MIN, 63), -1);
+		check(3461, std::array{EncodeU32(UINT32_MAX), Scalar{31}}, generated::graph_3400_3461({}, UINT32_MAX, 31), 1);
+		check(3481, std::array<Scalar, 2>{1, 63}, generated::graph_3400_3481({}, 1, 63), INT64_MIN);
+		check(3501, std::array{EncodeU64(UINT64_MAX), Scalar{63}}, generated::graph_3400_3501({}, UINT64_MAX, 63), 1);
+		for (std::int32_t count : {-1, 64})
+			check(3501, std::array<Scalar, 2>{-1, count}, generated::graph_3400_3501({}, UINT64_MAX, count), 0, Fault::Arithmetic);
+		check(3621, {}, generated::graph_3400_3621({}), 0, Fault::Arithmetic);
+		constexpr std::uint64_t high = UINT64_C(1) << 63;
+		const std::array operands{EncodeU64(high | 5), EncodeU64(high | 3)};
+		check(3521, operands, generated::graph_3400_3521({}, high | 5, high | 3), EncodeU64(high | 1));
+		check(3541, operands, generated::graph_3400_3541({}, high | 5, high | 3), EncodeU64(high | 7));
+		check(3561, operands, generated::graph_3400_3561({}, high | 5, high | 3), 6);
+		check(3581, std::array{EncodeU32(0x80000000u)}, generated::graph_3400_3581({}, 0x80000000u), INT32_MAX);
+		check(3601, {}, generated::graph_3400_3601({}), INT64_MAX);
+
+		std::mt19937_64 random(0x5348494654);
+		for (int i = 0; i < 128; ++i)
+		{
+			const std::uint64_t value = random();
+			const auto count = static_cast<std::int32_t>(random() % 64);
+			const std::array args{EncodeU64(value), Scalar(count)};
+			check(3481, args, generated::graph_3400_3481({}, value, count), EncodeU64(value << count));
+			check(3501, args, generated::graph_3400_3501({}, value, count), EncodeU64(value >> count));
+		}
+		auto invalid = encoded;
+		for (auto& op : invalid.at({3400, 3501}).code)
+			if (op.opcode == Opcode::Bitwise)
+				op.z = op.y;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "verifier requires a signed i32 shift count");
+		invalid = encoded;
+		for (auto& op : invalid.at({3400, 3521}).code)
+			if (op.opcode == Opcode::Bitwise)
+				op.binary = Binary::Add;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "verifier rejects an invalid bit operation selector");
+		auto& graph = source.graphs.at(3581);
+		graph.nodes.at(3582).pins.at(3584).type = "f32";
+		graph.nodes.at(3586).pins.at(3587).type = "f32";
+		Require(!Compile(inputs, {}, ir, error) && error.location.node == 3586, "complement rejects floating point");
+	}
+
 	void CheckRecoverableConversion(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "ControlFlow" / "Recover.bf");
@@ -869,6 +935,7 @@ int main(int argc, char** argv)
 		CheckWideIntegers(samples);
 		CheckWidening(samples);
 		CheckRecoverableConversion(samples);
+		CheckIntegerBits(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();

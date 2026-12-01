@@ -36,7 +36,7 @@ namespace bitforge::scripting
 
 	struct Instruction
 	{
-		enum class Kind { Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen } kind;
+		enum class Kind { Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen, BitNot } kind;
 		SourceLocation source;
 		Slot destination = NoSlot;
 		Slot a = NoSlot;

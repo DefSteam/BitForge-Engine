@@ -123,7 +123,22 @@ namespace bitforge::scripting
 				output << "  l" << step.destination << " = r" << step.a << ";\n";
 				break;
 			case Kind::Binary:
-				if (step.binary == Binary::Equal || step.binary == Binary::Less)
+				if (IsBitwise(step.binary))
+				{
+					const auto type = fn.registers[step.a];
+					output << "  { Scalar value;\n    if (!BitwiseArithmetic(static_cast<Binary>("
+						<< static_cast<unsigned>(step.binary) << "),static_cast<ValueType>("
+						<< static_cast<unsigned>(type) << "),";
+					WritePacked(output, type, "r" + std::to_string(step.a));
+					output << ',';
+					WritePacked(output, fn.registers[step.b], "r" + std::to_string(step.b));
+					output << ",value)) ";
+					FaultAt(output, "Arithmetic", step.source);
+					output << "    r" << step.destination << " = ";
+					WriteFromScalar(output, type, "value");
+					output << ";\n  }\n";
+				}
+				else if (step.binary == Binary::Equal || step.binary == Binary::Less)
 				{
 					output << "  r" << step.destination << " = r" << step.a
 						<< (step.binary == Binary::Equal ? " == " : " < ") << 'r' << step.b << ";\n";
@@ -139,6 +154,16 @@ namespace bitforge::scripting
 					FaultAt(output, "Arithmetic", step.source);
 				}
 				break;
+			case Kind::BitNot:
+			{
+				const auto type = fn.registers[step.a];
+				output << "  { const Scalar value = BitNot(static_cast<ValueType>(" << static_cast<unsigned>(type) << "),";
+				WritePacked(output, type, "r" + std::to_string(step.a));
+				output << ");\n    r" << step.destination << " = ";
+				WriteFromScalar(output, type, "value");
+				output << ";\n  }\n";
+				break;
+			}
 			case Kind::Widen:
 				output << "  r" << step.destination << " = static_cast<" << Typed(fn.registers[step.destination])
 					<< ">(r" << step.a << ");\n";

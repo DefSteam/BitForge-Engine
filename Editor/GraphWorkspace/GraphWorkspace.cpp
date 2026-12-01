@@ -63,7 +63,7 @@ namespace bitforge::editor
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
-			"try convert"
+			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right"
 		};
 		constexpr std::array numeric_types{"i32", "u32", "f32", "f64", "i64", "u64"};
 
@@ -1860,7 +1860,19 @@ namespace bitforge::editor
 			}
 			else
 			{
-				add(DataIn,"left",numeric_type,"0"); add(DataIn,"right",numeric_type,"1");
+				const bool shift = op == "shift_left" || op == "shift_right";
+				if ((shift || op.starts_with("bit_")) && !IsInteger(*ParseScalarType(numeric_type)))
+				{
+					Status("Choose an integer type for the bitwise node.");
+					return;
+				}
+				if (op == "bit_not")
+					add(DataIn,"input",numeric_type,"0");
+				else
+				{
+					add(DataIn,"left",numeric_type,"0");
+					add(DataIn,"right",shift ? "i32" : numeric_type,"1");
+				}
 				add(DataOut,"value",op == "equal" || op == "less" ? "bool" : numeric_type);
 			}
 			const auto point = canvas.ToGraph({60+float(current->nodes.size()%4)*224,115+float(current->nodes.size()/4)*140});

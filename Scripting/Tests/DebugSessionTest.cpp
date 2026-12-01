@@ -957,7 +957,8 @@ namespace
 		const auto counter = Read(samples / "WideInteger" / "Counter.bf");
 		const auto widen = Read(samples / "WideInteger" / "Widen.bf");
 		const auto recover = Read(samples / "ControlFlow" / "Recover.bf");
-		const Source* input[]{&values, &counter, &widen, &recover};
+		const auto bits = Read(samples / "WideInteger" / "Bits.bf");
+		const Source* input[]{&values, &counter, &widen, &recover, &bits};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile wide integers for Debug");
 		constexpr FunctionId id{2000, 2321};
@@ -975,6 +976,14 @@ namespace
 			const auto recovered = session.RunLifecycle(fallback, outside, {});
 			Require(session.Target(fallback) == target && recovered.fault == Fault::None &&
 				recovered.value == -17 && recovered.location.node == 3316, "Debug takes the recoverable failure path");
+			constexpr FunctionId shift{3400, 3441};
+			const std::array shift_args{Scalar(INT64_MIN), Scalar(63)};
+			const std::array invalid_shift{Scalar(INT64_MIN), Scalar(64)};
+			const auto shifted = session.RunLifecycle(shift, shift_args, {});
+			const auto shift_fault = session.RunLifecycle(shift, invalid_shift, {});
+			Require(session.Target(shift) == target && shifted.fault == Fault::None && shifted.value == -1 &&
+				shift_fault.fault == Fault::Arithmetic && shift_fault.location == SourceLocation{shift, 3446, 3449},
+				"Debug shifts agree before and after native activation");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

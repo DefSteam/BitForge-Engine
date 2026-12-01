@@ -10,6 +10,8 @@ namespace bitforge::scripting
 	{
 		Opcode EncodeBinary(Binary op, ValueType type)
 		{
+			if (IsBitwise(op))
+				return Opcode::Bitwise;
 			if (type == ValueType::U32)
 			{
 				switch (op)
@@ -20,6 +22,7 @@ namespace bitforge::scripting
 				case Binary::Divide: return Opcode::U32Divide;
 				case Binary::Equal: return Opcode::U32Equal;
 				case Binary::Less: return Opcode::U32Less;
+				default: break;
 				}
 			}
 			if (type == ValueType::F32)
@@ -32,6 +35,7 @@ namespace bitforge::scripting
 				case Binary::Divide: return Opcode::F32Divide;
 				case Binary::Equal: return Opcode::F32Equal;
 				case Binary::Less: return Opcode::F32Less;
+				default: break;
 				}
 			}
 			if (type == ValueType::F64)
@@ -44,6 +48,7 @@ namespace bitforge::scripting
 				case Binary::Divide: return Opcode::F64Divide;
 				case Binary::Equal: return Opcode::F64Equal;
 				case Binary::Less: return Opcode::F64Less;
+				default: break;
 				}
 			}
 			if (type == ValueType::I64)
@@ -56,6 +61,7 @@ namespace bitforge::scripting
 				case Binary::Divide: return Opcode::I64Divide;
 				case Binary::Equal: return Opcode::I64Equal;
 				case Binary::Less: return Opcode::I64Less;
+				default: break;
 				}
 			}
 			if (type == ValueType::U64)
@@ -68,6 +74,7 @@ namespace bitforge::scripting
 				case Binary::Divide: return Opcode::U64Divide;
 				case Binary::Equal: return Opcode::U64Equal;
 				case Binary::Less: return Opcode::U64Less;
+				default: break;
 				}
 			}
 			switch (op)
@@ -78,6 +85,7 @@ namespace bitforge::scripting
 			case Binary::Divide: return Opcode::I32Divide;
 			case Binary::Equal: return Opcode::I32Equal;
 			case Binary::Less: return Opcode::I32Less;
+			default: break;
 			}
 			return static_cast<Opcode>(UINT8_MAX);
 		}
@@ -250,6 +258,16 @@ namespace bitforge::scripting
 					(op.opcode == Opcode::Widen ? CanWidenNumeric(fn.registers[op.y], fn.registers[op.x]) :
 						CanConvertNumeric(fn.registers[op.y], fn.registers[op.x])) &&
 					read(op.y, fn.registers[op.y]) && write(op.x, fn.registers[op.x]);
+			case Opcode::Bitwise:
+			case Opcode::BitNot:
+			{
+				if (op.y >= fn.registers.size())
+					return false;
+				const auto type = fn.registers[op.y];
+				return IsInteger(type) && read(op.y, type) &&
+					(op.opcode == Opcode::BitNot || (IsBitwise(op.binary) &&
+						read(op.z, IsShift(op.binary) ? ValueType::I32 : type))) && write(op.x, type);
+			}
 			case Opcode::Call:
 			{
 				const auto target = program.find(op.callee);
@@ -307,7 +325,10 @@ namespace bitforge::scripting
 					case Instruction::Kind::StoreLocal: op.opcode = Opcode::StoreLocal; break;
 					case Instruction::Kind::Binary:
 						op.opcode = EncodeBinary(step.binary, fn.registers[step.a]);
+						if (op.opcode == Opcode::Bitwise)
+							op.binary = step.binary;
 						break;
+					case Instruction::Kind::BitNot: op.opcode = Opcode::BitNot; break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
 					case Instruction::Kind::Widen: op.opcode = Opcode::Widen; break;
 					case Instruction::Kind::Call:
@@ -561,6 +582,12 @@ namespace bitforge::scripting
 					break;
 				case Opcode::Widen:
 					r[op.x] = WidenNumeric(frame.fn->registers[op.y], frame.fn->registers[op.x], r[op.y]);
+					break;
+				case Opcode::Bitwise:
+					success = BitwiseArithmetic(op.binary, frame.fn->registers[op.y], r[op.y], r[op.z], r[op.x]);
+					break;
+				case Opcode::BitNot:
+					r[op.x] = BitNot(frame.fn->registers[op.y], r[op.y]);
 					break;
 				case Opcode::Jump: frame.ip = op.x; break;
 				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
