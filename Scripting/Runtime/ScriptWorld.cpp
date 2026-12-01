@@ -4,6 +4,7 @@
 #include "EngineBinding.h"
 #include "wiScene.h"
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,25 @@ namespace bitforge::scripting
 		try
 		{
 			return component->InitializeString(member, std::string(value));
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ScriptWorld::InitializeActorScriptEnum(void* context, Id member, Id type, Id initial,
+		std::span<const Id> cases) noexcept
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		auto* component = static_cast<Component*>(context);
+		if (!component || type == 0 || type >= EnumTypeBit || !std::ranges::binary_search(cases, initial))
+			return false;
+		try
+		{
+			Id stored = 0;
+			return component->InitializeEnum(member, type, initial) && component->ReadEnum(member, type, stored) &&
+				std::ranges::binary_search(cases, stored);
 		}
 		catch (...)
 		{
@@ -100,7 +120,8 @@ namespace bitforge::scripting
 					return false;
 				}
 				auto initialized = *current;
-				VariableInitializer initializer{&initialized, InitializeActorScriptVariable, InitializeActorScriptString};
+				VariableInitializer initializer{&initialized, InitializeActorScriptVariable,
+					InitializeActorScriptString, InitializeActorScriptEnum};
 				if (!implementation.initialize(implementation.context, entry.asset, initializer))
 				{
 					failure = {Fault::Runtime, 0, {{entry.asset, 0}, 0, 0}};

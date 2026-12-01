@@ -28,6 +28,7 @@ namespace bitforge::scripting
 		friend class DebugSession;
 		static bool InitializeActorScriptVariable(void* context, Id member, ValueType type, Scalar value) noexcept;
 		static bool InitializeActorScriptString(void* context, Id member, std::string_view value) noexcept;
+		static bool InitializeActorScriptEnum(void* context, Id member, Id type, Id initial, std::span<const Id> cases) noexcept;
 		struct Entry
 		{
 			wi::gameplay::ObjectHandle actor;

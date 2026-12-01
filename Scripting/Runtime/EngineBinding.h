@@ -72,6 +72,11 @@ namespace bitforge::scripting
 					case wi::gameplay::ActorScriptComponent::VariableType::I64: type = ValueType::I64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U64: type = ValueType::U64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::String: type = ValueType::String; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::Enum:
+						if (variable.enum_type == 0 || variable.enum_type >= EnumTypeBit)
+							return false;
+						type = EnumType(variable.enum_type);
+						break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
 					default: return false;
 					}
@@ -84,6 +89,13 @@ namespace bitforge::scripting
 								binding.strings.Intern(text, result);
 						}
 						uint64_t payload = 0;
+						if (IsEnumType(type))
+						{
+							if (!arguments.empty() || !binding.script_instance->ReadEnum(variable.id, EnumTypeId(type), payload))
+								return false;
+							result = EncodeU64(payload);
+							return true;
+						}
 						if (!arguments.empty() || !binding.script_instance->ReadVariable(variable.id, variable.type, payload))
 							return false;
 						result = FromStoredScriptValue(type, payload);
@@ -93,6 +105,8 @@ namespace bitforge::scripting
 					{
 						if (arguments.size() != 1)
 							return false;
+						if (IsEnumType(type))
+							return binding.script_instance->WriteEnum(variable.id, EnumTypeId(type), DecodeU64(arguments.front()));
 						if (type == ValueType::String)
 						{
 							std::string_view text;

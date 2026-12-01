@@ -60,7 +60,7 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum };
 		static constexpr size_t MaxStringBytes = 4 * 1024 * 1024;
 		struct Variable
 		{
@@ -68,6 +68,7 @@ namespace wi::gameplay
 			VariableType type = VariableType::I32;
 			uint64_t value = 0; // canonical bool or the type's 32-bit or 64-bit payload
 			std::string text{}; // owned scene bytes for String fields
+			uint64_t enum_type = 0; // nominal type ID for an Enum field, whose value is a case ID
 		};
 		wi::vector<Variable> variables;
 
@@ -78,6 +79,10 @@ namespace wi::gameplay
 		bool InitializeString(uint64_t id, std::string value);
 		bool ReadString(uint64_t id, std::string_view& value) const;
 		bool WriteString(uint64_t id, std::string value);
+		// Raw scene IDs are checked for membership by the active script schema.
+		bool InitializeEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
+		bool ReadEnum(uint64_t id, uint64_t enum_type, uint64_t& case_id) const;
+		bool WriteEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
 	};

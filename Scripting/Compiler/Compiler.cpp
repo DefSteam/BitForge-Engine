@@ -1074,12 +1074,13 @@ namespace bitforge::scripting
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
 					const auto type = ParsePinType(member.type);
-					if (type && IsEnumType(*type))
-						return Fail("enum fields require scene serialization support");
 					const auto initial = type ? ReadLiteral(*type, member.default_value, enums) : std::nullopt;
 					if (!initial)
 						return Fail("unsupported or invalid script variable type/default");
-					class_members->push_back({member_id, *type, initial->number, std::string(initial->text)});
+					ScriptVariableDefinition field{member_id, *type, initial->number, std::string(initial->text)};
+					if (IsEnumType(*type))
+						field.cases = declared.at(*type);
+					class_members->push_back(std::move(field));
 				}
 				for (const auto& [id, graph] : asset->graphs)
 				{

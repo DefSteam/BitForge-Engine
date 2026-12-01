@@ -94,8 +94,17 @@ namespace bitforge::scripting
 		}
 		hash ^= access;
 		hash *= 1099511628211ull;
-		hash ^= static_cast<std::uint8_t>(type);
+		hash ^= IsEnumType(type) ? UINT8_MAX : static_cast<std::uint8_t>(type);
 		hash *= 1099511628211ull;
+		if (IsEnumType(type))
+		{
+			const auto id = EnumTypeId(type);
+			for (unsigned shift = 0; shift < 64; shift += 8)
+			{
+				hash ^= static_cast<std::uint8_t>(id >> shift);
+				hash *= 1099511628211ull;
+			}
+		}
 		return hash ? hash : 1;
 	}
 	constexpr Id ScriptVariableReadBindingMemberId(Id member, ValueType type) noexcept
@@ -133,6 +142,7 @@ namespace bitforge::scripting
 		void* context = nullptr;
 		bool (*initialize)(void*, Id member, ValueType type, Scalar value) noexcept = nullptr;
 		bool (*initialize_string)(void*, Id member, std::string_view bytes) noexcept = nullptr;
+		bool (*initialize_enum)(void*, Id member, Id type, Id initial, std::span<const Id> cases) noexcept = nullptr;
 	};
 	// Internal bridge between engine actor lifecycle and the selected script
 	// backend. Only scene-bound event entries are passed to this bridge.

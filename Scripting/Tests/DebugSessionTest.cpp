@@ -964,6 +964,66 @@ namespace
 		Require(updated.fault == Fault::None && updated.value == 456, "updated patch accepts a new case");
 	}
 
+	void CheckEnumFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		auto schema = Read(samples / "ControlFlow" / "Enums.bf");
+		auto actor = Read(samples / "Actor" / "EnumFields.bf");
+		auto& cases = schema.members.at(4890).metadata;
+		cases.emplace("456", "Paused");
+		const Source* sources[]{&actor, &schema};
+		constexpr FunctionId event{5000, 5001};
+		constexpr Id member = 5090, state_type = 4890;
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		for (int i = 0; i < 2; ++i)
+		{
+			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Enum field actor"));
+			Require(entity != wi::ecs::INVALID_ENTITY, "create enum field actor");
+			auto& component = scene.actor_scripts.Create(entity);
+			component.asset = event.asset;
+			component.update = event.graph;
+			if (i == 1)
+				Require(component.InitializeEnum(member, state_type, 456), "configure scene override");
+		}
+		const auto field = [&](std::size_t actor, Id expected) {
+			Id value = 0;
+			return scene.actor_scripts[actor].ReadEnum(member, state_type, value) && value == expected;
+		};
+		DebugSession session(toolchain, {});
+		ScriptWorld world(scene, registry);
+		Require(session.ManualCompile(sources) && world.Start(session.Lifecycle()) && field(0, 123) && field(1, 456),
+			"initialize enum default and preserve the saved override");
+		Require(session.Target(event) == TargetKind::Bytecode && world.Update(0) && field(0, UINT64_MAX) && field(1, 456),
+			"bytecode reads and writes typed enum fields");
+		WaitForPatch(session, &world);
+		Require(session.Target(event) == TargetKind::Native && scene.actor_scripts[0].WriteEnum(member, state_type, 123) &&
+			world.Update(0) && field(0, UINT64_MAX) && field(1, 456), "native patch reads and writes typed enum fields");
+
+		session.SetBreakpoint(event, 5014, true);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "pause to inspect the stored enum");
+		const auto watch = session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, member}, &world);
+		Require(watch && watch->type == EnumType(state_type) && DecodeU64(watch->value) == UINT64_MAX,
+			"actor watch retains the enum type and complete case ID");
+		session.SetBreakpoint(event, 5014, false);
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "resume enum actor updates");
+
+		cases.emplace("789", "Sleeping");
+		cases.at("456") = "Waiting";
+		actor.members.at(member).default_value = "789";
+		Require(session.ManualCompile(sources, &world) && field(0, UINT64_MAX) && field(1, 456),
+			"case-set and default changes preserve valid saved values");
+		WaitForPatch(session, &world);
+		cases.erase("456");
+		actor.members.emplace(5091, Member{MemberKind::Variable, "enabled", "bool", "true", {}});
+		Require(!session.ManualCompile(sources, &world) && !session.Running() &&
+			session.Diagnostic().message.find("stored enum") != std::string::npos &&
+			field(0, UINT64_MAX) && field(1, 456) &&
+			scene.actor_scripts[0].variables.size() == 1 && scene.actor_scripts[1].variables.size() == 1,
+			"removed live case stops reload and rolls back every actor");
+		world.Stop();
+	}
+
 	void CheckStringFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -1500,6 +1560,7 @@ int main(int argc, char** argv)
 		CheckStrings(samples, toolchain, registry);
 		CheckStringFields(samples, toolchain, registry);
 		CheckEnums(samples, toolchain);
+		CheckEnumFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);

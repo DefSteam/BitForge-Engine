@@ -356,6 +356,33 @@ namespace
 		malformed >> payload;
 		Require(migrated.variables.empty() && payload == 73,
 			"oversized fields discard the bounded variable block without consuming the next record");
+
+		wi::Archive v3;
+		v3 << legacy.asset << legacy.start << legacy.update << legacy.stop;
+		const auto v3_end = v3.WriteUnknownJumpPosition();
+		const std::string v3_text("x\0y", 3);
+		v3 << uint64_t{1} << uint64_t{20} << static_cast<uint8_t>(FieldType::String) << v3_text;
+		v3.PatchUnknownJumpPosition(v3_end);
+		v3.SetReadModeAndResetPos(true);
+		migrated.Serialize(v3, serializer);
+		std::string_view text;
+		Require(migrated.ReadString(20, text) && text == v3_text, "version-three string fields remain readable");
+
+		wi::Archive truncated;
+		truncated << legacy.asset << legacy.start << legacy.update << legacy.stop;
+		const auto v4_end = truncated.WriteUnknownJumpPosition();
+		truncated << uint64_t{1} << uint64_t{20} << static_cast<uint8_t>(FieldType::Enum) << uint64_t{123};
+		truncated.PatchUnknownJumpPosition(v4_end);
+		truncated << uint64_t{42};
+		truncated.SetReadModeAndResetPos(true);
+		serializer.version = 4;
+		migrated.Serialize(truncated, serializer);
+		truncated >> payload;
+		Require(migrated.variables.empty() && payload == 42, "truncated enum record stays within its field block");
+		const Id first = 4890, other_type_with_same_low_bits = first + 256;
+		Require(ScriptVariableReadBindingMemberId(5090, EnumType(first)) !=
+			ScriptVariableReadBindingMemberId(5090, EnumType(other_type_with_same_low_bits)),
+			"enum member bindings hash the complete nominal type ID");
 	}
 
 	void CheckUnsigned(const std::filesystem::path& samples)

@@ -19,6 +19,16 @@ namespace bitforge::scripting
 {
 	namespace
 	{
+		bool InitializeField(VariableInitializer initializer, const ScriptVariableDefinition& field) noexcept
+		{
+			if (IsEnumType(field.type))
+				return initializer.initialize_enum && initializer.initialize_enum(initializer.context, field.member,
+					EnumTypeId(field.type), DecodeU64(field.initial), field.cases);
+			if (field.type == ValueType::String)
+				return initializer.initialize_string && initializer.initialize_string(initializer.context, field.member, field.text);
+			return initializer.initialize && initializer.initialize(initializer.context, field.member, field.type, field.initial);
+		}
+
 		// Only numeric fields with exactly representable values may change
 		// type automatically. Keep signed zero and booleans distinct.
 		bool ConvertNumericField(wi::gameplay::ActorScriptComponent& component, Id member,
@@ -793,13 +803,13 @@ namespace bitforge::scripting
 					return fail(entry.asset, old_field.member, "incompatible script field type change (no lossless conversion for stored value)");
 				}
 			}
+			const VariableInitializer initializer{&next, ScriptWorld::InitializeActorScriptVariable,
+				ScriptWorld::InitializeActorScriptString, ScriptWorld::InitializeActorScriptEnum};
 			for (const auto& field : new_fields)
 			{
-				const bool initialized = field.type == ValueType::String ?
-					ScriptWorld::InitializeActorScriptString(&next, field.member, field.text) :
-					ScriptWorld::InitializeActorScriptVariable(&next, field.member, field.type, field.initial);
-				if (!initialized)
-					return fail(entry.asset, field.member, "invalid stored script field during migration");
+				if (!InitializeField(initializer, field))
+					return fail(entry.asset, field.member, IsEnumType(field.type) ?
+						"incompatible stored enum type or case during migration" : "invalid stored script field during migration");
 			}
 			prepared.emplace_back(current, std::move(next));
 		}
@@ -1020,6 +1030,8 @@ namespace bitforge::scripting
 		Scalar value = 0;
 		if (!host.call(host.context, id, {}, value))
 			return std::nullopt;
+		if (IsEnumType(field->type) && !std::ranges::binary_search(field->cases, DecodeU64(value)))
+			return std::nullopt;
 		return DebugValue{field->type, value};
 	}
 
@@ -1213,12 +1225,7 @@ namespace bitforge::scripting
 					return true;
 				for (const auto& definition : found->second)
 				{
-					const bool initialized = definition.type == ValueType::String ?
-						initializer.initialize_string && initializer.initialize_string(initializer.context,
-							definition.member, definition.text) :
-						initializer.initialize && initializer.initialize(initializer.context, definition.member,
-							definition.type, definition.initial);
-					if (!initialized)
+					if (!InitializeField(initializer, definition))
 						return false;
 				}
 				return true;

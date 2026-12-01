@@ -81,6 +81,48 @@ namespace
 			loaded.actor_scripts[0].ReadString(4690, text) && text == saved &&
 			restored.Update(0) && loaded.actor_scripts[0].ReadString(4690, text) && text == saved + " λ";
 	}
+
+	bool CheckEnumField(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		constexpr Id member = 5090, type = 4890;
+		wi::scene::Scene source;
+		ObjectRuntime setup(source, registry);
+		const auto actor = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Enum state actor"));
+		if (actor == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto& component = source.actor_scripts.Create(actor);
+		component.asset = 5000;
+		component.update = 5001;
+		ScriptWorld original(source, registry);
+		uint64_t value = 0;
+		if (!original.Start(generated::ActorLifecycle()) || !component.ReadEnum(member, type, value) ||
+			value != 123 || !original.Update(0) || !component.ReadEnum(member, type, value) || value != UINT64_MAX)
+			return false;
+		original.Stop();
+
+		wi::Archive archive;
+		source.Serialize(archive);
+		archive.SetReadModeAndResetPos(true);
+		wi::scene::Scene loaded;
+		loaded.Serialize(archive);
+		if (loaded.actor_scripts.GetCount() != 1)
+			return false;
+		auto& persisted = loaded.actor_scripts[0];
+		ScriptWorld restored(loaded, registry);
+		if (persisted.ReadEnum(member, 4891, value) || !restored.Start(generated::ActorLifecycle()) ||
+			!restored.Update(0) || !persisted.ReadEnum(member, type, value) || value != UINT64_MAX)
+			return false;
+
+		// Raw scene edits lack a schema. Both startup and executable reads
+		// validate against the compiled case set.
+		if (!persisted.WriteEnum(member, type, 124) || restored.Update(0) || restored.FaultResult().fault != Fault::Native)
+			return false;
+		restored.Stop();
+		ScriptWorld invalid(loaded, registry);
+		return !invalid.Start(generated::ActorLifecycle()) && persisted.ReadEnum(member, type, value) && value == 124;
+	}
 }
 
 int main()
@@ -205,6 +247,7 @@ int main()
 		enum_result.fault != Fault::None || DecodeU64(enum_result.value) != UINT64_MAX ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
+		!CheckEnumField(registry) ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

@@ -478,6 +478,16 @@ namespace bitforge::scripting
 					const auto& variable = variables[i];
 					if (i != 0)
 						output << "\n      && ";
+					if (IsEnumType(variable.type))
+					{
+						output << "defaults.initialize_enum && defaults.initialize_enum(defaults.context,"
+							<< variable.member << "ULL," << EnumTypeId(variable.type) << "ULL,"
+							<< DecodeU64(variable.initial) << "ULL,std::array<Id," << variable.cases.size() << ">{";
+						for (const auto id : variable.cases)
+							output << id << "ULL,";
+						output << "})";
+						continue;
+					}
 					if (variable.type == ValueType::String)
 					{
 						output << "defaults.initialize_string && defaults.initialize_string(defaults.context,"

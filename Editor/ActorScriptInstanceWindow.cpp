@@ -84,6 +84,9 @@ void ActorScriptInstanceWindow::RefreshValues()
 				case wi::gameplay::ActorScriptComponent::VariableType::String:
 					text << "string = " << std::quoted(variable.text);
 					break;
+				case wi::gameplay::ActorScriptComponent::VariableType::Enum:
+					text << "enum:" << variable.enum_type << " = " << variable.value;
+					break;
 				default:
 					text << "unknown type";
 					break;

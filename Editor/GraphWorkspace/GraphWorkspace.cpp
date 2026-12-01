@@ -639,8 +639,7 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
-			const auto parsed = ParsePinType(type);
-			return parsed && (optional_default || !IsEnumType(*parsed));
+			return ParsePinType(type).has_value();
 		}
 
 		void ChooseGraph()
@@ -2489,6 +2488,9 @@ namespace bitforge::editor
 					case wi::gameplay::ActorScriptComponent::VariableType::String:
 						actor_text << "string = " << std::quoted(variable.text);
 						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::Enum:
+						actor_text << "enum:" << variable.enum_type << " = " << variable.value;
+						break;
 					default:
 						actor_text << "unknown type";
 						break;
@@ -2761,7 +2763,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value with i32, u32, i64, u64, bool, f32, f64 or string.");
+						Status("Use name:type=value with a built-in type or a declared enum.");
 						break;
 					}
 					if (selected_member != 0)

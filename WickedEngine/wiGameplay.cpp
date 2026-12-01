@@ -28,6 +28,14 @@ namespace wi::gameplay
 				(it + 1 == variables.end() || (it + 1)->id != id);
 		}
 
+		template<typename Variables, typename Iterator>
+		bool IsEnumField(const Variables& variables, Iterator it, uint64_t id, uint64_t type)
+		{
+			return id != 0 && type != 0 && it != variables.end() && it->id == id &&
+				it->type == ActorScriptComponent::VariableType::Enum && it->enum_type == type && it->value != 0 &&
+				(it + 1 == variables.end() || (it + 1)->id != id);
+		}
+
 		bool ValidScriptVariableValue(ActorScriptComponent::VariableType type, uint64_t value)
 		{
 			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::U64))
@@ -121,6 +129,35 @@ namespace wi::gameplay
 		return true;
 	}
 
+	bool ActorScriptComponent::InitializeEnum(uint64_t id, uint64_t enum_type, uint64_t case_id)
+	{
+		if (id == 0 || enum_type == 0 || case_id == 0)
+			return false;
+		const auto it = ScriptVariablePosition(variables, id);
+		if (it != variables.end() && it->id == id)
+			return IsEnumField(variables, it, id, enum_type);
+		variables.insert(it, {id, VariableType::Enum, case_id, {}, enum_type});
+		return true;
+	}
+
+	bool ActorScriptComponent::ReadEnum(uint64_t id, uint64_t enum_type, uint64_t& case_id) const
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!IsEnumField(variables, it, id, enum_type))
+			return false;
+		case_id = it->value;
+		return true;
+	}
+
+	bool ActorScriptComponent::WriteEnum(uint64_t id, uint64_t enum_type, uint64_t case_id)
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (case_id == 0 || !IsEnumField(variables, it, id, enum_type))
+			return false;
+		it->value = case_id;
+		return true;
+	}
+
 	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer)
 	{
 		const auto version = serializer.GetVersion();
@@ -168,7 +205,8 @@ namespace wi::gameplay
 				}
 				archive >> variable.id >> type >> payload;
 				variable.type = static_cast<VariableType>(type);
-				if (version == 2 && variable.type == VariableType::String)
+				if ((version < 3 && variable.type == VariableType::String) ||
+					(version < 4 && variable.type == VariableType::Enum))
 					variable.type = static_cast<VariableType>(UINT8_MAX);
 				if (version >= 3 && variable.type == VariableType::String)
 				{
@@ -184,6 +222,15 @@ namespace wi::gameplay
 				else
 				{
 					variable.value = payload;
+					if (variable.type == VariableType::Enum)
+					{
+						if (end - archive.GetPos() < sizeof(variable.enum_type))
+						{
+							fail();
+							return;
+						}
+						archive >> variable.enum_type;
+					}
 				}
 			}
 			if (version >= 3 && archive.GetPos() != end)
@@ -200,18 +247,26 @@ namespace wi::gameplay
 			if (version >= 2)
 			{
 				const auto end_offset = version >= 3 ? archive.WriteUnknownJumpPosition() : 0;
-				const auto count = version >= 3 ? variables.size() : static_cast<size_t>(std::count_if(
-					variables.begin(), variables.end(), [](const auto& field) { return field.type != VariableType::String; }));
+				const auto supported = [&](const Variable& field) {
+					return (version >= 3 || field.type != VariableType::String) &&
+						(version >= 4 || field.type != VariableType::Enum);
+				};
+				const auto count = version >= 4 ? variables.size() : static_cast<size_t>(
+					std::count_if(variables.begin(), variables.end(), supported));
 				archive << count;
 				for (const auto& variable : variables)
 				{
-					if (version >= 3 || variable.type != VariableType::String)
+					if (supported(variable))
 					{
 						archive << variable.id << static_cast<uint8_t>(variable.type);
 						if (variable.type == VariableType::String)
 							archive << variable.text;
 						else
+						{
 							archive << variable.value;
+							if (variable.type == VariableType::Enum)
+								archive << variable.enum_type;
+						}
 					}
 				}
 				if (version >= 3)
