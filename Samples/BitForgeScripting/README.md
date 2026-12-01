@@ -37,6 +37,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 
 `WideInteger/Bits.bf` shows fixed-width integer bit operations and shifts. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3400 3441 -1 -9223372036854775808 63` to check sign extension on an `i64` right shift. Graph 3401 reports an arithmetic fault for a shift count of 32 on an `i32` value.
 
+`WideInteger/Arithmetic.bf` demonstrates checked integer remainder and signed or floating-point negation. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4000 4021 0 -9223372036854775808 -1` to check the remainder at the signed division overflow boundary. Graph 4201 attempts to negate the minimum `i64` and reports an arithmetic fault at that node.
+
 `ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
 `ControlFlow/Predicates.bf` demonstrates Boolean logic and numeric comparisons. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3700 3921 true true 2` to evaluate a Boolean AND and a numeric comparison. The CLI accepts `true`, `false`, `1`, and `0` for Boolean arguments and expected results, and prints Boolean results as `1` or `0`. The same graph with arguments `false 0` reports a division fault from the right input.

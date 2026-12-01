@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -211,7 +211,7 @@ elif args.mode == "wide-integer":
     fixture = samples / "WideInteger" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean"):
+elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "function-authoring":
@@ -249,8 +249,9 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode in ("function-authoring", "widening", "bit-shift", "boolean"):
-    result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool"}[args.mode]
+if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate"):
+    result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
+                   "remainder": "i32", "negate": "i32"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
 if args.mode == "recover-conversion":
@@ -270,7 +271,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -621,6 +622,53 @@ with log.open("w") as output:
             subprocess.run([str(cli),"test",str(entry),"100","101","1",
                             "18446744073709551615","63"],check=True)
             capture("wired-shift.png")
+        elif args.mode in ("remainder", "negate"):
+            is_remainder = args.mode == "remainder"
+            click(1130,225)
+            see("Add a parameter with")
+            parameters = ("value:i32", "divisor:i32") if is_remainder else ("value:i32",)
+            for index, parameter in enumerate(parameters, 1):
+                click(136,69)
+                keyboard("a",True)
+                type_text(parameter)
+                click(369,69)
+                wait_for(lambda: text().count("Parameter added") >= index)
+            click(1218,69)
+            click(1222,249)
+            for _ in range(2 if is_remainder else 1):
+                keyboard("Down")
+            keyboard("Return")
+            click(1090,251)
+            for _ in range(35 if is_remainder else 36):
+                keyboard("Down")
+            keyboard("Return")
+            click(1090,288)
+            see("Choose an integer type for remainder" if is_remainder else
+                "Choose a signed integer or floating-point type for negate")
+            click(1222,249)
+            for _ in range(6):
+                keyboard("Up")
+            keyboard("Return")
+            click(1090,288)
+            wires = [((245,172),(508,158)), ((714,158),(269,172))]
+            if is_remainder:
+                wires.insert(1, ((245,192),(508,178)))
+            for number, (start, finish) in enumerate(wires, 1):
+                drag(start,finish)
+                wait_for(lambda: text().count("Wire updated") >= number)
+            click(510,26)
+            see("Graph saved")
+            assert f'"{args.mode}"' in graph.read_text()
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            prefix = [str(cli), "test", str(entry), "100", "101"]
+            result_args = ["-2", "-17", "3"] if is_remainder else ["17", "-17"]
+            subprocess.run(prefix + result_args, check=True)
+            fault_args = ["0", "17", "0"] if is_remainder else ["0", "-2147483648"]
+            fault = subprocess.run(prefix + fault_args, text=True, capture_output=True)
+            assert fault.returncode != 0 and "arithmetic fault" in fault.stderr, fault.stderr
+            capture(f"wired-{args.mode}.png")
         elif args.mode == "boolean":
             click(1130,225)
             see("Add a parameter with")

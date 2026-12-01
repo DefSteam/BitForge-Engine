@@ -13,7 +13,7 @@ namespace bitforge::scripting
 	enum class Binary : std::uint8_t
 	{
 		Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
-		NotEqual, LessEqual, Greater, GreaterEqual, BoolAnd, BoolOr, BoolXor
+		NotEqual, LessEqual, Greater, GreaterEqual, BoolAnd, BoolOr, BoolXor, Remainder
 	};
 	using Scalar = std::int64_t;
 
@@ -47,6 +47,74 @@ namespace bitforge::scripting
 	constexpr bool IsInteger(ValueType type) noexcept
 	{
 		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::I64 || type == ValueType::U64;
+	}
+
+	constexpr bool CanNegate(ValueType type) noexcept
+	{
+		return type == ValueType::I32 || type == ValueType::I64 || type == ValueType::F32 || type == ValueType::F64;
+	}
+
+	constexpr bool Negate(ValueType type, Scalar input, Scalar& result) noexcept
+	{
+		switch (type)
+		{
+		case ValueType::I32:
+			if (input == INT32_MIN)
+				return false;
+			break;
+		case ValueType::I64:
+			if (input == INT64_MIN)
+				return false;
+			break;
+		case ValueType::F32:
+			result = EncodeU32(DecodeU32(input) ^ (UINT32_C(1) << 31));
+			return true;
+		case ValueType::F64:
+			result = EncodeU64(DecodeU64(input) ^ (UINT64_C(1) << 63));
+			return true;
+		default: return false;
+		}
+		result = -input;
+		return true;
+	}
+
+	template<typename Integer>
+	constexpr bool IntegerRemainder(Integer left, Integer right, Integer& result) noexcept
+	{
+		static_assert(std::is_integral_v<Integer> && !std::is_same_v<Integer, bool>);
+		if (right == 0)
+			return false;
+		if constexpr (std::is_signed_v<Integer>)
+		{
+			// The remainder is representable even when the quotient overflows.
+			if (right == -1)
+			{
+				result = 0;
+				return true;
+			}
+		}
+		result = left % right;
+		return true;
+	}
+
+	constexpr bool PackedIntegerRemainder(ValueType type, Scalar left, Scalar right, Scalar& result) noexcept
+	{
+		switch (type)
+		{
+		case ValueType::I32: case ValueType::I64:
+			return IntegerRemainder(left, right, result);
+		case ValueType::U32: case ValueType::U64:
+		{
+			const auto a = type == ValueType::U32 ? DecodeU32(left) : DecodeU64(left);
+			const auto b = type == ValueType::U32 ? DecodeU32(right) : DecodeU64(right);
+			std::uint64_t remainder;
+			if (!IntegerRemainder(a, b, remainder))
+				return false;
+			result = type == ValueType::U32 ? EncodeU32(static_cast<std::uint32_t>(remainder)) : EncodeU64(remainder);
+			return true;
+		}
+		default: return false;
+		}
 	}
 
 	constexpr bool IsShift(Binary op) noexcept

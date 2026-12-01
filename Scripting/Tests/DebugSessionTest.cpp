@@ -959,7 +959,8 @@ namespace
 		const auto recover = Read(samples / "ControlFlow" / "Recover.bf");
 		const auto bits = Read(samples / "WideInteger" / "Bits.bf");
 		const auto predicates = Read(samples / "ControlFlow" / "Predicates.bf");
-		const Source* input[]{&values, &counter, &widen, &recover, &bits, &predicates};
+		const auto arithmetic = Read(samples / "WideInteger" / "Arithmetic.bf");
+		const Source* input[]{&values, &counter, &widen, &recover, &bits, &predicates, &arithmetic};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile wide integers for Debug");
 		constexpr FunctionId id{2000, 2321};
@@ -993,6 +994,16 @@ namespace
 			Require(session.Target(predicate) == target && passed.fault == Fault::None && passed.value == 1 &&
 				eager_fault.fault == Fault::Arithmetic && eager_fault.location == SourceLocation{predicate, 3926, 3929},
 				"Debug Boolean evaluation agrees before and after native activation");
+			constexpr FunctionId remainder{4000, 4021};
+			const std::array remainder_args{Scalar{INT64_MIN}, Scalar{-1}};
+			const auto remainder_result = session.RunLifecycle(remainder, remainder_args, {});
+			Require(session.Target(remainder) == target && remainder_result.fault == Fault::None && remainder_result.value == 0,
+				"Debug preserves representable remainder at the quotient overflow boundary");
+			constexpr FunctionId negate{4000, 4101};
+			const std::array negate_input{Scalar{INT64_MIN}};
+			const auto overflow = session.RunLifecycle(negate, negate_input, {});
+			Require(session.Target(negate) == target && overflow.fault == Fault::Arithmetic &&
+				overflow.location == SourceLocation{negate, 4105, 4107}, "Debug maps signed negation overflow");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

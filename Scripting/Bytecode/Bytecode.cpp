@@ -14,6 +14,8 @@ namespace bitforge::scripting
 				return Opcode::Bitwise;
 			if (IsPredicate(op))
 				return Opcode::Predicate;
+			if (op == Binary::Remainder)
+				return Opcode::Remainder;
 			if (type == ValueType::U32)
 			{
 				switch (op)
@@ -246,6 +248,20 @@ namespace bitforge::scripting
 			}
 			case Opcode::BoolNot:
 				return read(op.y, ValueType::Bool) && write(op.x, ValueType::Bool);
+			case Opcode::Negate:
+			{
+				if (op.y >= fn.registers.size())
+					return false;
+				const auto type = fn.registers[op.y];
+				return CanNegate(type) && read(op.y, type) && write(op.x, type);
+			}
+			case Opcode::Remainder:
+			{
+				if (op.y >= fn.registers.size())
+					return false;
+				const auto type = fn.registers[op.y];
+				return IsInteger(type) && read(op.y, type) && read(op.z, type) && write(op.x, type);
+			}
 			case Opcode::Bitwise:
 			case Opcode::BitNot:
 			{
@@ -318,6 +334,7 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::BitNot: op.opcode = Opcode::BitNot; break;
 					case Instruction::Kind::BoolNot: op.opcode = Opcode::BoolNot; break;
+					case Instruction::Kind::Negate: op.opcode = Opcode::Negate; break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
 					case Instruction::Kind::Widen: op.opcode = Opcode::Widen; break;
 					case Instruction::Kind::Call:
@@ -565,6 +582,12 @@ namespace bitforge::scripting
 					break;
 				case Opcode::BoolNot:
 					r[op.x] = !r[op.y];
+					break;
+				case Opcode::Negate:
+					success = Negate(frame.fn->registers[op.y], r[op.y], r[op.x]);
+					break;
+				case Opcode::Remainder:
+					success = PackedIntegerRemainder(frame.fn->registers[op.y], r[op.y], r[op.z], r[op.x]);
 					break;
 				case Opcode::Bitwise:
 					success = BitwiseArithmetic(op.binary, frame.fn->registers[op.y], r[op.y], r[op.z], r[op.x]);

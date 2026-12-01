@@ -143,6 +143,12 @@ namespace bitforge::scripting
 					output << "  r" << step.destination << " = EvaluatePredicate(static_cast<Binary>("
 						<< static_cast<unsigned>(step.binary) << "),r" << step.a << ",r" << step.b << ");\n";
 				}
+				else if (step.binary == Binary::Remainder)
+				{
+					output << "  if (!IntegerRemainder(r" << step.a << ",r" << step.b << ",r"
+						<< step.destination << ")) ";
+					FaultAt(output, "Arithmetic", step.source);
+				}
 				else
 				{
 					const auto type = fn.registers[step.a];
@@ -157,6 +163,19 @@ namespace bitforge::scripting
 			case Kind::BoolNot:
 				output << "  r" << step.destination << " = !r" << step.a << ";\n";
 				break;
+			case Kind::Negate:
+			{
+				const auto type = fn.registers[step.a];
+				output << "  { Scalar value;\n    if (!Negate(static_cast<ValueType>("
+					<< static_cast<unsigned>(type) << "),";
+				WritePacked(output, type, "r" + std::to_string(step.a));
+				output << ",value)) ";
+				FaultAt(output, "Arithmetic", step.source);
+				output << "    r" << step.destination << " = ";
+				WriteFromScalar(output, type, "value");
+				output << ";\n  }\n";
+				break;
+			}
 			case Kind::BitNot:
 			{
 				const auto type = fn.registers[step.a];

@@ -57,6 +57,17 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 392
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3700/3921 returned 1")
     message(FATAL_ERROR "Boolean argument or result failed: ${output}${error}")
 endif()
+
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4000 4021 0 -9223372036854775808 -1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4000/4021 returned 0")
+    message(FATAL_ERROR "signed remainder failed at the quotient overflow boundary: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4000 4201 0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 4204")
+    message(FATAL_ERROR "literal negation overflow did not surface at the original node: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3921 false false 0
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 3926")

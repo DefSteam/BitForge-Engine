@@ -64,7 +64,8 @@ namespace bitforge::editor
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
 			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right",
-			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not"
+			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
+			"remainder", "negate"
 		};
 		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool"};
 
@@ -1873,6 +1874,16 @@ namespace bitforge::editor
 					Status("Choose an integer type for the bitwise node.");
 					return;
 				}
+				if (op == "remainder" && !IsInteger(selected_scalar))
+				{
+					Status("Choose an integer type for remainder.");
+					return;
+				}
+				if (op == "negate" && !CanNegate(selected_scalar))
+				{
+					Status("Choose a signed integer or floating-point type for negate.");
+					return;
+				}
 				if (selected_scalar == ValueType::Bool && !logical && !equality)
 				{
 					Status("Choose a numeric type for this node.");
@@ -1882,7 +1893,7 @@ namespace bitforge::editor
 				const bool boolean_operand = logical || selected_scalar == ValueType::Bool;
 				const char* left = boolean_operand ? "false" : "0";
 				const char* right = boolean_operand ? "true" : "1";
-				if (op == "bit_not" || op == "bool_not")
+				if (op == "bit_not" || op == "bool_not" || op == "negate")
 					add(DataIn,"input",operand_type,left);
 				else
 				{

@@ -519,6 +519,89 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 3586, "complement rejects floating point");
 	}
 
+	void CheckRemainderAndNegation(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "WideInteger" / "Arithmetic.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile remainder and negation");
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("const i32 -2 @4164/4167") != std::string_view::npos &&
+			description.view().find("const f64 -0 @4224/4226") != std::string_view::npos,
+			"fold valid remainder and preserve negative floating zero");
+		const auto encoded = Encode(ir);
+		const auto vm = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(vm.has_value(), "verify remainder and negation");
+		const auto check = [&](Id graph, std::span<const Scalar> args, RunResult native, Scalar expected,
+			SourceLocation fault_at = {}) {
+			const auto actual = Execute(*vm, {4000, graph}, args);
+			const auto fault = fault_at.node ? Fault::Arithmetic : Fault::None;
+			Require(actual.fault == fault && actual.value == expected && actual.fault == native.fault &&
+				actual.value == native.value && actual.location == native.location, "VM and native numeric operation result");
+			if (fault_at.node)
+				Require(actual.location == fault_at, "arithmetic fault identifies original output pin");
+		};
+		using Args = std::array<Scalar, 2>;
+		check(4001, Args{-17, 3}, generated::graph_4000_4001({}, -17, 3), -2);
+		check(4001, Args{17, -3}, generated::graph_4000_4001({}, 17, -3), 2);
+		check(4001, Args{INT32_MIN, -1}, generated::graph_4000_4001({}, INT32_MIN, -1), 0);
+		check(4021, Args{INT64_MIN, -1}, generated::graph_4000_4021({}, INT64_MIN, -1), 0);
+		check(4021, Args{INT64_MIN, 3}, generated::graph_4000_4021({}, INT64_MIN, 3), -2);
+		check(4041, Args{EncodeU32(UINT32_MAX), 2}, generated::graph_4000_4041({}, UINT32_MAX, 2), 1);
+		check(4061, Args{EncodeU64(UINT64_MAX), 11}, generated::graph_4000_4061({}, UINT64_MAX, 11), 4);
+		check(4061, Args{EncodeU64(UINT64_MAX), 0}, generated::graph_4000_4061({}, UINT64_MAX, 0), 0,
+			{{4000, 4061}, 4066, 4069});
+		check(4081, std::array<Scalar, 1>{-17}, generated::graph_4000_4081({}, -17), 17);
+		check(4081, std::array<Scalar, 1>{INT32_MIN}, generated::graph_4000_4081({}, INT32_MIN), 0,
+			{{4000, 4081}, 4085, 4087});
+		check(4101, std::array<Scalar, 1>{INT64_MAX}, generated::graph_4000_4101({}, INT64_MAX), -INT64_MAX);
+		check(4101, std::array<Scalar, 1>{INT64_MIN}, generated::graph_4000_4101({}, INT64_MIN), 0,
+			{{4000, 4101}, 4105, 4107});
+		constexpr std::uint32_t nan32 = 0x7fc00042u, sign32 = UINT32_C(1) << 31;
+		constexpr std::uint64_t nan64 = UINT64_C(0x7ff8000000000042), sign64 = UINT64_C(1) << 63;
+		check(4121, std::array{EncodeF32(-0.0f)}, generated::graph_4000_4121({}, -0.0f), EncodeF32(0.0f));
+		check(4121, std::array{EncodeU32(nan32)}, generated::graph_4000_4121({}, std::bit_cast<float>(nan32)),
+			EncodeU32(nan32 ^ sign32));
+		check(4141, std::array{EncodeU64(nan64)}, generated::graph_4000_4141({}, std::bit_cast<double>(nan64)),
+			EncodeU64(nan64 ^ sign64));
+		check(4141, std::array{EncodeF64(-std::numeric_limits<double>::infinity())},
+			generated::graph_4000_4141({}, -std::numeric_limits<double>::infinity()),
+			EncodeF64(std::numeric_limits<double>::infinity()));
+		check(4161, {}, generated::graph_4000_4161({}), -2);
+		check(4181, {}, generated::graph_4000_4181({}), 0, {{4000, 4181}, 4184, 4187});
+		check(4201, {}, generated::graph_4000_4201({}), 0, {{4000, 4201}, 4204, 4206});
+		check(4221, {}, generated::graph_4000_4221({}), EncodeF64(-0.0));
+
+		std::mt19937_64 random(0x52454d);
+		for (int i = 0; i < 128; ++i)
+		{
+			const std::uint64_t a = random();
+			const std::uint64_t b = random() | 1;
+			check(4061, Args{EncodeU64(a), EncodeU64(b)}, generated::graph_4000_4061({}, a, b), EncodeU64(a % b));
+		}
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({4000, 4041}).code)
+			if (op.opcode == Opcode::Remainder)
+				op.opcode = Opcode::Negate;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "verifier rejects unsigned negation");
+		invalid = encoded;
+		for (auto& op : invalid.at({4000, 4141}).code)
+			if (op.opcode == Opcode::Negate)
+			{
+				op.opcode = Opcode::Remainder;
+				op.z = op.y;
+			}
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "verifier rejects floating remainder");
+		for (auto& [node_id, node] : source.graphs.at(4081).nodes)
+			for (auto& [pin_id, pin] : node.pins)
+				if (pin.type == "i32")
+					pin.type = "u32";
+		Require(!Compile(inputs, {}, ir, error) && error.location.node == 4085, "compiler rejects unsigned negation");
+	}
+
 	void CheckPredicates(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "ControlFlow" / "Predicates.bf");
@@ -1005,6 +1088,7 @@ int main(int argc, char** argv)
 		CheckWidening(samples);
 		CheckRecoverableConversion(samples);
 		CheckIntegerBits(samples);
+		CheckRemainderAndNegation(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
