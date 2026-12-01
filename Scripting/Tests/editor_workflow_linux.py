@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -211,7 +211,7 @@ elif args.mode == "wide-integer":
     fixture = samples / "WideInteger" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string"):
+elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "function-authoring":
@@ -249,9 +249,9 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string"):
+if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops"):
     result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
-                   "remainder": "i32", "negate": "i32", "string": "bool"}[args.mode]
+                   "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
 if args.mode == "recover-conversion":
@@ -271,7 +271,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -669,6 +669,39 @@ with log.open("w") as output:
             fault = subprocess.run(prefix + fault_args, text=True, capture_output=True)
             assert fault.returncode != 0 and "arithmetic fault" in fault.stderr, fault.stderr
             capture(f"wired-{args.mode}.png")
+        elif args.mode == "string-ops":
+            click(1130,225)
+            see("Add a parameter with")
+            for index, parameter in enumerate(("first:string", "second:string"), 1):
+                click(136,69)
+                keyboard("a",True)
+                type_text(parameter)
+                click(369,69)
+                wait_for(lambda: text().count("Parameter added") >= index)
+            click(1218,69)
+            for index in (37, 38):
+                click(1090,251)
+                for _ in range(index):
+                    keyboard("Down")
+                keyboard("Return")
+                click(1090,288)
+            capture("string-operation-nodes.png")
+            for number, (start, finish) in enumerate((
+                ((245,172),(508,158)), ((245,192),(508,178)),
+                ((714,158),(732,158)), ((938,158),(269,172)),
+            ), 1):
+                drag(start,finish)
+                wait_for(lambda: text().count("Wire updated") >= number)
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            assert '"string_concat"' in saved and '"string_byte_length"' in saved
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            for expected, first, second in (("8", "Café", " λ"), ("0", "", "")):
+                subprocess.run([str(cli),"test",str(entry),"100","101",expected,first,second],check=True)
+            capture("wired-string-operations.png")
         elif args.mode in ("boolean", "string"):
             click(1130,225)
             see("Add a parameter with")

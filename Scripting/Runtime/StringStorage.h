@@ -22,6 +22,8 @@ namespace bitforge::scripting
 
 	private:
 		bool Intern(std::string_view text, Scalar& value) noexcept;
+		bool Join(Scalar left, Scalar right, Scalar& value) noexcept;
+		bool Insert(std::string text, Scalar& value);
 		bool Read(Scalar value, const char*& text, std::size_t& length) const noexcept;
 
 		std::map<std::string, Scalar, std::less<>> values;

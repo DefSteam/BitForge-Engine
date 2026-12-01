@@ -80,6 +80,16 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4400 444
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4400/4441 returned 1")
     message(FATAL_ERROR "string argument did not compare equal: ${output}${error}")
 endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4400 4481 "Café λ" "Café" " λ"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4400/4481 returned")
+    message(FATAL_ERROR "string concatenation failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4400 4521 8
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4400/4521 returned 8")
+    message(FATAL_ERROR "concatenated UTF-8 byte length failed: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3921 false false 0
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 3926")

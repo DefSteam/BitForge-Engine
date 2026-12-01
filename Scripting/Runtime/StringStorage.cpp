@@ -1,6 +1,7 @@
 #include "StringStorage.h"
 
 #include <atomic>
+#include <utility>
 
 namespace bitforge::scripting
 {
@@ -19,6 +20,9 @@ namespace bitforge::scripting
 			},
 			[](void* self, Scalar value, const char*& text, std::size_t& size) noexcept {
 				return static_cast<StringStorage*>(self)->Read(value, text, size);
+			},
+			[](void* self, Scalar left, Scalar right, Scalar& value) noexcept {
+				return static_cast<StringStorage*>(self)->Join(left, right, value);
 			}};
 	}
 
@@ -40,6 +44,49 @@ namespace bitforge::scripting
 		}
 		if (slots.size() == max_strings || text.size() > MaxScriptStringBytes - bytes)
 			return false;
+		try
+		{
+			return Insert(std::string(text), value);
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool StringStorage::Join(Scalar left, Scalar right, Scalar& value) noexcept
+	{
+		const char* first;
+		const char* second;
+		std::size_t first_size;
+		std::size_t second_size;
+		if (!Read(left, first, first_size) || !Read(right, second, second_size) ||
+			second_size > MaxScriptStringBytes - first_size)
+			return false;
+		try
+		{
+			std::string text;
+			text.reserve(first_size + second_size);
+			text.append(first, first_size);
+			text.append(second, second_size);
+			const auto found = values.find(text);
+			if (found != values.end())
+			{
+				value = found->second;
+				return true;
+			}
+			if (slots.size() == max_strings || text.size() > MaxScriptStringBytes - bytes)
+				return false;
+			return Insert(std::move(text), value);
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool StringStorage::Insert(std::string text, Scalar& value)
+	{
 		if (domain == 0)
 		{
 			const auto identity = next_domain.fetch_add(1, std::memory_order_relaxed);
@@ -48,24 +95,17 @@ namespace bitforge::scripting
 			domain = identity;
 		}
 		const Scalar handle = EncodeU64((domain << slot_bits) | slots.size());
+		const auto stored = values.emplace(std::move(text), handle).first;
 		try
 		{
-			const auto stored = values.emplace(text, handle).first;
-			try
-			{
-				slots.push_back(&stored->first);
-			}
-			catch (...)
-			{
-				values.erase(stored);
-				return false;
-			}
+			slots.push_back(&stored->first);
 		}
 		catch (...)
 		{
-			return false;
+			values.erase(stored);
+			throw;
 		}
-		bytes += text.size();
+		bytes += stored->first.size();
 		value = handle;
 		return true;
 	}

@@ -16,6 +16,8 @@ namespace bitforge::scripting
 				return Opcode::Predicate;
 			if (op == Binary::Remainder)
 				return Opcode::Remainder;
+			if (op == Binary::StringConcat)
+				return Opcode::StringConcat;
 			if (type == ValueType::U32)
 			{
 				switch (op)
@@ -220,6 +222,10 @@ namespace bitforge::scripting
 			case Opcode::StringConstant:
 				return op.immediate >= 0 && static_cast<std::uint64_t>(op.immediate) < fn.strings.size() &&
 					fn.strings[op.immediate].size() <= MaxScriptStringBytes && write(op.x, ValueType::String);
+			case Opcode::StringConcat:
+				return read(op.y, ValueType::String) && read(op.z, ValueType::String) && write(op.x, ValueType::String);
+			case Opcode::StringByteLength:
+				return read(op.y, ValueType::String) && write(op.x, ValueType::I32);
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -344,6 +350,7 @@ namespace bitforge::scripting
 					case Instruction::Kind::BitNot: op.opcode = Opcode::BitNot; break;
 					case Instruction::Kind::BoolNot: op.opcode = Opcode::BoolNot; break;
 					case Instruction::Kind::Negate: op.opcode = Opcode::Negate; break;
+					case Instruction::Kind::StringByteLength: op.opcode = Opcode::StringByteLength; break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
 					case Instruction::Kind::Widen: op.opcode = Opcode::Widen; break;
 					case Instruction::Kind::Call:
@@ -565,6 +572,18 @@ namespace bitforge::scripting
 					if (!strings.Intern(frame.fn->strings[op.immediate], r[op.x]))
 						return finish({Fault::Runtime, 0, location});
 					break;
+				case Opcode::StringConcat:
+					if (!strings.Concat(r[op.y], r[op.z], r[op.x]))
+						return finish({Fault::Runtime, 0, location});
+					break;
+				case Opcode::StringByteLength:
+				{
+					std::int32_t length;
+					if (!strings.ByteLength(r[op.y], length))
+						return finish({Fault::Runtime, 0, location});
+					r[op.x] = length;
+					break;
+				}
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
 				case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
 				case Opcode::I32Add: success = binary(Binary::Add); break;

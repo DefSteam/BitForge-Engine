@@ -867,6 +867,7 @@ namespace
 		const Source* input[]{&graph};
 		DebugSession session(toolchain, {});
 		constexpr FunctionId caller{4400, 4421}, callee{4400, 4401};
+		constexpr FunctionId operations{4400, 4521};
 		StringStorage storage;
 		const auto strings = storage.Access();
 		const NativeHost host{.strings = strings};
@@ -879,11 +880,18 @@ namespace
 			return result.value;
 		};
 		Require(session.ManualCompile(input), "compile Debug strings");
+		const auto check_operations = [&](TargetKind backend) {
+			const auto result = session.RunLifecycle(operations, {}, host);
+			Require(session.Target(operations) == backend && result.fault == Fault::None && result.value == 8,
+				"Debug string operations agree in both backends");
+		};
+		check_operations(TargetKind::Bytecode);
 		auto& echo = graph.graphs.at(4401);
 		auto& parameter_default = echo.nodes.at(4402).pins.at(4404).metadata.at(ParameterDefaultKey);
 		const auto initial = parameter_default;
 		check(TargetKind::Bytecode, TargetKind::Bytecode, initial);
 		WaitForPatch(session);
+		check_operations(TargetKind::Native);
 		const auto retained = check(TargetKind::Native, TargetKind::Native, initial);
 		parameter_default = "updated default";
 		Require(session.ManualCompile(input), "replace string default");

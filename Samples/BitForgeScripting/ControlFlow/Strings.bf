@@ -86,3 +86,86 @@ graph 4461 function "Empty string"
   endnode
   edge 4463 4465
 endgraph
+graph 4481 function "Concatenate text"
+  node 4482 "entry"
+    pin 4483 exec-out "then" "" ""
+    endpin
+    pin 4484 data-out "first" "string" ""
+      meta "index" "0"
+    endpin
+    pin 4485 data-out "second" "string" ""
+      meta "index" "1"
+    endpin
+  endnode
+  node 4486 "string_concat"
+    pin 4487 data-in "left" "string" ""
+    endpin
+    pin 4488 data-in "right" "string" ""
+    endpin
+    pin 4489 data-out "value" "string" ""
+    endpin
+  endnode
+  node 4490 "return"
+    pin 4491 exec-in "in" "" ""
+    endpin
+    pin 4492 data-in "value" "string" ""
+    endpin
+  endnode
+  edge 4483 4491
+  edge 4484 4487
+  edge 4485 4488
+  edge 4489 4492
+endgraph
+graph 4501 function "Byte length"
+  node 4502 "entry"
+    pin 4503 exec-out "then" "" ""
+    endpin
+    pin 4504 data-out "text" "string" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 4505 "string_byte_length"
+    pin 4506 data-in "input" "string" ""
+    endpin
+    pin 4507 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 4508 "return"
+    pin 4509 exec-in "in" "" ""
+    endpin
+    pin 4510 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 4503 4509
+  edge 4504 4506
+  edge 4507 4510
+endgraph
+graph 4521 function "Concatenated literal byte length"
+  node 4522 "entry"
+    pin 4523 exec-out "then" "" ""
+    endpin
+  endnode
+  node 4524 "string_concat"
+    pin 4525 data-in "left" "string" "Café"
+    endpin
+    pin 4526 data-in "right" "string" " λ"
+    endpin
+    pin 4527 data-out "value" "string" ""
+    endpin
+  endnode
+  node 4528 "string_byte_length"
+    pin 4529 data-in "input" "string" ""
+    endpin
+    pin 4530 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 4531 "return"
+    pin 4532 exec-in "in" "" ""
+    endpin
+    pin 4533 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 4523 4532
+  edge 4527 4529
+  edge 4530 4533
+endgraph

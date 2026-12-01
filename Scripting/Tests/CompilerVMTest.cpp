@@ -590,6 +590,90 @@ namespace
 		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject invalid string constant index");
 	}
 
+	void CheckStringOperations(const std::filesystem::path& samples)
+	{
+		const auto source = Load(samples / "ControlFlow" / "Strings.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile string operations");
+		const auto encoded = Encode(ir);
+		const auto vm = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(vm.has_value(), "verify string operations");
+
+		StringStorage storage;
+		const auto strings = storage.Access();
+		const NativeHost host{.strings = strings};
+		const auto intern = [&](std::string_view bytes) {
+			Scalar value;
+			Require(strings.Intern(bytes, value), "intern operand");
+			return value;
+		};
+		const auto concat = [&](Scalar left, Scalar right, Fault fault = Fault::None) {
+			const auto interpreted = Execute(*vm, {4400, 4481}, std::array{left, right}, host);
+			const auto native = generated::graph_4400_4481(host, left, right);
+			Require(interpreted.fault == fault && interpreted.fault == native.fault &&
+				interpreted.value == native.value && interpreted.location == native.location, "VM/native concatenation agrees");
+			if (fault == Fault::Runtime)
+				Require(interpreted.location == SourceLocation{{4400, 4481}, 4486, 4489},
+					"string budget fault identifies concatenation output");
+			return interpreted.value;
+		};
+		const auto length = [&](Scalar value, std::int32_t expected) {
+			const auto interpreted = Execute(*vm, {4400, 4501}, std::array{value}, host);
+			const auto native = generated::graph_4400_4501(host, value);
+			Require(interpreted.fault == Fault::None && native.fault == Fault::None &&
+				interpreted.value == expected && native.value == expected, "VM/native byte length agrees");
+		};
+		std::string_view text;
+		const auto first = intern("Café");
+		const auto second = intern(" λ");
+		const auto joined = concat(first, second);
+		Require(strings.Read(joined, text) && text == "Café λ" && concat(first, second) == joined,
+			"join preserves exact bytes and shares equivalent values");
+		Require(concat(0, first) == first && concat(first, 0) == first && concat(0, 0) == 0, "empty string is identity");
+		length(joined, 8);
+		length(0, 0);
+		const auto binary = concat(intern(std::string_view("a\0", 2)), intern("b"));
+		Require(strings.Read(binary, text) && text == std::string_view("a\0b", 3), "join retains embedded NUL");
+		length(binary, 3);
+		const auto literal_vm = Execute(*vm, {4400, 4521}, {}, host);
+		const auto literal_native = generated::graph_4400_4521(host);
+		Require(literal_vm.fault == Fault::None && literal_native.fault == Fault::None &&
+			literal_vm.value == 8 && literal_native.value == 8, "compose the authored string expressions");
+
+		storage.Reset();
+		Scalar unchanged = 42;
+		std::int32_t size = 42;
+		Require(!strings.Concat(0, first, unchanged) && unchanged == 42 && !strings.ByteLength(first, size) && size == 42,
+			"stale handles fail without writing output");
+		const auto large = intern(std::string(MaxScriptStringBytes - 2, 'x'));
+		const auto small = intern("ab");
+		concat(large, large, Fault::Runtime);
+		concat(large, small, Fault::Runtime);
+		length(small, 2);
+
+		storage.Reset();
+		const auto a = intern("first");
+		const auto b = intern("second");
+		const auto existing = intern("firstsecond");
+		for (std::size_t i = 0; i < 4093; ++i)
+			intern(std::to_string(i));
+		Require(concat(a, b) == existing, "a duplicate remains available at the slot limit");
+		concat(b, a, Fault::Runtime);
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({4400, 4501}).code)
+			if (op.opcode == Opcode::StringByteLength)
+				op.y = op.x;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject malformed byte length operand");
+		invalid = encoded;
+		for (auto& op : invalid.at({4400, 4521}).code)
+			if (op.opcode == Opcode::StringConcat)
+				op.x = static_cast<Slot>(invalid.at({4400, 4521}).registers.size() - 1);
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject concatenation result of wrong type");
+	}
+
 	void CheckRemainderAndNegation(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "WideInteger" / "Arithmetic.bf");
@@ -1161,6 +1245,7 @@ int main(int argc, char** argv)
 		CheckIntegerBits(samples);
 		CheckRemainderAndNegation(samples);
 		CheckStrings(samples);
+		CheckStringOperations(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

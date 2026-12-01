@@ -170,6 +170,12 @@ namespace bitforge::scripting
 						<< step.destination << ")) ";
 					FaultAt(output, "Arithmetic", step.source);
 				}
+				else if (step.binary == Binary::StringConcat)
+				{
+					output << "  if (!host.strings.Concat(r" << step.a << ",r" << step.b << ",r"
+						<< step.destination << ")) ";
+					FaultAt(output, "Runtime", step.source);
+				}
 				else
 				{
 					const auto type = fn.registers[step.a];
@@ -183,6 +189,10 @@ namespace bitforge::scripting
 				break;
 			case Kind::BoolNot:
 				output << "  r" << step.destination << " = !r" << step.a << ";\n";
+				break;
+			case Kind::StringByteLength:
+				output << "  if (!host.strings.ByteLength(r" << step.a << ",r" << step.destination << ")) ";
+				FaultAt(output, "Runtime", step.source);
 				break;
 			case Kind::Negate:
 			{
@@ -459,7 +469,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v5() noexcept {\n"
+			<< "bitforge_script_patch_v6() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

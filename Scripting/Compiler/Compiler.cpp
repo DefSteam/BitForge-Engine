@@ -166,6 +166,7 @@ namespace bitforge::scripting
 			case Binary::BoolOr: return "bool_or";
 			case Binary::BoolXor: return "bool_xor";
 			case Binary::Remainder: return "remainder";
+			case Binary::StringConcat: return "string_concat";
 			}
 			return "?";
 		}
@@ -196,7 +197,7 @@ namespace bitforge::scripting
 			for (auto value : {Binary::Add, Binary::Subtract, Binary::Multiply, Binary::Divide, Binary::Equal, Binary::Less,
 				Binary::BitAnd, Binary::BitOr, Binary::BitXor, Binary::ShiftLeft, Binary::ShiftRight,
 				Binary::NotEqual, Binary::LessEqual, Binary::Greater, Binary::GreaterEqual,
-				Binary::BoolAnd, Binary::BoolOr, Binary::BoolXor, Binary::Remainder})
+				Binary::BoolAnd, Binary::BoolOr, Binary::BoolXor, Binary::Remainder, Binary::StringConcat})
 			{
 				if (op == BinaryName(value))
 					return value;
@@ -238,7 +239,11 @@ namespace bitforge::scripting
 
 		struct SemanticNode
 		{
-			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert, BitNot, BoolNot, Negate } kind;
+			enum class Kind
+			{
+				Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert,
+				BitNot, BoolNot, Negate, StringByteLength
+			} kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
 			Binary binary = Binary::Add;
@@ -249,7 +254,7 @@ namespace bitforge::scripting
 			bool IsExpression() const
 			{
 				return kind == Kind::Binary || kind == Kind::Convert ||
-					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate;
+					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate || kind == Kind::StringByteLength;
 			}
 		};
 
@@ -621,6 +626,12 @@ namespace bitforge::scripting
 					if (!read_input(input))
 						return false;
 				}
+				else if (op == "string_byte_length")
+				{
+					info.kind = Kind::StringByteLength;
+					if (!data("input", ValueType::String) || !output("value", ValueType::I32))
+						return false;
+				}
 				else if (const auto binary = ParseBinary(op))
 				{
 					info.kind = Kind::Binary;
@@ -631,7 +642,9 @@ namespace bitforge::scripting
 					const bool bits = IsBitwise(*binary);
 					const bool remainder = *binary == Binary::Remainder;
 					const bool predicate = IsPredicate(*binary);
+					const bool concat = *binary == Binary::StringConcat;
 					const bool accepts_type = predicate ? AcceptsPredicate(*binary, left.type) :
+						concat ? left.type == ValueType::String :
 						(bits || remainder) ? IsInteger(left.type) : IsNumeric(left.type);
 					if (!left.pin || !right.pin || !result.pin ||
 						!accepts_type ||
@@ -639,6 +652,7 @@ namespace bitforge::scripting
 						result.type != (predicate ? ValueType::Bool : left.type))
 						return Fail(bits ? "bitwise node requires integer operands, an i32 shift count for shifts, and a matching output" :
 							remainder ? "remainder requires matching integer inputs and output" :
+							concat ? "string_concat requires two string inputs and a string output" :
 							predicate ? "predicate requires matching supported input types and a Boolean output" :
 							"binary node requires matching numeric inputs and a compatible output", id);
 					if (!read_input(left) || !read_input(right))
@@ -772,6 +786,7 @@ namespace bitforge::scripting
 					case Kind::BitNot: step.kind = Instruction::Kind::BitNot; break;
 					case Kind::BoolNot: step.kind = Instruction::Kind::BoolNot; break;
 					case Kind::Negate: step.kind = Instruction::Kind::Negate; break;
+					case Kind::StringByteLength: step.kind = Instruction::Kind::StringByteLength; break;
 					default: step.kind = Instruction::Kind::Convert; break;
 					}
 					step.binary = node.binary;
@@ -1097,6 +1112,9 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::Negate:
 						output << '%' << step.destination << " = negate %" << step.a;
+						break;
+					case Instruction::Kind::StringByteLength:
+						output << '%' << step.destination << " = string_byte_length %" << step.a;
 						break;
 					case Instruction::Kind::Convert:
 					case Instruction::Kind::Widen:

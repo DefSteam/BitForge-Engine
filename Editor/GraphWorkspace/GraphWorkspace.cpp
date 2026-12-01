@@ -65,7 +65,7 @@ namespace bitforge::editor
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
 			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right",
 			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
-			"remainder", "negate"
+			"remainder", "negate", "string_concat", "string_byte_length"
 		};
 		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool", "string"};
 
@@ -1861,6 +1861,17 @@ namespace bitforge::editor
 				if (op == "member_get")
 					exec();
 				node.metadata["member"] = std::to_string(member_id);
+			}
+			else if (op == "string_concat")
+			{
+				add(DataIn,"left","string");
+				add(DataIn,"right","string");
+				add(DataOut,"value","string");
+			}
+			else if (op == "string_byte_length")
+			{
+				add(DataIn,"input","string");
+				add(DataOut,"value","i32");
 			}
 			else
 			{

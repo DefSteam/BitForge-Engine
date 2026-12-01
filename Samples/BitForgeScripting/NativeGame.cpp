@@ -141,6 +141,7 @@ int main()
 	StringStorage strings;
 	const auto access = strings.Access();
 	const auto string_result = generated::graph_4400_4421({.strings = access});
+	const auto concatenated_length = generated::graph_4400_4521({.strings = access});
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -164,6 +165,7 @@ int main()
 		remainder.fault != Fault::None || remainder.value != 0 ||
 		negate.fault != Fault::None || negate.value != -INT64_MAX ||
 		string_result.fault != Fault::None || !access.Read(string_result.value, string_text) ||
+		concatenated_length.fault != Fault::None || concatenated_length.value != 8 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),

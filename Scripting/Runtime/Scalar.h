@@ -13,7 +13,7 @@ namespace bitforge::scripting
 	enum class Binary : std::uint8_t
 	{
 		Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
-		NotEqual, LessEqual, Greater, GreaterEqual, BoolAnd, BoolOr, BoolXor, Remainder
+		NotEqual, LessEqual, Greater, GreaterEqual, BoolAnd, BoolOr, BoolXor, Remainder, StringConcat
 	};
 	using Scalar = std::int64_t;
 
