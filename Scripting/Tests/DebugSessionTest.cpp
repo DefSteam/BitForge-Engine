@@ -958,7 +958,8 @@ namespace
 		const auto widen = Read(samples / "WideInteger" / "Widen.bf");
 		const auto recover = Read(samples / "ControlFlow" / "Recover.bf");
 		const auto bits = Read(samples / "WideInteger" / "Bits.bf");
-		const Source* input[]{&values, &counter, &widen, &recover, &bits};
+		const auto predicates = Read(samples / "ControlFlow" / "Predicates.bf");
+		const Source* input[]{&values, &counter, &widen, &recover, &bits, &predicates};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile wide integers for Debug");
 		constexpr FunctionId id{2000, 2321};
@@ -984,6 +985,14 @@ namespace
 			Require(session.Target(shift) == target && shifted.fault == Fault::None && shifted.value == -1 &&
 				shift_fault.fault == Fault::Arithmetic && shift_fault.location == SourceLocation{shift, 3446, 3449},
 				"Debug shifts agree before and after native activation");
+			constexpr FunctionId predicate{3700, 3921};
+			const std::array<Scalar, 2> predicate_args{true, 2};
+			const std::array<Scalar, 2> invalid_predicate{false, 0};
+			const auto passed = session.RunLifecycle(predicate, predicate_args, {});
+			const auto eager_fault = session.RunLifecycle(predicate, invalid_predicate, {});
+			Require(session.Target(predicate) == target && passed.fault == Fault::None && passed.value == 1 &&
+				eager_fault.fault == Fault::Arithmetic && eager_fault.location == SourceLocation{predicate, 3926, 3929},
+				"Debug Boolean evaluation agrees before and after native activation");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

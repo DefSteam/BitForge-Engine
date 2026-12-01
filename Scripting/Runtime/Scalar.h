@@ -10,7 +10,11 @@
 namespace bitforge::scripting
 {
 	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64 };
-	enum class Binary : std::uint8_t { Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight };
+	enum class Binary : std::uint8_t
+	{
+		Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
+		NotEqual, LessEqual, Greater, GreaterEqual, BoolAnd, BoolOr, BoolXor
+	};
 	using Scalar = std::int64_t;
 
 	static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559,
@@ -53,6 +57,57 @@ namespace bitforge::scripting
 	constexpr bool IsBitwise(Binary op) noexcept
 	{
 		return op == Binary::BitAnd || op == Binary::BitOr || op == Binary::BitXor || IsShift(op);
+	}
+
+	constexpr bool IsBooleanBinary(Binary op) noexcept
+	{
+		return op == Binary::BoolAnd || op == Binary::BoolOr || op == Binary::BoolXor;
+	}
+
+	constexpr bool AcceptsPredicate(Binary op, ValueType type) noexcept
+	{
+		switch (op)
+		{
+		case Binary::Equal: case Binary::NotEqual: return type == ValueType::Bool || IsNumeric(type);
+		case Binary::Less: case Binary::LessEqual:
+		case Binary::Greater: case Binary::GreaterEqual: return IsNumeric(type);
+		case Binary::BoolAnd: case Binary::BoolOr: case Binary::BoolXor: return type == ValueType::Bool;
+		default: return false;
+		}
+	}
+
+	constexpr bool IsPredicate(Binary op) noexcept
+	{
+		return AcceptsPredicate(op, ValueType::I32) || IsBooleanBinary(op);
+	}
+
+	template<typename Value>
+	constexpr bool EvaluatePredicate(Binary op, Value left, Value right) noexcept
+	{
+		switch (op)
+		{
+		case Binary::Equal: return left == right;
+		case Binary::NotEqual: case Binary::BoolXor: return left != right;
+		case Binary::Less: return left < right;
+		case Binary::LessEqual: return left <= right;
+		case Binary::Greater: return left > right;
+		case Binary::GreaterEqual: return left >= right;
+		case Binary::BoolAnd: return left != Value{} && right != Value{};
+		case Binary::BoolOr: return left != Value{} || right != Value{};
+		default: return false;
+		}
+	}
+
+	constexpr bool EvaluatePackedPredicate(Binary op, ValueType type, Scalar left, Scalar right) noexcept
+	{
+		switch (type)
+		{
+		case ValueType::F32: return EvaluatePredicate(op, DecodeF32(left), DecodeF32(right));
+		case ValueType::F64: return EvaluatePredicate(op, DecodeF64(left), DecodeF64(right));
+		case ValueType::U32: return EvaluatePredicate(op, DecodeU32(left), DecodeU32(right));
+		case ValueType::U64: return EvaluatePredicate(op, DecodeU64(left), DecodeU64(right));
+		default: return EvaluatePredicate(op, left, right);
+		}
 	}
 
 	constexpr Scalar IntegerFromBits(ValueType type, std::uint64_t bits) noexcept

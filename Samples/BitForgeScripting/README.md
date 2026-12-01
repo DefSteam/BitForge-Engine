@@ -39,6 +39,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 
 `ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
+`ControlFlow/Predicates.bf` demonstrates Boolean logic and numeric comparisons. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3700 3921 true true 2` to evaluate a Boolean AND and a numeric comparison. The CLI accepts `true`, `false`, `1`, and `0` for Boolean arguments and expected results, and prints Boolean results as `1` or `0`. The same graph with arguments `false 0` reports a division fault from the right input.
+
 `ControlFlow/Defaults.bf` sums a required argument and two default parameters. Graph `1341` passes 30 and uses the defaults 7 and 5 to return 42. Graph `1381` overrides the second argument with a pin literal and uses the third parameter's default to return 43. To edit the default, open **Add three values**, click its **second** entry output, change the value in the inspector, and click **Apply default**, **Save**, and **Compile**. Save controls the CLI-visible source. Compile controls Debug activation.
 
 To author a caller in the editor, open the project and create a function with an entry and a `u32` return. Use **Parameters and calls** to add `seed:u32=22` and a call to **Add three values**. Wire entry to call and call to return. Wire `seed` to `arg0` and the result local to the return value. Leave `arg1` and `arg2` blank to inherit their defaults. The result for input 22 is 34. Save and manually compile the graph to validate the new call.

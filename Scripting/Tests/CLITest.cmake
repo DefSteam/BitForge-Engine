@@ -52,6 +52,22 @@ if(result EQUAL 0 OR NOT error MATCHES "expected 99, received 45")
     message(FATAL_ERROR "graph test did not reject an unexpected result: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3921 true true 2
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3700/3921 returned 1")
+    message(FATAL_ERROR "Boolean argument or result failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3921 false false 0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 3926")
+    message(FATAL_ERROR "Boolean graph skipped a faulting right operand: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3901 0 2
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid bool argument at slot 0")
+    message(FATAL_ERROR "Boolean argument accepted a value outside its type: ${output}${error}")
+endif()
+
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 700 840 4294967295 4294967294 1
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 700/840 returned 4294967295")

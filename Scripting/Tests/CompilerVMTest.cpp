@@ -519,6 +519,75 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 3586, "complement rejects floating point");
 	}
 
+	void CheckPredicates(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Predicates.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile Boolean operations and comparisons");
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("const bool 0 @3958/3960") != std::string_view::npos,
+			"fold Boolean negation of a constant comparison");
+		const auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify predicate bytecode");
+		const auto check = [&](Id id, std::span<const Scalar> args, RunResult native, bool expected) {
+			const auto vm = Execute(*verified, {3700, id}, args);
+			Require(vm.fault == Fault::None && vm.value == expected && vm.fault == native.fault &&
+				vm.value == native.value, "predicate matches expected VM and native result");
+		};
+		for (bool left : {false, true})
+		{
+			check(3901, std::array<Scalar, 1>{left}, generated::graph_3700_3901({}, left), !left);
+			for (bool right : {false, true})
+			{
+				const std::array<Scalar, 2> args{left, right};
+				check(3701, args, generated::graph_3700_3701({}, left, right), left && right);
+				check(3721, args, generated::graph_3700_3721({}, left, right), left || right);
+				check(3741, args, generated::graph_3700_3741({}, left, right), left != right);
+				check(3761, args, generated::graph_3700_3761({}, left, right), left == right);
+			}
+		}
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		const float nan32 = std::numeric_limits<float>::quiet_NaN();
+		const auto f64 = [](double a, double b) { return std::array{EncodeF64(a), EncodeF64(b)}; };
+		const auto f32 = [](float a, float b) { return std::array{EncodeF32(a), EncodeF32(b)}; };
+		check(3781, f64(nan, nan), generated::graph_3700_3781({}, nan, nan), true);
+		check(3781, f64(-0.0, 0.0), generated::graph_3700_3781({}, -0.0, 0.0), false);
+		check(3801, f64(0.0, nan), generated::graph_3700_3801({}, 0.0, nan), false);
+		check(3801, f64(-0.0, 0.0), generated::graph_3700_3801({}, -0.0, 0.0), true);
+		check(3821, std::array{EncodeU64(UINT64_MAX), Scalar{1}}, generated::graph_3700_3821({}, UINT64_MAX, 1), true);
+		check(3841, f32(nan32, 0.0f), generated::graph_3700_3841({}, nan32, 0.0f), false);
+		check(3841, f32(1.0f, 1.0f), generated::graph_3700_3841({}, 1.0f, 1.0f), true);
+		check(3861, f32(nan32, nan32), generated::graph_3700_3861({}, nan32, nan32), false);
+		check(3861, f32(0.0f, -0.0f), generated::graph_3700_3861({}, 0.0f, -0.0f), true);
+		check(3881, f64(nan, 1.0), generated::graph_3700_3881({}, nan, 1.0), false);
+		check(3881, f64(-1.0, 1.0), generated::graph_3700_3881({}, -1.0, 1.0), true);
+		check(3921, std::array<Scalar, 2>{true, 2}, generated::graph_3700_3921({}, true, 2), true);
+		check(3951, {}, generated::graph_3700_3951({}), false);
+		const auto eager = Execute(*verified, {3700, 3921}, std::array<Scalar, 2>{false, 0});
+		const auto native = generated::graph_3700_3921({}, false, 0);
+		Require(eager.fault == Fault::Arithmetic && eager.fault == native.fault &&
+			eager.location == native.location && eager.location == SourceLocation{{3700, 3921}, 3926, 3929},
+			"Boolean AND evaluates a faulting right operand even when the left is false");
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({3700, 3701}).code)
+			if (op.opcode == Opcode::Predicate)
+				op.binary = Binary::Less;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject order comparison on Boolean registers");
+		invalid = encoded;
+		for (auto& op : invalid.at({3700, 3801}).code)
+			if (op.opcode == Opcode::Predicate)
+				op.binary = Binary::BoolAnd;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject Boolean logic on numeric registers");
+		auto& bad = source.graphs.at(3701).nodes.at(3706);
+		bad.operation = "less";
+		Require(!Compile(inputs, {}, ir, error) && error.location.node == 3706, "compiler rejects Boolean order");
+	}
+
 	void CheckRecoverableConversion(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "ControlFlow" / "Recover.bf");
@@ -936,6 +1005,7 @@ int main(int argc, char** argv)
 		CheckWidening(samples);
 		CheckRecoverableConversion(samples);
 		CheckIntegerBits(samples);
+		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();

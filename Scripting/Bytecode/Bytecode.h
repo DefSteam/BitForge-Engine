@@ -10,15 +10,15 @@ namespace bitforge::scripting
 	enum class Opcode : std::uint8_t
 	{
 		I32Constant, BoolConstant, LoadLocal, StoreLocal,
-		I32Add, I32Subtract, I32Multiply, I32Divide, I32Equal, I32Less,
+		I32Add, I32Subtract, I32Multiply, I32Divide,
 		Call, Native, Jump, Branch, Return,
-		F32Constant, F32Add, F32Subtract, F32Multiply, F32Divide, F32Equal, F32Less,
-		U32Constant, U32Add, U32Subtract, U32Multiply, U32Divide, U32Equal, U32Less,
+		F32Constant, F32Add, F32Subtract, F32Multiply, F32Divide,
+		U32Constant, U32Add, U32Subtract, U32Multiply, U32Divide,
 		Convert,
-		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide, F64Equal, F64Less,
-		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide, I64Equal, I64Less,
-		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide, U64Equal, U64Less,
-		Widen, TryConvert, Bitwise, BitNot
+		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide,
+		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide,
+		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide,
+		Widen, TryConvert, Bitwise, BitNot, Predicate, BoolNot
 	};
 
 	struct BytecodeOp

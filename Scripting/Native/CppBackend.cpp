@@ -138,10 +138,10 @@ namespace bitforge::scripting
 					WriteFromScalar(output, type, "value");
 					output << ";\n  }\n";
 				}
-				else if (step.binary == Binary::Equal || step.binary == Binary::Less)
+				else if (IsPredicate(step.binary))
 				{
-					output << "  r" << step.destination << " = r" << step.a
-						<< (step.binary == Binary::Equal ? " == " : " < ") << 'r' << step.b << ";\n";
+					output << "  r" << step.destination << " = EvaluatePredicate(static_cast<Binary>("
+						<< static_cast<unsigned>(step.binary) << "),r" << step.a << ",r" << step.b << ");\n";
 				}
 				else
 				{
@@ -153,6 +153,9 @@ namespace bitforge::scripting
 						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";
 					FaultAt(output, "Arithmetic", step.source);
 				}
+				break;
+			case Kind::BoolNot:
+				output << "  r" << step.destination << " = !r" << step.a << ";\n";
 				break;
 			case Kind::BitNot:
 			{

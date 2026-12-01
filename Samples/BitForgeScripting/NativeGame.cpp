@@ -134,6 +134,7 @@ int main()
 	const auto widening = generated::graph_3000_3141({});
 	const auto fallback = generated::graph_3300_3301({}, 1e20);
 	const auto shift = generated::graph_3400_3441({}, INT64_MIN, 63);
+	const auto predicate = generated::graph_3700_3921({}, true, 2);
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
@@ -152,6 +153,7 @@ int main()
 		widening.fault != Fault::None || widening.value != UINT32_MAX ||
 		fallback.fault != Fault::None || fallback.value != -17 ||
 		shift.fault != Fault::None || shift.value != -1 ||
+		predicate.fault != Fault::None || predicate.value != 1 ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

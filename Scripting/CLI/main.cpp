@@ -364,10 +364,14 @@ namespace
 
 		const auto& signature = function->second.signature;
 		const auto parse = [](ValueType type, std::string_view text, Scalar& value) {
+			if (type == ValueType::Bool && ParseScalarLiteral(type, text, value))
+				return true;
 			if (type == ValueType::U32 || IsWideScalar(type))
 				return ParseScalarLiteral(type, text, value);
 			std::int32_t narrow;
 			if (!ParseInteger(text, narrow))
+				return false;
+			if (type == ValueType::Bool && !ValidScalar(type, narrow))
 				return false;
 			value = narrow;
 			return true;
@@ -375,16 +379,17 @@ namespace
 		if (argument_text.size() != signature.parameters.size())
 			return Report(path, {0, "test arguments must match the function's parameter count"});
 		std::vector<Scalar> arguments(argument_text.size());
+		const auto type_label = [](ValueType type) {
+			return IsWideScalar(type) || type == ValueType::Bool ?
+				std::string(ScalarTypeName(type)) : std::string("32-bit integer");
+		};
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
-				return Report(path, {0, (IsWideScalar(signature.parameters[i]) ?
-					"invalid " + std::string(ScalarTypeName(signature.parameters[i])) + " argument at slot " :
-					"invalid 32-bit integer argument at slot ") + std::to_string(i)});
+				return Report(path, {0, "invalid " + type_label(signature.parameters[i]) +
+					" argument at slot " + std::to_string(i)});
 		Scalar expected;
 		if (!parse(signature.result, expected_text, expected))
-			return Report(path, {0, IsWideScalar(signature.result) ?
-				"invalid expected " + std::string(ScalarTypeName(signature.result)) + " result" :
-				"invalid expected 32-bit integer result"});
+			return Report(path, {0, "invalid expected " + type_label(signature.result) + " result"});
 		const auto format = [&](Scalar value) {
 			if (signature.result == ValueType::F64)
 			{

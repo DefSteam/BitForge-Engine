@@ -63,9 +63,10 @@ namespace bitforge::editor
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
-			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right"
+			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right",
+			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not"
 		};
-		constexpr std::array numeric_types{"i32", "u32", "f32", "f64", "i64", "u64"};
+		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool"};
 
 		void Require(bool valid)
 		{
@@ -199,7 +200,7 @@ namespace bitforge::editor
 			ToggleFunctions, CloseFunctions, AddParameter, AddCall };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
-			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, numeric_type_list;
+			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list;
 		std::array<veyra::WidgetHandle, 5> function_controls;
@@ -456,8 +457,8 @@ namespace bitforge::editor
 				10,165,rail-20,20,true);
 			std::vector<std::string> node_names(palette.begin(),palette.end());
 			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
-			numeric_type_list = Place(ui.create_dropdown(controls,
-				std::vector<std::string>(numeric_types.begin(),numeric_types.end())),172,187,72,29,true);
+			scalar_type_list = Place(ui.create_dropdown(controls,
+				std::vector<std::string>(scalar_types.begin(),scalar_types.end())),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
 			inspector = Place(ui.create_text_box(controls,"Select an input or parameter"),10,272,rail-20,26,true);
@@ -1725,9 +1726,11 @@ namespace bitforge::editor
 				node.pins.emplace(document->NewId(), Pin{kind,name,type,value,{}});
 			};
 			using enum PinKind;
-			const auto selected_type = ui.selected_index(numeric_type_list);
-			const char* numeric_type = selected_type && selected_type.value() < numeric_types.size() ?
-				numeric_types[selected_type.value()] : numeric_types.front();
+			const auto selected_type = ui.selected_index(scalar_type_list);
+			const char* scalar_type = selected_type && selected_type.value() < scalar_types.size() ?
+				scalar_types[selected_type.value()] : scalar_types.front();
+			const auto selected_scalar = *ParseScalarType(scalar_type);
+			const char* zero = selected_scalar == ValueType::Bool ? "false" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
 			if (op == "entry") add(ExecOut,"then");
@@ -1735,7 +1738,7 @@ namespace bitforge::editor
 			{
 				add(ExecIn,"in");
 				if (current->kind == GraphKind::Function)
-					add(DataIn,"value",numeric_type,"0");
+					add(DataIn,"value",scalar_type,zero);
 			}
 			else if (op == "branch")
 			{
@@ -1744,7 +1747,7 @@ namespace bitforge::editor
 			}
 			else if (op == "local")
 			{
-				std::string type = numeric_type, initial = "0";
+				std::string type = scalar_type, initial = zero;
 				Id member_id = 0;
 				if (const auto* member = SelectedVariable(member_id))
 				{
@@ -1770,7 +1773,7 @@ namespace bitforge::editor
 				});
 				const auto destination = result == target->second.pins.end() ? std::nullopt :
 					ParseScalarType(result->second.type);
-				if (!destination || !CanConvertNumeric(*ParseScalarType(numeric_type), *destination))
+				if (!destination || !CanConvertNumeric(selected_scalar, *destination))
 				{
 					Status("Choose an input type different from the numeric result local.");
 					return;
@@ -1778,20 +1781,20 @@ namespace bitforge::editor
 				node.operation = "try_convert";
 				node.metadata["result"] = std::to_string(target->first);
 				add(ExecIn,"in");
-				add(DataIn,"input",numeric_type,"0");
+				add(DataIn,"input",scalar_type,"0");
 				add(ExecOut,"success");
 				add(ExecOut,"failure");
 			}
 			else if (std::string_view destination = palette[choice.value()]; destination.starts_with("convert to "))
 			{
 				destination.remove_prefix(std::string_view("convert to ").size());
-				if (destination == numeric_type)
+				if (!CanConvertNumeric(selected_scalar, *ParseScalarType(destination)))
 				{
 					Status("Choose a source type different from the conversion output.");
 					return;
 				}
 				node.operation = "convert";
-				add(DataIn,"input",numeric_type,"0");
+				add(DataIn,"input",scalar_type,"0");
 				add(DataOut,"value",destination.data());
 			}
 			else if (op == "store")
@@ -1861,19 +1864,32 @@ namespace bitforge::editor
 			else
 			{
 				const bool shift = op == "shift_left" || op == "shift_right";
-				if ((shift || op.starts_with("bit_")) && !IsInteger(*ParseScalarType(numeric_type)))
+				const bool bits = shift || op.starts_with("bit_");
+				const bool logical = op.starts_with("bool_");
+				const bool equality = op == "equal" || op == "not_equal";
+				const bool ordered = op == "less" || op == "less_equal" || op == "greater" || op == "greater_equal";
+				if (bits && !IsInteger(selected_scalar))
 				{
 					Status("Choose an integer type for the bitwise node.");
 					return;
 				}
-				if (op == "bit_not")
-					add(DataIn,"input",numeric_type,"0");
+				if (selected_scalar == ValueType::Bool && !logical && !equality)
+				{
+					Status("Choose a numeric type for this node.");
+					return;
+				}
+				const char* operand_type = logical ? "bool" : scalar_type;
+				const bool boolean_operand = logical || selected_scalar == ValueType::Bool;
+				const char* left = boolean_operand ? "false" : "0";
+				const char* right = boolean_operand ? "true" : "1";
+				if (op == "bit_not" || op == "bool_not")
+					add(DataIn,"input",operand_type,left);
 				else
 				{
-					add(DataIn,"left",numeric_type,"0");
-					add(DataIn,"right",shift ? "i32" : numeric_type,"1");
+					add(DataIn,"left",operand_type,left);
+					add(DataIn,"right",shift ? "i32" : operand_type,right);
 				}
-				add(DataOut,"value",op == "equal" || op == "less" ? "bool" : numeric_type);
+				add(DataOut,"value",equality || ordered || logical ? "bool" : operand_type);
 			}
 			const auto point = canvas.ToGraph({60+float(current->nodes.size()%4)*224,115+float(current->nodes.size()/4)*140});
 			Diagnostic diag;

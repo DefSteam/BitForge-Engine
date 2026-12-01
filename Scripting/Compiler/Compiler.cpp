@@ -140,6 +140,13 @@ namespace bitforge::scripting
 			case Binary::BitXor: return "bit_xor";
 			case Binary::ShiftLeft: return "shift_left";
 			case Binary::ShiftRight: return "shift_right";
+			case Binary::NotEqual: return "not_equal";
+			case Binary::LessEqual: return "less_equal";
+			case Binary::Greater: return "greater";
+			case Binary::GreaterEqual: return "greater_equal";
+			case Binary::BoolAnd: return "bool_and";
+			case Binary::BoolOr: return "bool_or";
+			case Binary::BoolXor: return "bool_xor";
 			}
 			return "?";
 		}
@@ -168,7 +175,9 @@ namespace bitforge::scripting
 		std::optional<Binary> ParseBinary(std::string_view op)
 		{
 			for (auto value : {Binary::Add, Binary::Subtract, Binary::Multiply, Binary::Divide, Binary::Equal, Binary::Less,
-				Binary::BitAnd, Binary::BitOr, Binary::BitXor, Binary::ShiftLeft, Binary::ShiftRight})
+				Binary::BitAnd, Binary::BitOr, Binary::BitXor, Binary::ShiftLeft, Binary::ShiftRight,
+				Binary::NotEqual, Binary::LessEqual, Binary::Greater, Binary::GreaterEqual,
+				Binary::BoolAnd, Binary::BoolOr, Binary::BoolXor})
 			{
 				if (op == BinaryName(value))
 					return value;
@@ -190,7 +199,7 @@ namespace bitforge::scripting
 
 		struct SemanticNode
 		{
-			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert, BitNot } kind;
+			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert, BitNot, BoolNot } kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
 			Binary binary = Binary::Add;
@@ -198,7 +207,10 @@ namespace bitforge::scripting
 			FunctionId callee;
 			BindingId binding;
 
-			bool IsExpression() const { return kind == Kind::Binary || kind == Kind::Convert || kind == Kind::BitNot; }
+			bool IsExpression() const
+			{
+				return kind == Kind::Binary || kind == Kind::Convert || kind == Kind::BitNot || kind == Kind::BoolNot;
+			}
 		};
 
 		struct Function
@@ -549,13 +561,16 @@ namespace bitforge::scripting
 					if (!read_input(input))
 						return false;
 				}
-				else if (op == "bit_not")
+				else if (op == "bit_not" || op == "bool_not")
 				{
-					info.kind = Kind::BitNot;
+					const bool boolean = op == "bool_not";
+					info.kind = boolean ? Kind::BoolNot : Kind::BitNot;
 					const auto input = ports.Take(PinKind::DataIn, "input");
 					const auto result = ports.Take(PinKind::DataOut, "value");
-					if (!input.pin || !result.pin || !IsInteger(input.type) || result.type != input.type)
-						return Fail("bit_not requires matching integer input and output", id);
+					if (!input.pin || !result.pin || (boolean ? input.type != ValueType::Bool : !IsInteger(input.type)) ||
+						result.type != input.type)
+						return Fail(boolean ? "bool_not requires Boolean input and output" :
+							"bit_not requires matching integer input and output", id);
 					if (!read_input(input))
 						return false;
 				}
@@ -567,11 +582,15 @@ namespace bitforge::scripting
 					const auto right = ports.Take(PinKind::DataIn, "right");
 					const auto result = ports.Take(PinKind::DataOut, "value");
 					const bool bits = IsBitwise(*binary);
+					const bool predicate = IsPredicate(*binary);
+					const bool accepts_type = predicate ? AcceptsPredicate(*binary, left.type) :
+						bits ? IsInteger(left.type) : IsNumeric(left.type);
 					if (!left.pin || !right.pin || !result.pin ||
-						(bits ? !IsInteger(left.type) : !IsNumeric(left.type)) ||
+						!accepts_type ||
 						right.type != (IsShift(*binary) ? ValueType::I32 : left.type) ||
-						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
+						result.type != (predicate ? ValueType::Bool : left.type))
 						return Fail(bits ? "bitwise node requires integer operands, an i32 shift count for shifts, and a matching output" :
+							predicate ? "predicate requires matching supported input types and a Boolean output" :
 							"binary node requires matching numeric inputs and a compatible output", id);
 					if (!read_input(left) || !read_input(right))
 						return false;
@@ -696,8 +715,13 @@ namespace bitforge::scripting
 					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
 						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
 					const bool binary = node.kind == Kind::Binary;
-					step.kind = binary ? Instruction::Kind::Binary : node.kind == Kind::BitNot ?
-						Instruction::Kind::BitNot : Instruction::Kind::Convert;
+					switch (node.kind)
+					{
+					case Kind::Binary: step.kind = Instruction::Kind::Binary; break;
+					case Kind::BitNot: step.kind = Instruction::Kind::BitNot; break;
+					case Kind::BoolNot: step.kind = Instruction::Kind::BoolNot; break;
+					default: step.kind = Instruction::Kind::Convert; break;
+					}
 					step.binary = node.binary;
 					if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
 						(binary && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
@@ -716,12 +740,12 @@ namespace bitforge::scripting
 				return definition.kind == Instruction::Kind::Constant ?
 					std::optional<Scalar>{definition.constant} : std::nullopt;
 			};
-			if (step.kind == Instruction::Kind::BitNot)
+			if (step.kind == Instruction::Kind::BitNot || step.kind == Instruction::Kind::BoolNot)
 			{
 				if (const auto constant = defining_constant(step.a))
 				{
+					step.constant = step.kind == Instruction::Kind::BoolNot ? !*constant : BitNot(input.type, *constant);
 					step.kind = Instruction::Kind::Constant;
-					step.constant = BitNot(input.type, *constant);
 					step.a = NoSlot;
 				}
 			}
@@ -738,44 +762,18 @@ namespace bitforge::scripting
 					const auto type = output.registers[step.a];
 					if (IsBitwise(step.binary))
 						valid = BitwiseArithmetic(step.binary, type, *left, *right, folded);
-					else if (type == ValueType::F32 || type == ValueType::F64)
-					{
-						const double a = type == ValueType::F64 ? DecodeF64(*left) : DecodeF32(*left);
-						const double b = type == ValueType::F64 ? DecodeF64(*right) : DecodeF32(*right);
-						switch (step.binary)
-						{
-						case Binary::Equal: folded = a == b; break;
-						case Binary::Less: folded = a < b; break;
-						default:
-							valid = type == ValueType::F64 ? DoubleArithmetic(step.binary, *left, *right, folded) :
-								FloatArithmetic(step.binary, *left, *right, folded);
-							break;
-						}
-					}
-					else if (type == ValueType::U32 || type == ValueType::U64)
-					{
-						switch (step.binary)
-						{
-						case Binary::Equal: folded = *left == *right; break;
-						case Binary::Less:
-							folded = type == ValueType::U64 ? DecodeU64(*left) < DecodeU64(*right) : DecodeU32(*left) < DecodeU32(*right);
-							break;
-						default:
-							valid = type == ValueType::U64 ? Unsigned64Arithmetic(step.binary, *left, *right, folded) :
-								UnsignedArithmetic(step.binary, *left, *right, folded);
-							break;
-						}
-					}
+					else if (IsPredicate(step.binary))
+						folded = EvaluatePackedPredicate(step.binary, type, *left, *right);
 					else
 					{
-						switch (step.binary)
+						switch (type)
 						{
-						case Binary::Equal: folded = *left == *right; break;
-						case Binary::Less: folded = *left < *right; break;
-						default:
-							valid = type == ValueType::I64 ? Signed64Arithmetic(step.binary, *left, *right, folded) :
-								IntegerArithmetic(step.binary, *left, *right, folded);
-							break;
+						case ValueType::F32: valid = FloatArithmetic(step.binary, *left, *right, folded); break;
+						case ValueType::F64: valid = DoubleArithmetic(step.binary, *left, *right, folded); break;
+						case ValueType::U32: valid = UnsignedArithmetic(step.binary, *left, *right, folded); break;
+						case ValueType::U64: valid = Unsigned64Arithmetic(step.binary, *left, *right, folded); break;
+						case ValueType::I64: valid = Signed64Arithmetic(step.binary, *left, *right, folded); break;
+						default: valid = IntegerArithmetic(step.binary, *left, *right, folded); break;
 						}
 					}
 					if (valid)
@@ -1023,6 +1021,9 @@ namespace bitforge::scripting
 					case Instruction::Kind::BitNot:
 						output << '%' << step.destination << " = bit_not %" << step.a;
 						break;
+				case Instruction::Kind::BoolNot:
+					output << '%' << step.destination << " = bool_not %" << step.a;
+					break;
 					case Instruction::Kind::Convert:
 					case Instruction::Kind::Widen:
 						output << '%' << step.destination << " = "
