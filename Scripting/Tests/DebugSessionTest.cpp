@@ -1,4 +1,5 @@
 #include "DebugSession.h"
+#include "StringStorage.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "ScriptWorld.h"
@@ -566,7 +567,7 @@ namespace
 				std::filesystem::remove_all(path, ignored);
 			}
 		} workspace{temporary};
-		for (const auto* name : {"Execution.h", "Scalar.h", "SourceId.h", "DebugOperation.h"})
+		for (const auto* name : {"Execution.h", "Scalar.h", "ScriptStrings.h", "SourceId.h", "DebugOperation.h"})
 			std::filesystem::copy_file(toolchain.runtime_headers / name, workspace.path / name);
 		std::filesystem::copy_file(toolchain.debug_headers / "PatchABI.h", workspace.path / "PatchABI.h");
 		toolchain.runtime_headers = toolchain.debug_headers = workspace.path;
@@ -857,6 +858,74 @@ namespace
 		Require(session.Target(callee) == TargetKind::Native, "changing defaults keeps callee native");
 		WaitForPatch(session);
 		check(caller, TargetKind::Native, 46);
+	}
+
+	void CheckStrings(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		auto graph = Read(samples / "ControlFlow" / "Strings.bf");
+		const Source* input[]{&graph};
+		DebugSession session(toolchain, {});
+		constexpr FunctionId caller{4400, 4421}, callee{4400, 4401};
+		StringStorage storage;
+		const auto strings = storage.Access();
+		const NativeHost host{.strings = strings};
+		const auto check = [&](TargetKind caller_kind, TargetKind callee_kind, std::string_view expected) {
+			Require(session.Target(caller) == caller_kind && session.Target(callee) == callee_kind, "string call routing");
+			const auto result = session.RunLifecycle(caller, {}, host);
+			std::string_view text;
+			Require(result.fault == Fault::None && strings.Read(result.value, text) && text == expected,
+				"string call uses one host domain across both execution modes");
+			return result.value;
+		};
+		Require(session.ManualCompile(input), "compile Debug strings");
+		auto& echo = graph.graphs.at(4401);
+		auto& parameter_default = echo.nodes.at(4402).pins.at(4404).metadata.at(ParameterDefaultKey);
+		const auto initial = parameter_default;
+		check(TargetKind::Bytecode, TargetKind::Bytecode, initial);
+		WaitForPatch(session);
+		const auto retained = check(TargetKind::Native, TargetKind::Native, initial);
+		parameter_default = "updated default";
+		Require(session.ManualCompile(input), "replace string default");
+		check(TargetKind::Bytecode, TargetKind::Native, parameter_default);
+		WaitForPatch(session);
+		check(TargetKind::Native, TargetKind::Native, parameter_default);
+		std::erase_if(echo.edges, [](const Edge& edge) { return edge.destination == 4407; });
+		echo.nodes.at(4405).pins.at(4407).default_value = "replacement";
+		Require(session.ManualCompile(input), "replace string-returning body");
+		check(TargetKind::Native, TargetKind::Bytecode, "replacement");
+		WaitForPatch(session);
+		check(TargetKind::Native, TargetKind::Native, "replacement");
+		std::string_view text;
+		Require(strings.Read(retained, text) && text == initial, "returned bytes survive patch retirement");
+		StringStorage foreign;
+		Require(session.RunLifecycle(callee, std::array{retained}, {.strings = foreign.Access()}).fault == Fault::InvalidArguments,
+			"Debug rejects foreign handles before entering native code");
+
+		graph.kind = AssetKind::Class;
+		auto& event = graph.graphs.at(4421);
+		event.kind = GraphKind::Event;
+		event.nodes.at(4430).pins.erase(4432);
+		std::erase(event.edges, Edge{4426, 4432});
+		DebugSession interpreted(toolchain, {}, DebugMode::Interpreted);
+		Require(interpreted.ManualCompile(input), "compile a string-using lifecycle event");
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "String breakpoint actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create string breakpoint actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = caller.asset;
+		attachment.update = caller.graph;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(interpreted.Lifecycle()) && world.Update(0), "ordinary lifecycle event has a string domain");
+		interpreted.SetBreakpoint(caller, 4430, true);
+		Require(interpreted.UpdateWorld(world, 0) && interpreted.Paused(), "pause with a live string local");
+		const auto watch = interpreted.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 0}});
+		Require(watch && watch->type == ValueType::String && interpreted.ReadPausedString(watch->value) == "replacement",
+			"paused frame exposes its string value");
+		Require(interpreted.UpdateWorld(world, 0, DebugResume::Continue) && !interpreted.Paused() &&
+			!interpreted.ReadPausedString(watch->value), "pausing retains bytes until the frame completes");
+		world.Stop();
 	}
 
 	void CheckUnsignedDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -1339,6 +1408,7 @@ int main(int argc, char** argv)
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
+		CheckStrings(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);

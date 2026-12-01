@@ -1,6 +1,7 @@
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
 #include "ScriptWorld.h"
+#include "StringStorage.h"
 #include "wiScene.h"
 
 #include <bit>
@@ -137,6 +138,10 @@ int main()
 	const auto predicate = generated::graph_3700_3921({}, true, 2);
 	const auto remainder = generated::graph_4000_4021({}, INT64_MIN, -1);
 	const auto negate = generated::graph_4000_4101({}, INT64_MAX);
+	StringStorage strings;
+	const auto access = strings.Access();
+	const auto string_result = generated::graph_4400_4421({.strings = access});
+	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
@@ -158,6 +163,8 @@ int main()
 		predicate.fault != Fault::None || predicate.value != 1 ||
 		remainder.fault != Fault::None || remainder.value != 0 ||
 		negate.fault != Fault::None || negate.value != -INT64_MAX ||
+		string_result.fault != Fault::None || !access.Read(string_result.value, string_text) ||
+		string_text != "Café \"quote\" \\ path" ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

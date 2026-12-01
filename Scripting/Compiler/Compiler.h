@@ -13,7 +13,9 @@ namespace bitforge::scripting
 {
 	// Shared scalar syntax for authored values and Debug conditions.
 	std::optional<ValueType> ParseScalarType(std::string_view name);
+	std::optional<ValueType> ParsePinType(std::string_view name);
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value);
+	bool ValidPinLiteral(ValueType type, std::string_view text);
 	std::string_view ScalarTypeName(ValueType type);
 	bool CanConnectPinTypes(std::string_view from, std::string_view to);
 
@@ -46,6 +48,7 @@ namespace bitforge::scripting
 		FunctionId callee;
 		BindingId binding;
 		std::vector<Slot> arguments;
+		std::string text{};
 		bool operator==(const Instruction&) const = default;
 	};
 
@@ -71,6 +74,7 @@ namespace bitforge::scripting
 	{
 		ValueType type;
 		Scalar initial;
+		std::string text{};
 		bool operator==(const LocalSlot&) const = default;
 	};
 

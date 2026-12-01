@@ -67,7 +67,7 @@ namespace bitforge::editor
 			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
 			"remainder", "negate"
 		};
-		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool"};
+		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool", "string"};
 
 		void Require(bool valid)
 		{
@@ -598,7 +598,7 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
-			return ParseScalarType(type).has_value();
+			return (optional_default ? ParsePinType(type) : ParseScalarType(type)).has_value();
 		}
 
 		void ChooseGraph()
@@ -1730,8 +1730,8 @@ namespace bitforge::editor
 			const auto selected_type = ui.selected_index(scalar_type_list);
 			const char* scalar_type = selected_type && selected_type.value() < scalar_types.size() ?
 				scalar_types[selected_type.value()] : scalar_types.front();
-			const auto selected_scalar = *ParseScalarType(scalar_type);
-			const char* zero = selected_scalar == ValueType::Bool ? "false" : "0";
+			const auto selected_scalar = *ParsePinType(scalar_type);
+			const char* zero = selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
 			if (op == "entry") add(ExecOut,"then");
@@ -1812,13 +1812,13 @@ namespace bitforge::editor
 				const auto output = std::ranges::find_if(local->second.pins,[](const auto& item) {
 					return item.second.kind == DataOut;
 				});
-				if (output == local->second.pins.end() || !ParseScalarType(output->second.type))
+				if (output == local->second.pins.end() || !ParsePinType(output->second.type))
 				{
 					Status("The referenced local needs a supported data output.");
 					return;
 				}
 				const auto& type = output->second.type;
-				exec(); add(DataIn,"value",type.c_str(),type == "bool" ? "false" : "0");
+				exec(); add(DataIn,"value",type.c_str(),type == "string" ? "" : type == "bool" ? "false" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
 			else if (op == "native")
@@ -1884,15 +1884,15 @@ namespace bitforge::editor
 					Status("Choose a signed integer or floating-point type for negate.");
 					return;
 				}
-				if (selected_scalar == ValueType::Bool && !logical && !equality)
+				if (!IsNumeric(selected_scalar) && !logical && !equality)
 				{
 					Status("Choose a numeric type for this node.");
 					return;
 				}
 				const char* operand_type = logical ? "bool" : scalar_type;
 				const bool boolean_operand = logical || selected_scalar == ValueType::Bool;
-				const char* left = boolean_operand ? "false" : "0";
-				const char* right = boolean_operand ? "true" : "1";
+				const char* left = boolean_operand ? "false" : zero;
+				const char* right = boolean_operand ? "true" : selected_scalar == ValueType::String ? "" : "1";
 				if (op == "bit_not" || op == "bool_not" || op == "negate")
 					add(DataIn,"input",operand_type,left);
 				else
@@ -2083,7 +2083,7 @@ namespace bitforge::editor
 				std::to_string(actor.member);
 		}
 
-		static void WriteDebugValue(std::ostream& output, ValueType type, Scalar value)
+		void WriteDebugValue(std::ostream& output, ValueType type, Scalar value) const
 		{
 			if (type == ValueType::Bool)
 				output << (value ? "true" : "false");
@@ -2095,6 +2095,13 @@ namespace bitforge::editor
 				output << DecodeU32(value);
 			else if (type == ValueType::U64)
 				output << DecodeU64(value);
+			else if (type == ValueType::String)
+			{
+				if (const auto text = debug->ReadPausedString(value))
+					output << std::quoted(*text);
+				else
+					output << "(unavailable)";
+			}
 			else
 				output << value;
 		}

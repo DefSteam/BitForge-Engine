@@ -82,16 +82,16 @@ namespace bitforge::scripting
 			return static_cast<Opcode>(UINT8_MAX);
 		}
 
-		bool IsScalar(ValueType type)
+		bool IsValue(ValueType type)
 		{
-			return type == ValueType::Bool || IsNumeric(type);
+			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type);
 		}
 
 
 		bool CheckSignature(const Signature& signature)
 		{
-			return (signature.result == ValueType::Void || IsScalar(signature.result)) &&
-				std::all_of(signature.parameters.begin(), signature.parameters.end(), IsScalar);
+			return (signature.result == ValueType::Void || IsValue(signature.result)) &&
+				std::all_of(signature.parameters.begin(), signature.parameters.end(), IsValue);
 		}
 
 		class Verifier
@@ -124,10 +124,11 @@ namespace bitforge::scripting
 				fn.code.size() != fn.source.size() || fn.blocks.empty() || fn.blocks.front() != 0)
 				return fail("invalid bytecode function header");
 			if (!std::equal(fn.signature.parameters.begin(), fn.signature.parameters.end(), fn.registers.begin()) ||
-				!std::all_of(fn.registers.begin(), fn.registers.end(), IsScalar))
+				!std::all_of(fn.registers.begin(), fn.registers.end(), IsValue))
 				return fail("invalid bytecode register types");
-			for (auto local : fn.locals)
-				if (!ValidScalar(local.type, local.initial))
+			for (const auto& local : fn.locals)
+				if (local.type == ValueType::String ? local.initial != 0 || local.text.size() > MaxScriptStringBytes :
+					!local.text.empty() || !ValidScalar(local.type, local.initial))
 					return fail("invalid bytecode local initializer");
 
 			std::set<Slot> starts;
@@ -216,6 +217,9 @@ namespace bitforge::scripting
 				return write(op.x, ValueType::I64);
 			case Opcode::U64Constant:
 				return write(op.x, ValueType::U64);
+			case Opcode::StringConstant:
+				return op.immediate >= 0 && static_cast<std::uint64_t>(op.immediate) < fn.strings.size() &&
+					fn.strings[op.immediate].size() <= MaxScriptStringBytes && write(op.x, ValueType::String);
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -313,6 +317,7 @@ namespace bitforge::scripting
 					switch (step.kind)
 					{
 					case Instruction::Kind::Constant:
+						op.immediate = step.constant;
 						switch (fn.registers[step.destination])
 						{
 						case ValueType::Bool: op.opcode = Opcode::BoolConstant; break;
@@ -321,9 +326,13 @@ namespace bitforge::scripting
 						case ValueType::I64: op.opcode = Opcode::I64Constant; break;
 						case ValueType::U64: op.opcode = Opcode::U64Constant; break;
 						case ValueType::U32: op.opcode = Opcode::U32Constant; break;
+						case ValueType::String:
+							op.opcode = Opcode::StringConstant;
+							op.immediate = static_cast<Scalar>(body.strings.size());
+							body.strings.push_back(step.text);
+							break;
 						default: op.opcode = Opcode::I32Constant; break;
 						}
-						op.immediate = step.constant;
 						break;
 					case Instruction::Kind::LoadLocal: op.opcode = Opcode::LoadLocal; break;
 					case Instruction::Kind::StoreLocal: op.opcode = Opcode::StoreLocal; break;
@@ -399,8 +408,9 @@ namespace bitforge::scripting
 		class Machine
 		{
 		public:
-			Machine(const VerifiedBytecode* program, FunctionId entry, std::span<const Scalar> arguments, Limits limits)
-				: functions(program ? &program->Functions() : nullptr), limits(limits), location{entry, 0, 0}
+			Machine(const VerifiedBytecode* program, FunctionId entry, std::span<const Scalar> arguments, Limits limits,
+				StringAccess strings)
+				: functions(program ? &program->Functions() : nullptr), limits(limits), strings(strings), location{entry, 0, 0}
 			{
 				if (!functions)
 				{
@@ -416,14 +426,14 @@ namespace bitforge::scripting
 				const auto& signature = start->second.signature;
 				bool valid = arguments.size() == signature.parameters.size();
 				for (std::size_t i = 0; valid && i < arguments.size(); ++i)
-					valid = ValidScalar(signature.parameters[i], arguments[i]);
+					valid = ValidValue(signature.parameters[i], arguments[i], strings);
 				if (!valid)
 				{
 					Finish({Fault::InvalidArguments, 0, location}, 0);
 					return;
 				}
-				if (!Push(start->second, arguments, NoSlot, {}))
-					Finish({Fault::StackLimit, 0, location}, 0);
+				if (const auto fault = Push(start->second, arguments, NoSlot, {}); fault != Fault::None)
+					Finish({fault, 0, fault == Fault::StackLimit ? location : start->second.source.front()}, 0);
 			}
 
 			BytecodeRun Run(NativeHost host, std::size_t quantum, ScriptDispatch dispatch, BytecodeBreakpoint breakpoint,
@@ -447,19 +457,24 @@ namespace bitforge::scripting
 				SourceLocation called_from;
 			};
 
-			bool Push(const BytecodeFunction& fn, std::span<const Scalar> args, Slot destination, SourceLocation caller)
+			Fault Push(const BytecodeFunction& fn, std::span<const Scalar> args, Slot destination, SourceLocation caller)
 			{
 				const auto slots = fn.registers.size() + fn.locals.size();
 				if (stack.size() >= limits.frames || slots > limits.live_slots - live_slots)
-					return false;
+					return Fault::StackLimit;
 				Frame frame{&fn, std::vector<Scalar>(fn.registers.size()), {}, 0, destination, caller};
 				std::copy(args.begin(), args.end(), frame.registers.begin());
 				frame.locals.reserve(fn.locals.size());
-				for (auto local : fn.locals)
-					frame.locals.push_back(local.initial);
+				for (const auto& local : fn.locals)
+				{
+					Scalar initial = local.initial;
+					if (local.type == ValueType::String && !strings.Intern(local.text, initial))
+						return Fault::Runtime;
+					frame.locals.push_back(initial);
+				}
 				stack.push_back(std::move(frame));
 				live_slots += slots;
-				return true;
+				return Fault::None;
 			}
 
 			BytecodeRun Finish(RunResult result, std::size_t count, std::span<SourceLocation> fault_callers = {})
@@ -479,6 +494,7 @@ namespace bitforge::scripting
 
 			const Bytecode* functions;
 			Limits limits;
+			StringAccess strings;
 			SourceLocation location;
 			std::vector<Frame> stack;
 			std::vector<Scalar> call_arguments;
@@ -545,6 +561,10 @@ namespace bitforge::scripting
 				case Opcode::I64Constant: case Opcode::U64Constant:
 					r[op.x] = op.immediate;
 					break;
+				case Opcode::StringConstant:
+					if (!strings.Intern(frame.fn->strings[op.immediate], r[op.x]))
+						return finish({Fault::Runtime, 0, location});
+					break;
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
 				case Opcode::StoreLocal: frame.locals[op.x] = r[op.y]; break;
 				case Opcode::I32Add: success = binary(Binary::Add); break;
@@ -610,12 +630,21 @@ namespace bitforge::scripting
 						if (result.fault != Fault::None)
 							return finish(result);
 						if (op.x != NoSlot)
+						{
+							if (frame.fn->locals[op.x].type == ValueType::String &&
+								!ValidValue(ValueType::String, result.value, strings))
+								return finish({Fault::Runtime, 0, location});
 							frame.locals[op.x] = result.value;
+						}
 					}
-					else if (!Push(functions->at(op.callee), call_arguments, op.x, location))
-						return finish({Fault::StackLimit, 0, location});
-					else if (frames.pushed)
-						frames.pushed(frames.context, op.callee);
+					else
+					{
+						const auto& callee = functions->at(op.callee);
+						if (const auto fault = Push(callee, call_arguments, op.x, location); fault != Fault::None)
+							return finish({fault, 0, fault == Fault::Runtime ? callee.source.front() : location});
+						if (frames.pushed)
+							frames.pushed(frames.context, op.callee);
+					}
 					break;
 				case Opcode::Native:
 				{
@@ -625,7 +654,7 @@ namespace bitforge::scripting
 						return finish({Fault::Native, 0, location});
 					if (op.x != NoSlot)
 					{
-						if (!ValidScalar(frame.fn->locals[op.x].type, value))
+						if (!ValidValue(frame.fn->locals[op.x].type, value, strings))
 							return finish({Fault::Native, 0, location});
 						frame.locals[op.x] = value;
 					}
@@ -658,13 +687,13 @@ namespace bitforge::scripting
 		Machine machine;
 
 		State(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-			std::span<const Scalar> arguments, Limits limits)
-			: program(std::move(program)), machine(this->program.get(), entry, arguments, limits) {}
+			std::span<const Scalar> arguments, Limits limits, StringAccess strings)
+			: program(std::move(program)), machine(this->program.get(), entry, arguments, limits, strings) {}
 	};
 
 	BytecodeExecution::BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-		std::span<const Scalar> arguments, Limits limits)
-		: state(std::make_unique<State>(std::move(program), entry, arguments, limits)) {}
+		std::span<const Scalar> arguments, Limits limits, StringAccess strings)
+		: state(std::make_unique<State>(std::move(program), entry, arguments, limits, strings)) {}
 
 	BytecodeExecution::~BytecodeExecution() = default;
 
@@ -693,7 +722,7 @@ namespace bitforge::scripting
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments,
 		NativeHost host, Limits limits, ScriptDispatch dispatch)
 	{
-		Machine machine(&program, entry, arguments, limits);
+		Machine machine(&program, entry, arguments, limits, host.strings);
 		return machine.Run(host, SIZE_MAX, dispatch, {}).result;
 	}
 }

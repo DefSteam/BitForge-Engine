@@ -307,11 +307,10 @@ namespace bitforge::scripting
 			Fail(diagnostic, std::move(message));
 			return std::nullopt;
 		};
-		const auto scalar_type = ParseScalarType(type);
-		Scalar parsed;
-		if (name.empty() || !scalar_type || (!default_value.empty() &&
-			!ParseScalarLiteral(*scalar_type, default_value, parsed)))
-			return fail("Choose a name, a scalar type and a valid optional default.");
+		const auto parameter_type = ParsePinType(type);
+		if (name.empty() || !parameter_type || (!default_value.empty() &&
+			!ValidPinLiteral(*parameter_type, default_value)))
+			return fail("Choose a name, a pin type and a valid optional default.");
 		auto revision = Current();
 		const auto function = revision.logic.graphs.find(graph);
 		if (function == revision.logic.graphs.end() || function->second.kind != GraphKind::Function)

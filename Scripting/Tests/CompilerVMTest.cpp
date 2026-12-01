@@ -2,6 +2,7 @@
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
+#include "StringStorage.h"
 #include "wiScene.h"
 
 #include <array>
@@ -517,6 +518,76 @@ namespace
 		graph.nodes.at(3582).pins.at(3584).type = "f32";
 		graph.nodes.at(3586).pins.at(3587).type = "f32";
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 3586, "complement rejects floating point");
+	}
+
+	void CheckStrings(const std::filesystem::path& samples)
+	{
+		const auto source = Load(samples / "ControlFlow" / "Strings.bf");
+		const auto& expected = source.graphs.at(4401).nodes.at(4402).pins.at(4404).metadata.at("default");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile string call, literals, locals and equality");
+		const auto encoded = Encode(ir);
+		auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify strings");
+		const auto vm = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+		StringStorage storage;
+		const auto strings = storage.Access();
+		NativeHost host{.strings = strings};
+		std::string_view text;
+		Scalar argument;
+		Require(strings.Intern(expected, argument), "intern caller's string");
+		const auto read = [&](RunResult result, std::string_view correct) {
+			Require(result.fault == Fault::None && strings.Read(result.value, text) && text == correct, "read script string");
+		};
+		const auto vm_result = Execute(*vm, {4400, 4421}, {}, host);
+		const auto native_result = generated::graph_4400_4421(host);
+		read(vm_result, expected);
+		read(native_result, expected);
+		Require(vm_result.value == argument && native_result.value == argument, "identical bytes share one handle");
+		const std::string_view embedded("a\0b", 3);
+		Scalar embedded_handle;
+		Require(strings.Intern(embedded, embedded_handle), "length-bearing string accepts embedded NUL from host");
+		const std::array args{embedded_handle};
+		read(Execute(*vm, {4400, 4401}, args, host), embedded);
+		read(generated::graph_4400_4401(host, embedded_handle), embedded);
+		Require(Execute(*vm, {4400, 4441}, std::array{argument}, host).value == 1 &&
+			generated::graph_4400_4441(host, argument).value == 1 &&
+			Execute(*vm, {4400, 4441}, args, host).value == 0 &&
+			generated::graph_4400_4441(host, embedded_handle).value == 0, "compare string bytes through canonical handles");
+		Require(Execute(*vm, {4400, 4461}, {}, {}).value == 0 && generated::graph_4400_4461({}).value == 0,
+			"empty string needs no storage");
+		Require(Execute(*vm, {4400, 4421}, {}, {}).fault == Fault::Runtime &&
+			generated::graph_4400_4421({}).fault == Fault::Runtime, "fail explicitly without storage");
+
+		{
+			BytecodeExecution suspended(vm, {4400, 4421}, {}, {}, strings);
+			Require(suspended.Resume(host, 2).state == BytecodeRunState::SliceEnded, "suspend string execution");
+			read(suspended.Resume(host).result, expected);
+		}
+		StringStorage foreign;
+		NativeHost other{.strings = foreign.Access()};
+		Scalar other_id;
+		Require(other.strings.Intern(expected, other_id) && other_id != argument &&
+			Execute(*vm, {4400, 4401}, std::array{argument}, other).fault == Fault::InvalidArguments &&
+			generated::graph_4400_4401(other, argument).fault == Fault::InvalidArguments,
+			"reject foreign-domain handles in both backends");
+		storage.Reset();
+		Scalar fresh;
+		Require(strings.Intern(expected, fresh) && fresh != argument && !strings.Read(argument, text),
+			"reset invalidates old handles even when a slot is reused");
+		const std::string full(MaxScriptStringBytes, 'x');
+		Scalar capped;
+		foreign.Reset();
+		Require(other.strings.Intern(full, capped) && other.strings.Intern(full, other_id) && capped == other_id &&
+			!other.strings.Intern("overflow", other_id) && other_id == capped, "allocation budget preserves existing values");
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({4400, 4421}).code)
+			if (op.opcode == Opcode::StringConstant)
+				op.immediate = -1;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject invalid string constant index");
 	}
 
 	void CheckRemainderAndNegation(const std::filesystem::path& samples)
@@ -1089,6 +1160,7 @@ int main(int argc, char** argv)
 		CheckRecoverableConversion(samples);
 		CheckIntegerBits(samples);
 		CheckRemainderAndNegation(samples);
+		CheckStrings(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

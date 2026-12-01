@@ -21,6 +21,7 @@ namespace bitforge::scripting
 			case ValueType::U32: return "std::uint32_t";
 			case ValueType::U64: return "std::uint64_t";
 			case ValueType::I64: return "Scalar";
+			case ValueType::String: return "Scalar";
 			default: return "std::int32_t";
 			}
 		}
@@ -92,6 +93,21 @@ namespace bitforge::scripting
 			output << "};\n";
 		}
 
+		void WriteStringLiteral(std::ostream& output, std::string_view text, char destination, std::size_t slot,
+			SourceLocation source)
+		{
+			output << "  if (!host.strings.Intern(std::string_view(\"";
+			for (unsigned char byte : text)
+			{
+				if (byte >= 32 && byte <= 126 && byte != '"' && byte != '\\')
+					output << static_cast<char>(byte);
+				else
+					output << '\\' << (byte >> 6) << ((byte >> 3) & 7) << (byte & 7);
+			}
+			output << "\"," << text.size() << ")," << destination << slot << ")) ";
+			FaultAt(output, "Runtime", source);
+		}
+
 		void Prototype(std::ostream& output, FunctionId id, const Signature& signature, bool declarations)
 		{
 			output << "RunResult " << Symbol(id) << "(NativeHost host";
@@ -112,9 +128,14 @@ namespace bitforge::scripting
 			switch (step.kind)
 			{
 			case Kind::Constant:
-				output << "  r" << step.destination << " = ";
-				WriteLiteral(output, fn.registers[step.destination], step.constant);
-				output << ";\n";
+				if (fn.registers[step.destination] == ValueType::String)
+					WriteStringLiteral(output, step.text, 'r', step.destination, step.source);
+				else
+				{
+					output << "  r" << step.destination << " = ";
+					WriteLiteral(output, fn.registers[step.destination], step.constant);
+					output << ";\n";
+				}
 				break;
 			case Kind::LoadLocal:
 				output << "  r" << step.destination << " = l" << step.a << ";\n";
@@ -246,8 +267,8 @@ namespace bitforge::scripting
 				FaultAt(output, "Native", step.source);
 				if (step.destination != NoSlot)
 				{
-					output << "    if (!ValidScalar(static_cast<ValueType>("
-						<< static_cast<unsigned>(fn.locals[step.destination].type) << "),value)) ";
+					output << "    if (!ValidValue(static_cast<ValueType>("
+						<< static_cast<unsigned>(fn.locals[step.destination].type) << "),value,host.strings)) ";
 					FaultAt(output, "Native", step.source);
 					output << "    l" << step.destination << " = ";
 					WriteFromScalar(output, fn.locals[step.destination].type, "value");
@@ -287,13 +308,30 @@ namespace bitforge::scripting
 					(128 * 1024 - fn.registers.size() - fn.locals.size()) << ") ";
 				FaultAt(output, "StackLimit", fn.blocks.front().end.source);
 			}
+			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
+			{
+				if (fn.signature.parameters[i] != ValueType::String)
+					continue;
+				output << "  if (!ValidValue(ValueType::String,r" << i << ",host.strings)) ";
+				FaultAt(output, "InvalidArguments", fn.blocks.front().end.source);
+			}
 			for (std::size_t i = fn.signature.parameters.size(); i < fn.registers.size(); ++i)
 				output << "  " << Typed(fn.registers[i]) << " r" << i << "{};\n";
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
 			{
-				output << "  " << Typed(fn.locals[i].type) << " l" << i << " = ";
-				WriteLiteral(output, fn.locals[i].type, fn.locals[i].initial);
-				output << ";\n";
+				const auto& local = fn.locals[i];
+				output << "  " << Typed(local.type) << " l" << i;
+				if (local.type == ValueType::String)
+				{
+					output << "{};\n";
+					WriteStringLiteral(output, local.text, 'l', i, fn.blocks.front().end.source);
+				}
+				else
+				{
+					output << " = ";
+					WriteLiteral(output, local.type, local.initial);
+					output << ";\n";
+				}
 			}
 			output << "  goto b0;\n";
 			for (std::size_t i = 0; i < fn.blocks.size(); ++i)
@@ -421,7 +459,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v4() noexcept {\n"
+			<< "bitforge_script_patch_v5() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

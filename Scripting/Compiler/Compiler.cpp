@@ -1,8 +1,10 @@
 #include "Compiler.h"
 #include "GraphSearch.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <iomanip>
 #include <limits>
 #include <ostream>
 #include <set>
@@ -98,6 +100,21 @@ namespace bitforge::scripting
 		return true;
 	}
 
+	std::optional<ValueType> ParsePinType(std::string_view name)
+	{
+		return name == "string" ? std::optional{ValueType::String} : ParseScalarType(name);
+	}
+
+	bool ValidPinLiteral(ValueType type, std::string_view text)
+	{
+		if (type == ValueType::String)
+			return text.size() <= MaxScriptStringBytes && std::ranges::none_of(text, [](unsigned char byte) {
+				return byte < 32 || byte == 127;
+			});
+		Scalar ignored;
+		return ParseScalarLiteral(type, text, ignored);
+	}
+
 	bool CanConnectPinTypes(std::string_view from, std::string_view to)
 	{
 		if (from == to)
@@ -119,6 +136,7 @@ namespace bitforge::scripting
 		case ValueType::Void: return "void";
 		case ValueType::F32: return "f32";
 		case ValueType::F64: return "f64";
+		case ValueType::String: return "string";
 		}
 		return "?";
 	}
@@ -189,13 +207,33 @@ namespace bitforge::scripting
 		bool IsExecution(PinKind kind) { return kind == PinKind::ExecIn || kind == PinKind::ExecOut; }
 		bool IsOutput(PinKind kind) { return kind == PinKind::ExecOut || kind == PinKind::DataOut; }
 
+		struct Literal
+		{
+			Scalar number = 0;
+			std::string_view text;
+		};
+
+		std::optional<Literal> ReadLiteral(ValueType type, std::string_view text)
+		{
+			Literal value{};
+			if (type == ValueType::String)
+			{
+				if (!ValidPinLiteral(type, text))
+					return {};
+				value.text = text;
+			}
+			else if (!ParseScalarLiteral(type, text, value.number))
+				return {};
+			return value;
+		}
+
 		struct PinView
 		{
 			Id id = 0;
 			Id node = 0;
 			const Pin* pin = nullptr;
 			ValueType type = ValueType::Void;
-			std::optional<Scalar> inherited_default;
+			std::optional<Literal> inherited_default;
 		};
 
 		struct SemanticNode
@@ -221,7 +259,7 @@ namespace bitforge::scripting
 			const Source* source = nullptr;
 			Id entry = 0;
 			Signature signature;
-			std::vector<std::optional<Scalar>> parameter_defaults;
+			std::vector<std::optional<Literal>> parameter_defaults;
 			std::map<Id, Slot> parameters;
 			std::map<Id, PinView> pins;
 			std::map<Id, SemanticNode> nodes;
@@ -306,7 +344,7 @@ namespace bitforge::scripting
 
 				for (const auto& [pin_id, pin] : node.pins)
 				{
-					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParseScalarType(pin.type);
+					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParsePinType(pin.type);
 					if (!type)
 						return Fail("unsupported pin type: " + pin.type, node_id, pin_id);
 					if ((IsExecution(pin.kind) && !pin.type.empty()) ||
@@ -338,14 +376,13 @@ namespace bitforge::scripting
 					Ports ports(node_id, node, fn.pins);
 					const auto initial = ports.Take(PinKind::DataIn, "initial");
 					const auto value = ports.Take(PinKind::DataOut, "value");
-					Scalar literal = 0;
-					if (!initial.pin || !value.pin || initial.type != value.type ||
-						!ParseScalarLiteral(initial.type, initial.pin->default_value, literal) || !ports.Done())
+					const auto literal = initial.pin ? ReadLiteral(initial.type, initial.pin->default_value) : std::nullopt;
+					if (!value.pin || initial.type != value.type || !literal || !ports.Done())
 						return Fail("local requires a typed initial literal and matching value output", node_id);
 					if (fn.initial.size() >= max_registers)
 						return Fail("local slot budget exceeded", node_id);
 					fn.locals.emplace(node_id, static_cast<Slot>(fn.initial.size()));
-					fn.initial.push_back({value.type, literal});
+					fn.initial.push_back({value.type, literal->number, std::string(literal->text)});
 				}
 			}
 			if (!fn.entry || !has_return)
@@ -357,13 +394,12 @@ namespace bitforge::scripting
 			{
 				if (position != fn.signature.parameters.size())
 					return Fail("parameter indices must be contiguous", pin.node, pin.id);
-				std::optional<Scalar> default_value;
+				std::optional<Literal> default_value;
 				if (const auto found = pin.pin->metadata.find(ParameterDefaultKey); found != pin.pin->metadata.end())
 				{
-					Scalar value;
-					if (!ParseScalarLiteral(pin.type, found->second, value))
+					default_value = ReadLiteral(pin.type, found->second);
+					if (!default_value)
 						return Fail("invalid parameter default literal", pin.node, pin.id);
-					default_value = value;
 				}
 				else if (!fn.parameter_defaults.empty() && fn.parameter_defaults.back())
 					return Fail("required parameter follows a default parameter", pin.node, pin.id);
@@ -403,14 +439,13 @@ namespace bitforge::scripting
 				{
 					if (!fn.links.contains(pin.id))
 					{
-						Scalar literal;
-						if (!ParseScalarLiteral(pin.type, pin.pin->default_value, literal))
+						if (!ValidPinLiteral(pin.type, pin.pin->default_value))
 							return Fail("missing input or invalid default literal", id, pin.id);
 					}
 					info.inputs.push_back(pin);
 					return true;
 				};
-				const auto data = [&](std::string_view name, ValueType type, std::optional<Scalar> fallback = {})
+				const auto data = [&](std::string_view name, ValueType type, std::optional<Literal> fallback = {})
 				{
 					auto pin = ports.Take(PinKind::DataIn, name);
 					if ((!pin.pin && !fallback) || (pin.pin && pin.type != type))
@@ -451,7 +486,7 @@ namespace bitforge::scripting
 					info.local = found->second;
 					return true;
 				};
-				const auto arguments = [&](const Signature& signature, std::span<const std::optional<Scalar>> defaults = {})
+				const auto arguments = [&](const Signature& signature, std::span<const std::optional<Literal>> defaults = {})
 				{
 					for (std::size_t i = 0; i < signature.parameters.size(); ++i)
 						if (!data("arg" + std::to_string(i), signature.parameters[i],
@@ -706,10 +741,12 @@ namespace bitforge::scripting
 			if (edge == fn.links.end())
 			{
 				step.kind = Instruction::Kind::Constant;
-				if (input.inherited_default)
-					step.constant = *input.inherited_default;
-				else if (!ParseScalarLiteral(input.type, input.pin->default_value, step.constant))
+				const auto literal = input.inherited_default ? input.inherited_default :
+					ReadLiteral(input.type, input.pin->default_value);
+				if (!literal)
 					return Fail("invalid default value", input.node, input.id);
+				step.constant = literal->number;
+				step.text = literal->text;
 			}
 			else
 			{
@@ -784,7 +821,12 @@ namespace bitforge::scripting
 					Scalar folded = 0;
 					bool valid = true;
 					const auto type = output.registers[step.a];
-					if (IsBitwise(step.binary))
+					if (type == ValueType::String)
+					{
+						// Keep string materialization and its resource limits observable.
+						valid = false;
+					}
+					else if (IsBitwise(step.binary))
 						valid = BitwiseArithmetic(step.binary, type, *left, *right, folded);
 					else if (step.binary == Binary::Remainder)
 						valid = PackedIntegerRemainder(type, *left, *right, folded);
@@ -1033,7 +1075,10 @@ namespace bitforge::scripting
 					{
 					case Instruction::Kind::Constant:
 						output << '%' << step.destination << " = const " << ScalarTypeName(fn.registers[step.destination]) << ' ';
-						WriteValue(output, fn.registers[step.destination], step.constant);
+						if (fn.registers[step.destination] == ValueType::String)
+							output << std::quoted(step.text);
+						else
+							WriteValue(output, fn.registers[step.destination], step.constant);
 						break;
 					case Instruction::Kind::LoadLocal:
 						output << '%' << step.destination << " = load local " << step.a;

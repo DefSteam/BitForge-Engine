@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -211,7 +211,7 @@ elif args.mode == "wide-integer":
     fixture = samples / "WideInteger" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate"):
+elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "function-authoring":
@@ -249,9 +249,9 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate"):
+if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string"):
     result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
-                   "remainder": "i32", "negate": "i32"}[args.mode]
+                   "remainder": "i32", "negate": "i32", "string": "bool"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
 if args.mode == "recover-conversion":
@@ -271,7 +271,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -669,10 +669,11 @@ with log.open("w") as output:
             fault = subprocess.run(prefix + fault_args, text=True, capture_output=True)
             assert fault.returncode != 0 and "arithmetic fault" in fault.stderr, fault.stderr
             capture(f"wired-{args.mode}.png")
-        elif args.mode == "boolean":
+        elif args.mode in ("boolean", "string"):
             click(1130,225)
             see("Add a parameter with")
-            for index, parameter in enumerate(("first:bool", "second:bool"), 1):
+            operand_type = "string" if args.mode == "string" else "bool"
+            for index, parameter in enumerate((f"first:{operand_type}", f"second:{operand_type}"), 1):
                 click(136,69)
                 keyboard("a",True)
                 type_text(parameter)
@@ -680,7 +681,7 @@ with log.open("w") as output:
                 wait_for(lambda: text().count("Parameter added") >= index)
             click(1218,69)
             click(1222,249)
-            for _ in range(6):
+            for _ in range(7 if operand_type == "string" else 6):
                 keyboard("Down")
             keyboard("Return")
             click(1090,251)
@@ -696,13 +697,15 @@ with log.open("w") as output:
             click(510,26)
             see("Graph saved")
             saved = graph.read_text()
-            assert '"equal"' in saved and 'data-in "right" "bool" "true"' in saved
+            default = "" if operand_type == "string" else "true"
+            assert '"equal"' in saved and f'data-in "right" "{operand_type}" "{default}"' in saved
             click(585,26)
             see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
-            for expected, right in (("false", "true"), ("true", "false")):
-                subprocess.run([str(cli),"test",str(entry),"100","101",expected,"false",right],check=True)
-            capture("wired-boolean.png")
+            left, different = ("Café", "café") if operand_type == "string" else ("false", "true")
+            for expected, right in (("false", different), ("true", left)):
+                subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
+            capture(f"wired-{args.mode}.png")
         elif args.mode == "recover-conversion":
             click(334,125)
             click(1222,249)

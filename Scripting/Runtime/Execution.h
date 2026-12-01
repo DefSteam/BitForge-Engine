@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Scalar.h"
+#include "ScriptStrings.h"
 #include "SourceId.h"
 
 #include <compare>
@@ -114,7 +115,7 @@ namespace bitforge::scripting
 	struct RunResult
 	{
 		Fault fault = Fault::None;
-		Scalar value = 0; // Signed integer, canonical bool 0/1, or a packed unsigned or floating-point value.
+		Scalar value = 0; // Typed payload, including a handle in the caller's string domain.
 		SourceLocation location;
 	};
 
@@ -123,6 +124,7 @@ namespace bitforge::scripting
 		void* context = nullptr;
 		// Arguments and result use Scalar payloads interpreted by the registered signature.
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
+		StringAccess strings{};
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.

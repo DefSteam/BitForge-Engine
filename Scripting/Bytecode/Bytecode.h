@@ -18,7 +18,7 @@ namespace bitforge::scripting
 		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide,
 		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide,
 		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide,
-		Widen, TryConvert, Bitwise, BitNot, Predicate, BoolNot, Remainder, Negate
+		Widen, TryConvert, Bitwise, BitNot, Predicate, BoolNot, Remainder, Negate, StringConstant
 	};
 
 	struct BytecodeOp
@@ -43,6 +43,7 @@ namespace bitforge::scripting
 		std::vector<Slot> blocks;
 		std::vector<BytecodeOp> code;
 		std::vector<SourceLocation> source;
+		std::vector<std::string> strings;
 	};
 
 	using Bytecode = std::map<FunctionId, BytecodeFunction>;
@@ -119,8 +120,8 @@ namespace bitforge::scripting
 		BytecodeFrameHooks frames;
 	};
 
-	// The continuation retains verified code and VM frames, and borrows a host
-	// only during Resume. Destroying it discards a paused invocation. Nested
+	// The continuation retains verified code and VM frames and borrows its
+	// string domain until destruction. Bindings borrow the host during Resume. Nested
 	// script calls remain in the VM. Engine bindings finish synchronously.
 	// The owner must serialize access. Probes and bindings cannot resume or
 	// destroy this same continuation while a resume is in progress.
@@ -128,7 +129,7 @@ namespace bitforge::scripting
 	{
 	public:
 		BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-			std::span<const Scalar> arguments = {}, Limits limits = {});
+			std::span<const Scalar> arguments = {}, Limits limits = {}, StringAccess strings = {});
 		~BytecodeExecution();
 		BytecodeExecution(const BytecodeExecution&) = delete;
 		BytecodeExecution& operator=(const BytecodeExecution&) = delete;

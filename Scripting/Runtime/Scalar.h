@@ -9,7 +9,7 @@
 
 namespace bitforge::scripting
 {
-	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64 };
+	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64, String };
 	enum class Binary : std::uint8_t
 	{
 		Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
@@ -136,7 +136,7 @@ namespace bitforge::scripting
 	{
 		switch (op)
 		{
-		case Binary::Equal: case Binary::NotEqual: return type == ValueType::Bool || IsNumeric(type);
+		case Binary::Equal: case Binary::NotEqual: return type == ValueType::Bool || type == ValueType::String || IsNumeric(type);
 		case Binary::Less: case Binary::LessEqual:
 		case Binary::Greater: case Binary::GreaterEqual: return IsNumeric(type);
 		case Binary::BoolAnd: case Binary::BoolOr: case Binary::BoolXor: return type == ValueType::Bool;

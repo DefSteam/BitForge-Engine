@@ -8,6 +8,7 @@
 #include "GraphSource.h"
 #include "GraphSearch.h"
 #include "Project.h"
+#include "StringStorage.h"
 #include "wiScene.h"
 
 #include <algorithm>
@@ -363,7 +364,11 @@ namespace
 			return Report(path, {0, "test target is not a compiled function graph"});
 
 		const auto& signature = function->second.signature;
-		const auto parse = [](ValueType type, std::string_view text, Scalar& value) {
+		StringStorage strings;
+		const auto access = strings.Access();
+		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
+			if (type == ValueType::String)
+				return access.Intern(text, value);
 			if (type == ValueType::Bool && ParseScalarLiteral(type, text, value))
 				return true;
 			if (type == ValueType::U32 || IsWideScalar(type))
@@ -380,15 +385,15 @@ namespace
 			return Report(path, {0, "test arguments must match the function's parameter count"});
 		std::vector<Scalar> arguments(argument_text.size());
 		const auto type_label = [](ValueType type) {
-			return IsWideScalar(type) || type == ValueType::Bool ?
+			return IsWideScalar(type) || type == ValueType::Bool || type == ValueType::String ?
 				std::string(ScalarTypeName(type)) : std::string("32-bit integer");
 		};
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
 				return Report(path, {0, "invalid " + type_label(signature.parameters[i]) +
 					" argument at slot " + std::to_string(i)});
-		Scalar expected;
-		if (!parse(signature.result, expected_text, expected))
+		Scalar expected = 0;
+		if (signature.result != ValueType::String && !parse(signature.result, expected_text, expected))
 			return Report(path, {0, "invalid expected " + type_label(signature.result) + " result"});
 		const auto format = [&](Scalar value) {
 			if (signature.result == ValueType::F64)
@@ -413,10 +418,22 @@ namespace
 		if (!actor)
 			return Report(path, {0, "could not create a native test actor"});
 		ActorBinding native_host{objects, actor, registry};
-		const auto result = Execute(*verified, entry, arguments, native_host.Host());
+		auto host = native_host.Host();
+		host.strings = access;
+		const auto result = Execute(*verified, entry, arguments, host);
 		if (result.fault != Fault::None)
 			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
 				" fault at node " + std::to_string(result.location.node)});
+		if (signature.result == ValueType::String)
+		{
+			std::string_view actual;
+			if (!access.Read(result.value, actual))
+				return Report(path, {0, "invalid string result handle"});
+			if (actual != expected_text)
+				return Report(path, {0, "expected " + std::string(expected_text) + ", received " + std::string(actual)});
+			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << std::quoted(actual) << '\n';
+			return 0;
+		}
 		if (result.value != expected)
 			return Report(path, {0, "expected " + format(expected) + ", received " + format(result.value)});
 		std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';

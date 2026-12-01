@@ -19,8 +19,13 @@ target_include_directories(BitForgeScriptCppBackend PUBLIC Native)
 target_link_libraries(BitForgeScriptCppBackend PUBLIC BitForgeScriptCompiler)
 bitforge_enable_exceptions(BitForgeScriptCppBackend)
 
+add_library(BitForgeScriptValues STATIC Runtime/StringStorage.cpp)
+target_include_directories(BitForgeScriptValues PUBLIC Runtime)
+target_compile_features(BitForgeScriptValues PUBLIC cxx_std_20)
+bitforge_enable_exceptions(BitForgeScriptValues)
+
 add_executable(bitforge CLI/main.cpp)
-target_link_libraries(bitforge PRIVATE BitForgeScriptCppBackend WickedEngine)
+target_link_libraries(bitforge PRIVATE BitForgeScriptCppBackend BitForgeScriptValues WickedEngine)
 bitforge_enable_exceptions(bitforge)
 
 if(WICKED_TESTS)
@@ -43,7 +48,7 @@ target_link_libraries(bitforge PRIVATE BitForgeScriptVM)
 
 if(WICKED_TESTS)
     add_executable(BitForgeScriptCompilerVMTest Tests/CompilerVMTest.cpp)
-    target_link_libraries(BitForgeScriptCompilerVMTest PRIVATE BitForgeScriptVM WickedEngine)
+    target_link_libraries(BitForgeScriptCompilerVMTest PRIVATE BitForgeScriptVM BitForgeScriptValues WickedEngine)
     bitforge_enable_exceptions(BitForgeScriptCompilerVMTest)
     add_test(NAME BitForgeScriptCompilerVMTest COMMAND BitForgeScriptCompilerVMTest
         "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")
@@ -93,7 +98,7 @@ add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL
     Runtime/ScriptWorld.cpp
 )
 target_include_directories(BitForgeScriptWorld PUBLIC Runtime)
-target_link_libraries(BitForgeScriptWorld PUBLIC BitForgeScriptSource WickedEngine)
+target_link_libraries(BitForgeScriptWorld PUBLIC BitForgeScriptSource BitForgeScriptValues WickedEngine)
 bitforge_enable_exceptions(BitForgeScriptWorld)
 
 if(WICKED_TESTS)

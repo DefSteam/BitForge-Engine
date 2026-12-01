@@ -3,6 +3,7 @@
 #include "EngineBindingSignatures.h"
 #include "EngineBinding.h"
 #include "ScriptWorld.h"
+#include "StringStorage.h"
 #include "wiScene.h"
 #include "wiJobSystem.h"
 
@@ -311,7 +312,7 @@ namespace bitforge::scripting
 				if (parameters.size() != count)
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
-					if (!ValidScalar(parameters[i], args[i]))
+				if (!ValidValue(parameters[i], args[i], invocation.native.strings))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;
@@ -328,7 +329,8 @@ namespace bitforge::scripting
 					if (target.module)
 					{
 						const auto entry = target.module->Find(id);
-						result = entry ? entry({&invocation, Call, Native, invocation.Operations(true)}, args, count) : fault(Fault::InvalidEntry);
+						result = entry ? entry({&invocation, Call, Native, invocation.Operations(true), invocation.native.strings},
+							args, count) : fault(Fault::InvalidEntry);
 					}
 					else
 					{
@@ -487,6 +489,7 @@ namespace bitforge::scripting
 		bool debug_routes_dirty = true;
 		ScriptWorld* update_world = nullptr;
 		std::size_t update_actor = 0;
+		StringStorage paused_strings;
 		std::unique_ptr<BytecodeExecution> paused_update;
 		wi::gameplay::ObjectHandle paused_actor;
 		std::atomic<std::shared_ptr<const Targets>> active;
@@ -1008,6 +1011,12 @@ namespace bitforge::scripting
 		return DebugValue{field->type, value};
 	}
 
+	std::optional<std::string_view> DebugSession::ReadPausedString(Scalar value) const noexcept
+	{
+		std::string_view text;
+		return Paused() && state->paused_strings.Access().Read(value, text) ? std::optional{text} : std::nullopt;
+	}
+
 	std::optional<DebugValue> DebugSession::InspectWatch(DebugWatch watch, const ScriptWorld* world) const
 	{
 		if (const auto* slot = std::get_if<DebugFrameWatch>(&watch))
@@ -1050,6 +1059,7 @@ namespace bitforge::scripting
 	void DebugSession::DiscardPausedUpdate() noexcept
 	{
 		state->paused_update.reset();
+		state->paused_strings.Reset();
 		state->resumable_profile.Clear();
 		state->paused_actor = {};
 		state->update_world = nullptr;
@@ -1115,7 +1125,8 @@ namespace bitforge::scripting
 				probe.skip = NodeVisit{resume->location, resume->instruction, resume->depth};
 			else
 			{
-				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id);
+				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id,
+					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access());
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}
@@ -1128,13 +1139,16 @@ namespace bitforge::scripting
 			const auto fault_callers = trace.fault == Fault::None ?
 				std::span<SourceLocation>(trace.callers) : std::span<SourceLocation>{};
 			const auto frame_hooks = capture ? s.resumable_profile.Begin(*capture, *s.paused_update) : BytecodeFrameHooks{};
-			const auto result = s.paused_update->Resume(binding.Host(), SIZE_MAX,
+			auto host = binding.Host();
+			host.strings = s.paused_strings.Access();
+			const auto result = s.paused_update->Resume(host, SIZE_MAX,
 				{&probe, StepProbe::Pause}, {observer.Operations(false), fault_callers, frame_hooks});
 			if (capture)
 				s.resumable_profile.End(result.state == BytecodeRunState::Complete ? result.result.fault : Fault::None);
 			if (result.state == BytecodeRunState::Paused)
 				return true;
 			s.paused_update.reset();
+			s.paused_strings.Reset();
 			if (result.result.fault != Fault::None)
 				return fail(result.result, result.fault_callers_written);
 			action = DebugResume::Wait;

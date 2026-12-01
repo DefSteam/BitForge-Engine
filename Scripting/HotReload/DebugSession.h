@@ -140,6 +140,8 @@ namespace bitforge::scripting
 		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);
 		bool Paused() const noexcept;
 		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
+	// The view expires when the paused update completes or is discarded.
+	std::optional<std::string_view> ReadPausedString(Scalar value) const noexcept;
 		// Object watches require the current live world. These APIs return copies
 		// and never expose scene component addresses to the debugger UI.
 		std::optional<DebugValue> InspectWatch(DebugWatch watch, const ScriptWorld* world = nullptr) const;

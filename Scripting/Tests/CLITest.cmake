@@ -68,6 +68,18 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4000 420
 if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 4204")
     message(FATAL_ERROR "literal negation overflow did not surface at the original node: ${output}${error}")
 endif()
+
+set(string_literal [=[Café "quote" \ path]=])
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4400 4421 "${string_literal}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4400/4421 returned")
+    message(FATAL_ERROR "string default did not survive the call and local: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4400 4441 true "${string_literal}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4400/4441 returned 1")
+    message(FATAL_ERROR "string argument did not compare equal: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3700 3921 false false 0
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 3926")
