@@ -464,6 +464,54 @@ namespace
 			"conversion nodes participate in data cycle checking");
 	}
 
+	void CheckParameterDefaults(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Defaults.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile functions with default parameters");
+		const auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), "verify calls with filled defaults");
+		const auto check = [&](Id graph, RunResult native, std::uint32_t result) {
+			const auto interpreted = Execute(*verified, {1300, graph});
+			Require(native.fault == Fault::None && interpreted.fault == Fault::None &&
+				native.value == interpreted.value && DecodeU32(native.value) == result, "default argument execution");
+		};
+		check(1341, generated::graph_1300_1341({}), 42);
+		check(1381, generated::graph_1300_1381({}), 43);
+		Require(Execute(*verified, {1300, 1301}).fault == Fault::InvalidArguments,
+			"direct VM entries still require a complete typed argument list");
+
+		auto& parameters = source.graphs.at(1301).nodes.at(1302).pins;
+		parameters.at(1305).metadata[ParameterDefaultKey] = "11";
+		ProgramIR edited;
+		Require(Compile(inputs, {}, edited, error), "change a parameter default");
+		Require(ir.functions.at({1300, 1301}) == edited.functions.at({1300, 1301}) &&
+			ir.functions.at({1300, 1381}) == edited.functions.at({1300, 1381}) &&
+			ir.functions.at({1300, 1341}) != edited.functions.at({1300, 1341}),
+			"only the caller inheriting the changed value has different IR");
+		auto& override_call = source.graphs.at(1381);
+		override_call.edges.push_back({1386, 1391});
+		Require(Compile(inputs, {}, edited, error), "compile a wired override");
+		const auto wired = VerifiedBytecode::Verify(Encode(edited), {}, error);
+		Require(wired.has_value(), "verify wired override");
+		const auto overridden = Execute(*wired, {1300, 1381});
+		Require(overridden.fault == Fault::None && DecodeU32(overridden.value) == 35,
+			"wired value overrides the pin literal and declared default");
+		override_call.edges.pop_back();
+		parameters.at(1305).metadata[ParameterDefaultKey] = "-1";
+		Require(!Compile(inputs, {}, edited, error) && error.location.pin == 1305 &&
+			error.message == "invalid parameter default literal", "reject a bad default at the declaration");
+		parameters.at(1305).metadata[ParameterDefaultKey] = "7";
+		parameters.at(1306).metadata.erase(ParameterDefaultKey);
+		Require(!Compile(inputs, {}, edited, error) && error.location.pin == 1306 &&
+			error.message == "required parameter follows a default parameter", "default parameters must be trailing");
+		parameters.at(1305).metadata.erase(ParameterDefaultKey);
+		Require(!Compile(inputs, {}, edited, error) && error.location.node == 1347 &&
+			error.message == "expected u32 input arg1", "omission of a required argument is an error");
+	}
+
 	void CheckEngineBinding(const std::filesystem::path& samples)
 	{
 		using namespace wi::gameplay;
@@ -583,6 +631,7 @@ int main(int argc, char** argv)
 		CheckFloatingPoint(samples);
 		CheckUnsigned(samples);
 		CheckNumericConversions(samples);
+		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();
 		CheckEngineBinding(samples);
 	}

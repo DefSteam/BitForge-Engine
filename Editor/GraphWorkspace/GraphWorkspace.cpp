@@ -445,7 +445,7 @@ namespace bitforge::editor
 				std::vector<std::string>(numeric_types.begin(),numeric_types.end())),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
-			inspector = Place(ui.create_text_box(controls,"Select a data input"),10,272,rail-20,26,true);
+			inspector = Place(ui.create_text_box(controls,"Select an input or parameter"),10,272,rail-20,26,true);
 			default_field = Place(ui.create_editable_text(controls,""),10,304,rail-20,29,true);
 			default_button = Place(ui.create_button(controls,"Apply default",[this] { action = Action::ApplyDefault; }),
 				10,340,rail-20,32,true);
@@ -714,6 +714,15 @@ namespace bitforge::editor
 			return nullptr;
 		}
 
+		std::optional<std::string_view> SelectedPinDefault(GraphCanvas::Hit hit) const
+		{
+			if (const auto* source = GraphSource())
+				if (const auto node = source->nodes.find(hit.node); node != source->nodes.end())
+					if (const auto pin = node->second.pins.find(hit.pin); pin != node->second.pins.end())
+						return EditablePinDefault(source->kind,node->second,pin->second);
+			return std::nullopt;
+		}
+
 		void SetSelection(GraphCanvas::Hit hit)
 		{
 			selected = hit;
@@ -721,12 +730,13 @@ namespace bitforge::editor
 			if (!built)
 				return;
 			const auto* pin = FindPin(hit.pin);
-			const bool default_input = pin && pin->kind == PinKind::DataIn;
-			(void)ui.set_text(inspector,default_input ? pin->name + " · " + pin->type : "Select a data input");
+			const auto default_value = SelectedPinDefault(hit);
+			(void)ui.set_text(inspector,default_value ? pin->name + " · " + pin->type :
+				"Select an input or parameter");
 			const auto draft = default_drafts.find({graph,hit.node,hit.pin});
-			(void)ui.set_text(default_field,default_input ?
-				(draft != default_drafts.end() ? draft->second : pin->default_value) : "");
-			(void)ui.set_enabled(default_field,default_input);
+			(void)ui.set_text(default_field,default_value ?
+				(draft != default_drafts.end() ? draft->second : std::string(*default_value)) : "");
+			(void)ui.set_enabled(default_field,default_value.has_value());
 		}
 
 		void RefreshDefaultBatch()
@@ -780,11 +790,11 @@ namespace bitforge::editor
 
 		void StagePinDefault(std::string value)
 		{
-			const auto* pin = FindPin(selected.pin);
-			if (!pin || pin->kind != PinKind::DataIn)
+			const auto prior = SelectedPinDefault(selected);
+			if (!prior)
 				return;
 			const GraphPinAddress address{graph,selected.node,selected.pin};
-			if (value == pin->default_value)
+			if (value == *prior)
 				default_drafts.erase(address);
 			else
 				default_drafts.insert_or_assign(address,std::move(value));
@@ -2422,7 +2432,7 @@ namespace bitforge::editor
 				}
 				break;
 			case Action::ApplyDefault:
-				if (document && selected.pin)
+			if (document && SelectedPinDefault(selected))
 				{
 					auto value = ui.text(default_field);
 					if (value)

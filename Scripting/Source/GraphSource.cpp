@@ -16,6 +16,16 @@ using namespace std::string_view_literals;
 
 namespace bitforge::scripting
 {
+	std::optional<std::string_view> EditablePinDefault(GraphKind graph, const Node& node, const Pin& pin)
+	{
+		if (pin.kind == PinKind::DataIn)
+			return pin.default_value;
+		if (!IsFunctionParameter(graph, node, pin))
+			return std::nullopt;
+		const auto found = pin.metadata.find(ParameterDefaultKey);
+		return found == pin.metadata.end() ? std::string_view{} : std::string_view(found->second);
+	}
+
 	namespace
 	{
 		using detail::Reader;

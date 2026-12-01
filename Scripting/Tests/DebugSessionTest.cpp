@@ -831,6 +831,34 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckDefaultArgumentReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto library = Read(samples / "ControlFlow" / "Defaults.bf");
+		Source client{1500, AssetKind::Library, "Client", {}, {}, {}};
+		client.graphs.insert(library.graphs.extract(1341));
+		client.graphs.at(1341).nodes.at(1347).metadata["asset"] = "1300";
+		const Source* assets[]{&library, &client};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(assets), "compile default-argument caller across assets");
+		WaitForPatch(session);
+		constexpr FunctionId caller{1500, 1341};
+		constexpr FunctionId callee{1300, 1301};
+		constexpr FunctionId override_caller{1300, 1381};
+		const auto check = [&](FunctionId id, TargetKind target, std::uint32_t expected) {
+			const auto result = session.RunLifecycle(id, {}, {});
+			Require(session.Target(id) == target && result.fault == Fault::None &&
+				DecodeU32(result.value) == expected, "default-argument result or active backend differs");
+		};
+		check(caller, TargetKind::Native, 42);
+		library.graphs.at(1301).nodes.at(1302).pins.at(1305).metadata[ParameterDefaultKey] = "11";
+		Require(session.ManualCompile(assets), "recompile a changed parameter default");
+		check(caller, TargetKind::Bytecode, 46);
+		check(override_caller, TargetKind::Native, 43);
+		Require(session.Target(callee) == TargetKind::Native, "changing defaults keeps callee native");
+		WaitForPatch(session);
+		check(caller, TargetKind::Native, 46);
+	}
+
 	void CheckUnsignedDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -1178,6 +1206,7 @@ int main(int argc, char** argv)
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
+		CheckDefaultArgumentReload(samples, toolchain);
 		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);

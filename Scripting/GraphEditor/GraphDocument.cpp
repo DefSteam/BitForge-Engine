@@ -364,10 +364,19 @@ namespace bitforge::scripting
 			if (item == parent->second.nodes.end())
 				return Fail(diagnostic, "unknown node #" + std::to_string(address.node));
 			const auto port = item->second.pins.find(address.pin);
-			if (port == item->second.pins.end() || port->second.kind != PinKind::DataIn)
-				return Fail(diagnostic, "expected a data input at pin #" + std::to_string(address.pin));
-			changed |= port->second.default_value != value;
-			port->second.default_value = value;
+			const auto prior = port == item->second.pins.end() ? std::nullopt :
+				EditablePinDefault(parent->second.kind, item->second, port->second);
+			if (!prior)
+				return Fail(diagnostic, "expected a data input or function parameter at pin #" + std::to_string(address.pin));
+			if (*prior == value)
+				continue;
+			changed = true;
+			if (port->second.kind == PinKind::DataIn)
+				port->second.default_value = value;
+			else if (value.empty())
+				port->second.metadata.erase(ParameterDefaultKey);
+			else
+				port->second.metadata.insert_or_assign(ParameterDefaultKey, value);
 		}
 		if (!changed)
 		{

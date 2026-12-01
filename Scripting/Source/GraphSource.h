@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <iosfwd>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,6 +55,15 @@ namespace bitforge::scripting
 		std::map<std::string, std::string> metadata;
 		bool operator==(const Node&) const = default;
 	};
+
+	inline constexpr char ParameterDefaultKey[] = "default";
+	inline bool IsFunctionParameter(GraphKind graph, const Node& node, const Pin& pin)
+	{
+		return graph == GraphKind::Function && node.operation == "entry" && pin.kind == PinKind::DataOut;
+	}
+
+	// A missing optional denotes a pin that cannot have an authored default.
+	std::optional<std::string_view> EditablePinDefault(GraphKind graph, const Node& node, const Pin& pin);
 
 	struct Edge
 	{

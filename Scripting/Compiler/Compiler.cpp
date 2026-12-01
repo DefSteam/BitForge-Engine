@@ -138,6 +138,7 @@ namespace bitforge::scripting
 			Id node = 0;
 			const Pin* pin = nullptr;
 			ValueType type = ValueType::Void;
+			std::optional<Scalar> inherited_default;
 		};
 
 		struct SemanticNode
@@ -159,6 +160,7 @@ namespace bitforge::scripting
 			const Source* source = nullptr;
 			Id entry = 0;
 			Signature signature;
+			std::vector<std::optional<Scalar>> parameter_defaults;
 			std::map<Id, Slot> parameters;
 			std::map<Id, PinView> pins;
 			std::map<Id, SemanticNode> nodes;
@@ -293,7 +295,18 @@ namespace bitforge::scripting
 			{
 				if (position != fn.signature.parameters.size())
 					return Fail("parameter indices must be contiguous", pin.node, pin.id);
+				std::optional<Scalar> default_value;
+				if (const auto found = pin.pin->metadata.find(ParameterDefaultKey); found != pin.pin->metadata.end())
+				{
+					Scalar value;
+					if (!ParseScalarLiteral(pin.type, found->second, value))
+						return Fail("invalid parameter default literal", pin.node, pin.id);
+					default_value = value;
+				}
+				else if (!fn.parameter_defaults.empty() && fn.parameter_defaults.back())
+					return Fail("required parameter follows a default parameter", pin.node, pin.id);
 				fn.signature.parameters.push_back(pin.type);
+				fn.parameter_defaults.push_back(default_value);
 				fn.parameters.emplace(pin.id, position);
 			}
 			for (const auto& edge : fn.graph->edges)
@@ -335,11 +348,18 @@ namespace bitforge::scripting
 					info.inputs.push_back(pin);
 					return true;
 				};
-				const auto data = [&](std::string_view name, ValueType type)
+				const auto data = [&](std::string_view name, ValueType type, std::optional<Scalar> fallback = {})
 				{
-					const auto pin = ports.Take(PinKind::DataIn, name);
-					if (!pin.pin || pin.type != type)
+					auto pin = ports.Take(PinKind::DataIn, name);
+					if ((!pin.pin && !fallback) || (pin.pin && pin.type != type))
 						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
+					if (fallback && (!pin.pin || (!fn.links.contains(pin.id) && pin.pin->default_value.empty())))
+					{
+						pin.type = type;
+						pin.inherited_default = fallback;
+						info.inputs.push_back(pin);
+						return true;
+					}
 					return read_input(pin);
 				};
 				const auto output = [&](std::string_view name, ValueType type)
@@ -369,10 +389,11 @@ namespace bitforge::scripting
 					info.local = found->second;
 					return true;
 				};
-				const auto arguments = [&](const Signature& signature)
+				const auto arguments = [&](const Signature& signature, std::span<const std::optional<Scalar>> defaults = {})
 				{
 					for (std::size_t i = 0; i < signature.parameters.size(); ++i)
-						if (!data("arg" + std::to_string(i), signature.parameters[i]))
+						if (!data("arg" + std::to_string(i), signature.parameters[i],
+							i < defaults.size() ? defaults[i] : std::nullopt))
 							return false;
 					return signature.result == ValueType::Void || local("result", signature.result);
 				};
@@ -423,7 +444,7 @@ namespace bitforge::scripting
 					const auto target = functions.find(info.callee);
 					if (target == functions.end() || target->second.graph->kind != GraphKind::Function)
 						return Fail("unresolved function call", id);
-					if (!incoming() || !arguments(target->second.signature) || !next("then"))
+					if (!incoming() || !arguments(target->second.signature, target->second.parameter_defaults) || !next("then"))
 						return false;
 				}
 				else if (op == "native" || op == "property_get" || op == "property_set" ||
@@ -551,7 +572,9 @@ namespace bitforge::scripting
 			if (edge == fn.links.end())
 			{
 				step.kind = Instruction::Kind::Constant;
-				if (!ParseScalarLiteral(input.type, input.pin->default_value, step.constant))
+				if (input.inherited_default)
+					step.constant = *input.inherited_default;
+				else if (!ParseScalarLiteral(input.type, input.pin->default_value, step.constant))
 					return Fail("invalid default value", input.node, input.id);
 			}
 			else
@@ -644,7 +667,8 @@ namespace bitforge::scripting
 			value = static_cast<Slot>(output.registers.size());
 			step.destination = value;
 			output.registers.push_back(input.type);
-			reuse.emplace(origin.id, value);
+			if (origin.id)
+				reuse.emplace(origin.id, value);
 			block.instructions.push_back(std::move(step));
 			return true;
 		}

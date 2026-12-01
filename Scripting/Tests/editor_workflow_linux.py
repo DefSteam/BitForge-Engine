@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "parameter-default"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "parameter-default")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -205,6 +205,8 @@ elif args.mode == "rename":
     fixture = samples / "Source" / "FloatingPoint.bf"
 elif args.mode == "unsigned":
     fixture = samples / "Unsigned" / "Counter.bf"
+elif args.mode == "parameter-default":
+    fixture = samples / "ControlFlow" / "Defaults.bf"
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -237,7 +239,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","parameter-default"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -494,6 +496,19 @@ with log.open("w") as output:
             edited = graph.read_text()
             assert 'pin 106 data-in "value" "i32" "7"' in edited
             assert 'pin 206 data-in "value" "i32" "9"' in edited
+        elif args.mode=="parameter-default":
+            click(236,173)
+            click(1100,369)
+            keyboard("a",True)
+            keyboard("9")
+            click(1100,405)
+            see("Default updated")
+            click(510,26)
+            see("Graph saved")
+            assert 'pin 1305 data-out "second" "u32" ""\n      meta "default" "9"' in graph.read_text()
+            click(585,26)
+            see("Native patch active")
+            capture("parameter-default.png")
         elif args.mode=="unsigned":
             click(1110,611)
             keyboard("Up")

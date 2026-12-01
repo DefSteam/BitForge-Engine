@@ -129,21 +129,36 @@ namespace
 				for (const auto& [pin_id, pin] : node.pins)
 					if (pin_id == 507 || pin_id == 548)
 						values.emplace(GraphPinAddress{Id(graph), node_id, pin_id}, "3.5");
-		Require(values.size() == 2, "locate defaults in two graphs");
+		const GraphPinAddress parameter{540, 541, 543};
+		values.emplace(parameter, "1.25");
+		Require(values.size() == 3, "locate input and parameter defaults in two graphs");
 		auto invalid = values;
 		invalid.emplace(GraphPinAddress{999, 1, 2}, "0");
 		Require(!document.SetDefaults(invalid, diagnostic) && document.Snapshot() == baseline,
 			"invalid address rolls back the entire batch");
-		Require(document.SetDefaults(values, diagnostic), "batch updates valid input defaults");
+		Require(document.SetDefaults(values, diagnostic), "batch updates valid input and parameter defaults");
 		const auto updated = document.Snapshot();
 		for (const auto& [address, value] : values)
-			Require(updated->logic.graphs.at(address.graph).nodes.at(address.node).pins.at(address.pin).default_value == value,
+		{
+			const auto& graph = updated->logic.graphs.at(address.graph);
+			const auto& node = graph.nodes.at(address.node);
+			Require(EditablePinDefault(graph.kind, node, node.pins.at(address.pin)) == value,
 				"batch applied the value to the intended pin");
+		}
 		Require(updated->layout.nodes == baseline->layout.nodes &&
 			document.SetDefaults(values, diagnostic) && document.Snapshot() == updated,
 			"defaults keep node positions and no-op batches preserve history");
 		Require(document.Undo() && document.Snapshot() == baseline && document.Redo() &&
 			document.Snapshot() == updated, "batch defaults are one undoable edit");
+		TemporaryProject project;
+		const auto destination = project.path / "Defaults.bf";
+		Require(document.Save(destination, diagnostic), "save parameter default metadata");
+		auto reopened = GraphDocument::Open(destination, diagnostic);
+		Require(reopened && reopened->Current().logic.graphs.at(540).nodes.at(541).pins.at(543)
+			.metadata.at(ParameterDefaultKey) == "1.25", "parameter default survives saving and reopening");
+		Require(reopened->SetDefault(540, 541, 543, "", diagnostic) &&
+			!reopened->Current().logic.graphs.at(540).nodes.at(541).pins.at(543).metadata.contains(ParameterDefaultKey),
+			"clearing a parameter default resets it to required");
 	}
 }
 

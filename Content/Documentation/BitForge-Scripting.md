@@ -14,6 +14,8 @@ Unsigned values use decimal literals from 0 through 4294967295. Arithmetic and c
 
 An explicit `convert` node connects different numeric types. Set the source type beside the node palette and select **convert to i32**, **convert to u32**, or **convert to f32** for the destination. Integer-to-float conversion rounds to binary32 using the platform's floating-point rounding. Float-to-integer conversion truncates toward zero before checking range. For example, `-0.75` converts to unsigned zero, and `-1.0` faults. Integer signedness changes check the destination range directly. Non-finite float inputs and out-of-range results report an arithmetic fault at the conversion output pin. Wires still require matching types. Automatic class field migration uses the same range checks and additionally requires exact representation.
 
+Function parameters can declare typed defaults on trailing entry outputs using `meta "default" "value"`. Select the parameter pin and use **Apply default** in the editor. Clear the text to make that parameter required. A graph call inherits the callee's default when its `argN` pin is absent or has neither a wire nor a literal. A wire takes precedence over a call-site literal. Both override the declaration. The compiler inserts inherited literals into call sites, so Debug can update callers that use a changed default while keeping the callee and other callers native. Direct VM and C++ entry points still take the full argument list.
+
 The C++ backend generates direct function calls between ahead-of-time bodies. `BitForgePackageProject` compiles all graph sources from the selected `.bfproj`, links its game entry source with generated code, engine code and the scene lifecycle bridge, then stages the executable and license notices. Optional content roots copy under `Content/`. The package uses native gameplay code only. Project module registration and arbitrary build settings are not mapped to the monolithic CMake engine yet. Build targets for the script compiler and VM serve tool and test binaries. Development and Release package audits cover the actual ELF symbols and dependency lists.
 
 ## Scene ownership and actor events
@@ -50,7 +52,7 @@ Select a graph and press **F2** to edit its display name. To rename several grap
 
 ## Edit several pin defaults together
 
-Press **Ctrl+Shift+E** to start a default batch. Select a data input, enter its value in the inspector, and click **Stage default**. Repeat for other inputs in the same asset, including other graphs. The batch list lets you jump to a staged pin or remove its draft. Click **Apply batch** to commit one undoable edit. Use **Save** to persist it. Default text remains editable before semantic validation, so use **Compile** to check the values and types.
+Press **Ctrl+Shift+E** to start a default batch. Select a data input or function parameter, enter its value in the inspector, and click **Stage default**. Repeat for other pins in the same asset, including other graphs. The batch list lets you jump to a staged pin or remove its draft. Click **Apply batch** to commit one undoable edit. Use **Save** to persist it. Default text remains editable before semantic validation, so use **Compile** to check the values and types.
 
 ## Compare graph revisions
 

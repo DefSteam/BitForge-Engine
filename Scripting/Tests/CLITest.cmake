@@ -75,6 +75,12 @@ if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 1005")
 endif()
 
 string(ASCII 9 tab)
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1300/1341 returned 42")
+    message(FATAL_ERROR "graph call did not use both declared defaults: ${output}${error}")
+endif()
+
 execute_process(COMMAND "${CLI}" search "${SAMPLE_DIR}/NativeDemo.bfproj" "SCALE BY TWO"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "graph${tab}500${tab}540${tab}0${tab}0${tab}0${tab}Scale by two")
