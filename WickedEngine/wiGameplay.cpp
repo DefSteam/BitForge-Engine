@@ -13,11 +13,13 @@ namespace wi::gameplay
 	{
 		bool ValidScriptVariableValue(ActorScriptComponent::VariableType type, uint64_t value)
 		{
-			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::F64))
+			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::U64))
 				return false;
 			if (type == ActorScriptComponent::VariableType::Bool)
 				return value <= 1;
-			return type == ActorScriptComponent::VariableType::F64 || value <= std::numeric_limits<uint32_t>::max();
+			return type == ActorScriptComponent::VariableType::F64 ||
+				type == ActorScriptComponent::VariableType::I64 || type == ActorScriptComponent::VariableType::U64 ||
+				value <= std::numeric_limits<uint32_t>::max();
 		}
 	}
 

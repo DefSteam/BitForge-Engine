@@ -4,10 +4,12 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 namespace bitforge::scripting
 {
-	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64 };
+	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64 };
 	enum class Binary : std::uint8_t { Add, Subtract, Multiply, Divide, Equal, Less };
 	using Scalar = std::int64_t;
 
@@ -17,7 +19,7 @@ namespace bitforge::scripting
 		"BitForge f64 requires IEEE-754 binary64");
 
 	// Narrow lanes preserve the signed interpretation of the original 32-bit
-	// payload. An f64 lane carries the full IEEE-754 representation.
+	// payload. Wide lanes store all 64 bits.
 	constexpr Scalar EncodeU32(std::uint32_t value) noexcept { return std::bit_cast<std::int32_t>(value); }
 	constexpr std::uint32_t DecodeU32(Scalar value) noexcept { return static_cast<std::uint32_t>(value); }
 	constexpr Scalar EncodeF32(float value) noexcept { return std::bit_cast<std::int32_t>(value); }
@@ -25,14 +27,22 @@ namespace bitforge::scripting
 	constexpr Scalar EncodeF64(double value) noexcept { return std::bit_cast<Scalar>(value); }
 	constexpr double DecodeF64(Scalar value) noexcept { return std::bit_cast<double>(value); }
 
+	constexpr Scalar EncodeU64(std::uint64_t value) noexcept { return std::bit_cast<Scalar>(value); }
+	constexpr std::uint64_t DecodeU64(Scalar value) noexcept { return std::bit_cast<std::uint64_t>(value); }
+
+	constexpr bool IsWideScalar(ValueType type) noexcept
+	{
+		return type == ValueType::F64 || type == ValueType::I64 || type == ValueType::U64;
+	}
+
 	constexpr bool IsNumeric(ValueType type) noexcept
 	{
-		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::F32 || type == ValueType::F64;
+		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::F32 || IsWideScalar(type);
 	}
 
 	constexpr bool ValidScalar(ValueType type, Scalar value) noexcept
 	{
-		if (type == ValueType::F64)
+		if (IsWideScalar(type))
 			return true;
 		if (type == ValueType::Bool)
 			return value == 0 || value == 1;
@@ -46,59 +56,94 @@ namespace bitforge::scripting
 
 	enum class NumericConversion { Explicit, Exact };
 
-	// Explicit casts allow floating-point rounding and truncation toward zero to
-	// integers. Exact conversion also preserves signed zero for reload safety.
-	// Both modes check bounds before any narrowing integer cast.
+	namespace detail
+	{
+		template<typename To, typename From>
+		inline bool ConvertNumber(From input, To& result, bool exact) noexcept
+		{
+			if constexpr (std::is_integral_v<From> && std::is_integral_v<To>)
+			{
+				if (!std::in_range<To>(input))
+					return false;
+			}
+			else if constexpr (std::is_floating_point_v<From>)
+			{
+				if (!std::isfinite(input))
+					return false;
+				if constexpr (std::is_integral_v<To>)
+				{
+					const double value = input;
+					const double whole = std::trunc(value);
+					const double bound = std::ldexp(1.0, std::numeric_limits<To>::digits);
+					const double minimum = std::is_signed_v<To> ? -bound : 0.0;
+					// The upper limit is exclusive. For example UINT64_MAX
+					// rounds to 2^64 when represented as a double.
+					if (whole < minimum || whole >= bound ||
+						(exact && (whole != value || (value == 0.0 && std::signbit(value)))))
+						return false;
+				}
+				else if constexpr (sizeof(To) < sizeof(From))
+				{
+					if (std::fabs(input) > std::numeric_limits<To>::max() ||
+						(exact && static_cast<From>(static_cast<To>(input)) != input))
+						return false;
+				}
+			}
+			else if (exact)
+			{
+				// Check representability directly from the magnitude. Casting
+				// a rounded float back could exceed the integer's range.
+				using Unsigned = std::make_unsigned_t<From>;
+				const auto bits = static_cast<Unsigned>(input);
+				const auto magnitude = std::is_signed_v<From> && input < 0 ? Unsigned(0) - bits : bits;
+				if (magnitude != 0 && std::bit_width(magnitude) - std::countr_zero(magnitude) >
+					static_cast<Unsigned>(std::numeric_limits<To>::digits))
+					return false;
+			}
+			result = static_cast<To>(input);
+			return true;
+		}
+
+		template<typename From>
+		inline bool ConvertTo(ValueType to, From input, Scalar& result, bool exact) noexcept
+		{
+			const auto convert = [&]<typename To>(Scalar (*encode)(To) noexcept) {
+				To value;
+				if (!ConvertNumber(input, value, exact))
+					return false;
+				result = encode(value);
+				return true;
+			};
+			switch (to)
+			{
+			case ValueType::I32: return convert(+[](std::int32_t value) noexcept -> Scalar { return value; });
+			case ValueType::I64: return convert(+[](Scalar value) noexcept { return value; });
+			case ValueType::U32: return convert(EncodeU32);
+			case ValueType::U64: return convert(EncodeU64);
+			case ValueType::F32: return convert(EncodeF32);
+			case ValueType::F64: return convert(EncodeF64);
+			default: return false;
+			}
+		}
+	}
+
 	inline bool ConvertNumeric(ValueType from, ValueType to, Scalar input, Scalar& result,
 		NumericConversion mode = NumericConversion::Explicit) noexcept
 	{
-		if (!CanConvertNumeric(from, to))
+		if (!CanConvertNumeric(from, to) || !ValidScalar(from, input))
 			return false;
-		double value = input;
-		if (from == ValueType::F32)
-			value = DecodeF32(input);
-		else if (from == ValueType::F64)
-			value = DecodeF64(input);
-		else if (from == ValueType::U32)
-			value = DecodeU32(input);
-
 		const bool exact = mode == NumericConversion::Exact;
-		if (!std::isfinite(value))
-			return false;
-		if (to == ValueType::F64)
+		switch (from)
 		{
-			result = EncodeF64(value);
-			return true;
+		case ValueType::I32: return detail::ConvertTo(to, static_cast<std::int32_t>(input), result, exact);
+		case ValueType::I64: return detail::ConvertTo(to, input, result, exact);
+		case ValueType::U32: return detail::ConvertTo(to, DecodeU32(input), result, exact);
+		case ValueType::U64: return detail::ConvertTo(to, DecodeU64(input), result, exact);
+		case ValueType::F32: return detail::ConvertTo(to, DecodeF32(input), result, exact);
+		case ValueType::F64: return detail::ConvertTo(to, DecodeF64(input), result, exact);
+		default: return false;
 		}
-		if (to == ValueType::F32)
-		{
-			if (std::fabs(value) > std::numeric_limits<float>::max())
-				return false;
-			const float narrowed = static_cast<float>(value);
-			if (exact && static_cast<double>(narrowed) != value)
-				return false;
-			result = EncodeF32(narrowed);
-			return true;
-		}
-
-		const double whole = std::trunc(value);
-		if (exact && (whole != value || (value == 0.0 && std::signbit(value))))
-			return false;
-		if (to == ValueType::U32)
-		{
-			if (whole < 0.0 || whole > std::numeric_limits<std::uint32_t>::max())
-				return false;
-			result = EncodeU32(static_cast<std::uint32_t>(whole));
-		}
-		else
-		{
-			if (whole < std::numeric_limits<std::int32_t>::min() || whole > std::numeric_limits<std::int32_t>::max())
-				return false;
-			result = static_cast<Scalar>(whole);
-		}
-		return true;
 	}
-
 
 	// Both execution backends use these checked integer semantics. A failure
 	// leaves the destination untouched. Division rounds toward zero.
@@ -164,6 +209,77 @@ namespace bitforge::scripting
 		if (!UnsignedArithmetic(op, DecodeU32(a), DecodeU32(b), value))
 			return false;
 		result = EncodeU32(value);
+		return true;
+	}
+
+	// Range checks use only representable intermediate values on hosts where
+	// a 128-bit integer type is unavailable.
+	constexpr bool Signed64Arithmetic(Binary op, Scalar a, Scalar b, Scalar& result) noexcept
+	{
+		constexpr auto min = std::numeric_limits<Scalar>::min();
+		constexpr auto max = std::numeric_limits<Scalar>::max();
+		switch (op)
+		{
+		case Binary::Add:
+			if ((b > 0 && a > max - b) || (b < 0 && a < min - b))
+				return false;
+			result = a + b;
+			return true;
+		case Binary::Subtract:
+			if ((b > 0 && a < min + b) || (b < 0 && a > max + b))
+				return false;
+			result = a - b;
+			return true;
+		case Binary::Multiply:
+			if (a > 0 ? (b > 0 ? a > max / b : b < min / a) :
+				(a < 0 && (b > 0 ? a < min / b : b < 0 && a < max / b)))
+				return false;
+			result = a * b;
+			return true;
+		case Binary::Divide:
+			if (b == 0 || (a == min && b == -1))
+				return false;
+			result = a / b;
+			return true;
+		default: return false;
+		}
+	}
+
+	constexpr bool Unsigned64Arithmetic(Binary op, std::uint64_t a, std::uint64_t b, std::uint64_t& result) noexcept
+	{
+		constexpr auto max = std::numeric_limits<std::uint64_t>::max();
+		switch (op)
+		{
+		case Binary::Add:
+			if (a > max - b)
+				return false;
+			result = a + b;
+			return true;
+		case Binary::Subtract:
+			if (a < b)
+				return false;
+			result = a - b;
+			return true;
+		case Binary::Multiply:
+			if (b != 0 && a > max / b)
+				return false;
+			result = a * b;
+			return true;
+		case Binary::Divide:
+			if (b == 0)
+				return false;
+			result = a / b;
+			return true;
+		default: return false;
+		}
+	}
+
+	constexpr bool Unsigned64Arithmetic(Binary op, Scalar a, Scalar b, Scalar& result) noexcept
+	{
+		std::uint64_t value;
+		if (!Unsigned64Arithmetic(op, DecodeU64(a), DecodeU64(b), value))
+			return false;
+		result = EncodeU64(value);
 		return true;
 	}
 

@@ -67,6 +67,12 @@ void ActorScriptInstanceWindow::RefreshValues()
 				case wi::gameplay::ActorScriptComponent::VariableType::U32:
 					text << "u32 = " << static_cast<uint32_t>(variable.value);
 					break;
+				case wi::gameplay::ActorScriptComponent::VariableType::I64:
+					text << "i64 = " << std::bit_cast<int64_t>(variable.value);
+					break;
+				case wi::gameplay::ActorScriptComponent::VariableType::U64:
+					text << "u64 = " << variable.value;
+					break;
 				case wi::gameplay::ActorScriptComponent::VariableType::F32:
 					text << "f32 = " << std::setprecision(7) <<
 						std::bit_cast<float>(static_cast<uint32_t>(variable.value));

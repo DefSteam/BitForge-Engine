@@ -46,6 +46,30 @@ namespace bitforge::scripting
 				case Binary::Less: return Opcode::F64Less;
 				}
 			}
+			if (type == ValueType::I64)
+			{
+				switch (op)
+				{
+				case Binary::Add: return Opcode::I64Add;
+				case Binary::Subtract: return Opcode::I64Subtract;
+				case Binary::Multiply: return Opcode::I64Multiply;
+				case Binary::Divide: return Opcode::I64Divide;
+				case Binary::Equal: return Opcode::I64Equal;
+				case Binary::Less: return Opcode::I64Less;
+				}
+			}
+			if (type == ValueType::U64)
+			{
+				switch (op)
+				{
+				case Binary::Add: return Opcode::U64Add;
+				case Binary::Subtract: return Opcode::U64Subtract;
+				case Binary::Multiply: return Opcode::U64Multiply;
+				case Binary::Divide: return Opcode::U64Divide;
+				case Binary::Equal: return Opcode::U64Equal;
+				case Binary::Less: return Opcode::U64Less;
+				}
+			}
 			switch (op)
 			{
 			case Binary::Add: return Opcode::I32Add;
@@ -183,6 +207,10 @@ namespace bitforge::scripting
 				return ValidScalar(ValueType::U32, op.immediate) && write(op.x, ValueType::U32);
 			case Opcode::F64Constant:
 				return write(op.x, ValueType::F64);
+			case Opcode::I64Constant:
+				return write(op.x, ValueType::I64);
+			case Opcode::U64Constant:
+				return write(op.x, ValueType::U64);
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -199,6 +227,14 @@ namespace bitforge::scripting
 				return read(op.y, ValueType::F64) && read(op.z, ValueType::F64) && write(op.x, ValueType::F64);
 			case Opcode::F64Equal: case Opcode::F64Less:
 				return read(op.y, ValueType::F64) && read(op.z, ValueType::F64) && write(op.x, ValueType::Bool);
+			case Opcode::I64Add: case Opcode::I64Subtract: case Opcode::I64Multiply: case Opcode::I64Divide:
+				return read(op.y, ValueType::I64) && read(op.z, ValueType::I64) && write(op.x, ValueType::I64);
+			case Opcode::I64Equal: case Opcode::I64Less:
+				return read(op.y, ValueType::I64) && read(op.z, ValueType::I64) && write(op.x, ValueType::Bool);
+			case Opcode::U64Add: case Opcode::U64Subtract: case Opcode::U64Multiply: case Opcode::U64Divide:
+				return read(op.y, ValueType::U64) && read(op.z, ValueType::U64) && write(op.x, ValueType::U64);
+			case Opcode::U64Equal: case Opcode::U64Less:
+				return read(op.y, ValueType::U64) && read(op.z, ValueType::U64) && write(op.x, ValueType::Bool);
 			case Opcode::U32Add: case Opcode::U32Subtract: case Opcode::U32Multiply: case Opcode::U32Divide:
 				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::U32);
 			case Opcode::U32Equal: case Opcode::U32Less:
@@ -253,6 +289,8 @@ namespace bitforge::scripting
 						case ValueType::Bool: op.opcode = Opcode::BoolConstant; break;
 						case ValueType::F32: op.opcode = Opcode::F32Constant; break;
 						case ValueType::F64: op.opcode = Opcode::F64Constant; break;
+						case ValueType::I64: op.opcode = Opcode::I64Constant; break;
+						case ValueType::U64: op.opcode = Opcode::U64Constant; break;
 						case ValueType::U32: op.opcode = Opcode::U32Constant; break;
 						default: op.opcode = Opcode::I32Constant; break;
 						}
@@ -462,6 +500,7 @@ namespace bitforge::scripting
 				switch (op.opcode)
 				{
 				case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant: case Opcode::U32Constant: case Opcode::F64Constant:
+				case Opcode::I64Constant: case Opcode::U64Constant:
 					r[op.x] = op.immediate;
 					break;
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
@@ -484,6 +523,18 @@ namespace bitforge::scripting
 				case Opcode::F64Divide: success = DoubleArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
 				case Opcode::F64Equal: r[op.x] = DecodeF64(r[op.y]) == DecodeF64(r[op.z]); break;
 				case Opcode::F64Less: r[op.x] = DecodeF64(r[op.y]) < DecodeF64(r[op.z]); break;
+				case Opcode::I64Add: success = Signed64Arithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::I64Subtract: success = Signed64Arithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::I64Multiply: success = Signed64Arithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::I64Divide: success = Signed64Arithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::I64Equal: r[op.x] = r[op.y] == r[op.z]; break;
+				case Opcode::I64Less: r[op.x] = r[op.y] < r[op.z]; break;
+				case Opcode::U64Add: success = Unsigned64Arithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U64Subtract: success = Unsigned64Arithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U64Multiply: success = Unsigned64Arithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U64Divide: success = Unsigned64Arithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U64Equal: r[op.x] = DecodeU64(r[op.y]) == DecodeU64(r[op.z]); break;
+				case Opcode::U64Less: r[op.x] = DecodeU64(r[op.y]) < DecodeU64(r[op.z]); break;
 				case Opcode::U32Add: success = UnsignedArithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
 				case Opcode::U32Subtract: success = UnsignedArithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
 				case Opcode::U32Multiply: success = UnsignedArithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;

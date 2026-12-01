@@ -950,6 +950,44 @@ namespace
 		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "continue binary64 actor update");
 	}
 
+	void CheckWideIntegerDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		const auto values = Read(samples / "WideInteger" / "Values.bf");
+		const auto counter = Read(samples / "WideInteger" / "Counter.bf");
+		const Source* input[]{&values, &counter};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(input), "compile wide integers for Debug");
+		constexpr FunctionId id{2000, 2321};
+		const std::array arguments{EncodeU64(UINT64_MAX - 1), EncodeU64(1)};
+		const auto check = [&](TargetKind target) {
+			const auto result = session.RunLifecycle(id, arguments, {});
+			Require(session.Target(id) == target && result.fault == Fault::None &&
+				DecodeU64(result.value) == UINT64_MAX, "Debug retains all unsigned bits");
+		};
+		check(TargetKind::Bytecode);
+		WaitForPatch(session);
+		check(TargetKind::Native);
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Wide integer actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create wide integer actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = 2600;
+		attachment.update = 2601;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "initialize full-width integer fields");
+		const auto condition = ParseBreakpointCondition("local0:u64=18446744073709551615");
+		Require(condition && DecodeU64(condition->equals) == UINT64_MAX, "parse full-width condition");
+		session.SetBreakpoint({2600, 2601}, 2610, true, condition);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "pause at the full-width condition");
+		const auto watch = session.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 0}});
+		Require(watch && watch->type == ValueType::U64 && DecodeU64(watch->value) == UINT64_MAX,
+			"watch retains all unsigned bits");
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "continue wide integer update");
+	}
+
 	void CheckScalarConversions(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -992,10 +1030,19 @@ namespace
 			{Type::U32, Type::F64, 4294967295u, std::bit_cast<uint64_t>(4294967295.0), true},
 			{Type::F64, Type::U32, std::bit_cast<uint64_t>(4294967295.0), 4294967295u, true},
 			{Type::F64, Type::I32, std::bit_cast<uint64_t>(-0.0), 0, false},
+			{Type::I64, Type::F64, DecodeU64(INT64_MIN), std::bit_cast<uint64_t>(-0x1p63), true},
+			{Type::I64, Type::F64, DecodeU64(INT64_MAX), 0, false},
+			{Type::U64, Type::F64, UINT64_MAX, 0, false},
+			{Type::U64, Type::I64, INT64_MAX, INT64_MAX, true},
+			{Type::U64, Type::I64, UINT64_MAX, 0, false},
+			{Type::F64, Type::U64, std::bit_cast<uint64_t>(0x1p64), 0, false},
+			{Type::F64, Type::U64, std::bit_cast<uint64_t>(0x1p64 - 2048), UINT64_MAX - 2047, true},
 		};
 		for (const auto& example : cases)
 		{
 			const auto name = [](Type type) {
+				if (type == Type::I64) return "i64";
+				if (type == Type::U64) return "u64";
 				return type == Type::I32 ? "i32" : type == Type::U32 ? "u32" : type == Type::F64 ? "f64" : "f32";
 			};
 			const uint64_t safe = example.source == Type::F64 ? std::bit_cast<uint64_t>(5.0) :
@@ -1253,6 +1300,7 @@ int main(int argc, char** argv)
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
+		CheckWideIntegerDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);
 		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);

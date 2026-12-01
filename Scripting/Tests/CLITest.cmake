@@ -80,6 +80,22 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1700/1780 returned 2\\.0000000
     message(FATAL_ERROR "binary64 CLI test lost precision: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 2000 2321 18446744073709551615 18446744073709551614 1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 2000/2321 returned 18446744073709551615")
+    message(FATAL_ERROR "u64 CLI round trip failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 2000 2321 0 18446744073709551616 1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid u64 argument at slot 0")
+    message(FATAL_ERROR "u64 CLI accepted an out-of-range argument: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 2000 2461 -9223372036854775808
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 2000/2461 returned -9223372036854775808")
+    message(FATAL_ERROR "i64 minimum CLI result failed: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

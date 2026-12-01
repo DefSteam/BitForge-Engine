@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "parameter-default", "function-authoring"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "parameter-default", "function-authoring")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -207,6 +207,8 @@ elif args.mode == "unsigned":
     fixture = samples / "Unsigned" / "Counter.bf"
 elif args.mode == "double":
     fixture = samples / "Double" / "Counter.bf"
+elif args.mode == "wide-integer":
+    fixture = samples / "WideInteger" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
 elif args.mode == "function-authoring":
@@ -249,7 +251,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","parameter-default","function-authoring"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -551,9 +553,12 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active")
             capture("parameter-default.png")
-        elif args.mode in ("unsigned", "double"):
-            scalar_type, value, type_steps = ("u32", "4294967295", 1) if args.mode == "unsigned" else (
-                "f64", "1.0000000000000002", 3)
+        elif args.mode in ("unsigned", "double", "wide-integer"):
+            scalar_type, value, type_steps = {
+                "unsigned": ("u32", "4294967295", 1),
+                "double": ("f64", "1.0000000000000002", 3),
+                "wide-integer": ("u64", "18446744073709551615", 5),
+            }[args.mode]
             click(1110,611)
             keyboard("Up")
             keyboard("Return")

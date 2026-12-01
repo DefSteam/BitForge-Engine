@@ -16,6 +16,8 @@ namespace bitforge::scripting
 		case ValueType::I32: return Stored::I32;
 		case ValueType::F32: return Stored::F32;
 		case ValueType::F64: return Stored::F64;
+		case ValueType::I64: return Stored::I64;
+		case ValueType::U64: return Stored::U64;
 		case ValueType::U32: return Stored::U32;
 		default: return std::nullopt;
 		}
@@ -23,12 +25,12 @@ namespace bitforge::scripting
 
 	inline Scalar FromStoredScriptValue(ValueType type, std::uint64_t payload) noexcept
 	{
-		return type == ValueType::F64 ? std::bit_cast<Scalar>(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
+		return IsWideScalar(type) ? EncodeU64(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
 	}
 
 	inline std::uint64_t ToStoredScriptValue(ValueType type, Scalar value) noexcept
 	{
-		return type == ValueType::F64 ? std::bit_cast<std::uint64_t>(value) : DecodeU32(value);
+		return IsWideScalar(type) ? DecodeU64(value) : DecodeU32(value);
 	}
 
 	// Registered gameplay callbacks and reflected properties use the owner's
@@ -65,6 +67,8 @@ namespace bitforge::scripting
 					case wi::gameplay::ActorScriptComponent::VariableType::I32: type = ValueType::I32; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F32: type = ValueType::F32; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F64: type = ValueType::F64; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::I64: type = ValueType::I64; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::U64: type = ValueType::U64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
 					default: return false;
 					}

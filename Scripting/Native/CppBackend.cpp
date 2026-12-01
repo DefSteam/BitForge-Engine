@@ -19,6 +19,8 @@ namespace bitforge::scripting
 			case ValueType::F32: return "float";
 			case ValueType::F64: return "double";
 			case ValueType::U32: return "std::uint32_t";
+			case ValueType::U64: return "std::uint64_t";
+			case ValueType::I64: return "Scalar";
 			default: return "std::int32_t";
 			}
 		}
@@ -31,6 +33,8 @@ namespace bitforge::scripting
 				output << "EncodeF64(" << expression << ')';
 			else if (type == ValueType::U32)
 				output << "EncodeU32(" << expression << ')';
+			else if (type == ValueType::U64)
+				output << "EncodeU64(" << expression << ')';
 			else
 				output << expression;
 		}
@@ -43,6 +47,8 @@ namespace bitforge::scripting
 				output << "DecodeF64(" << expression << ')';
 			else if (type == ValueType::U32)
 				output << "DecodeU32(" << expression << ')';
+			else if (type == ValueType::U64)
+				output << "DecodeU64(" << expression << ')';
 			else if (type == ValueType::Bool)
 				output << '(' << expression << " != 0)";
 			else
@@ -57,6 +63,10 @@ namespace bitforge::scripting
 				output << "DecodeF64(std::bit_cast<Scalar>(std::uint64_t{" << std::bit_cast<std::uint64_t>(value) << "ULL}))";
 			else if (type == ValueType::U32)
 				output << DecodeU32(value) << 'u';
+			else if (type == ValueType::U64)
+				output << DecodeU64(value) << "ULL";
+			else if (type == ValueType::I64)
+				output << "std::bit_cast<Scalar>(std::uint64_t{" << DecodeU64(value) << "ULL})";
 			else
 				output << value;
 		}
@@ -114,6 +124,7 @@ namespace bitforge::scripting
 				{
 					const auto type = fn.registers[step.a];
 					const char* function = type == ValueType::F32 || type == ValueType::F64 ? "FloatArithmetic" :
+						type == ValueType::I64 ? "Signed64Arithmetic" : type == ValueType::U64 ? "Unsigned64Arithmetic" :
 						type == ValueType::U32 ? "UnsignedArithmetic" : "IntegerArithmetic";
 					output << "  if (!" << function << "(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
 						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";

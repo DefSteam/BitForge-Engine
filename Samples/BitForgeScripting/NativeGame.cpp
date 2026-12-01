@@ -129,6 +129,8 @@ int main()
 	const auto converted = generated::graph_1000_1101({}, 1.75f);
 	const auto default_args = generated::graph_1300_1341({});
 	const auto double_call = generated::graph_1700_1780({}, 1.0000000000000002);
+	const auto signed_min = generated::graph_2000_2461({});
+	const auto unsigned_max = generated::graph_2000_2321({}, UINT64_MAX - 1, 1);
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
@@ -142,9 +144,14 @@ int main()
 		converted.fault != Fault::None || DecodeU32(converted.value) != 1u ||
 		default_args.fault != Fault::None || DecodeU32(default_args.value) != 42u ||
 		double_call.fault != Fault::None || DecodeF64(double_call.value) != 2.0000000000000004 ||
+		signed_min.fault != Fault::None || signed_min.value != INT64_MIN ||
+		unsigned_max.fault != Fault::None || DecodeU64(unsigned_max.value) != UINT64_MAX ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||
+		!CheckActorField(registry, {2600, 2601}, 2650, FieldType::U64, UINT64_MAX, uint64_t{1} << 63) ||
+		!CheckActorField(registry, {2600, 2621}, 2651, FieldType::I64, uint64_t{1} << 63,
+			DecodeU64(-INT64_C(9007199254740993))) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||

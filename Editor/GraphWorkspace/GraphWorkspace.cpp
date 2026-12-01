@@ -62,9 +62,9 @@ namespace bitforge::editor
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
-			"convert to i32", "convert to u32", "convert to f32", "convert to f64"
+			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64"
 		};
-		constexpr std::array numeric_types{"i32", "u32", "f32", "f64"};
+		constexpr std::array numeric_types{"i32", "u32", "f32", "f64", "i64", "u64"};
 
 		void Require(bool valid)
 		{
@@ -2028,6 +2028,8 @@ namespace bitforge::editor
 				output << std::setprecision(std::numeric_limits<double>::max_digits10) << DecodeF64(value);
 			else if (type == ValueType::U32)
 				output << DecodeU32(value);
+			else if (type == ValueType::U64)
+				output << DecodeU64(value);
 			else
 				output << value;
 		}
@@ -2331,6 +2333,12 @@ namespace bitforge::editor
 					case wi::gameplay::ActorScriptComponent::VariableType::U32:
 						actor_text << "u32 = " << static_cast<uint32_t>(variable.value);
 						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::I64:
+						actor_text << "i64 = " << std::bit_cast<int64_t>(variable.value);
+						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::U64:
+						actor_text << "u64 = " << variable.value;
+						break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F32:
 						actor_text << "f32 = " << std::setprecision(7) <<
 							std::bit_cast<float>(static_cast<uint32_t>(variable.value));
@@ -2611,7 +2619,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value with i32, u32, bool, f32 or f64.");
+						Status("Use name:type=value with i32, u32, i64, u64, bool, f32 or f64.");
 						break;
 					}
 					if (selected_member != 0)

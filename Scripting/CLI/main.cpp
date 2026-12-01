@@ -364,7 +364,7 @@ namespace
 
 		const auto& signature = function->second.signature;
 		const auto parse = [](ValueType type, std::string_view text, Scalar& value) {
-			if (type == ValueType::U32 || type == ValueType::F64)
+			if (type == ValueType::U32 || IsWideScalar(type))
 				return ParseScalarLiteral(type, text, value);
 			std::int32_t narrow;
 			if (!ParseInteger(text, narrow))
@@ -377,12 +377,14 @@ namespace
 		std::vector<Scalar> arguments(argument_text.size());
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
-				return Report(path, {0, std::string(signature.parameters[i] == ValueType::F64 ?
-					"invalid f64 argument at slot " : "invalid 32-bit integer argument at slot ") + std::to_string(i)});
+				return Report(path, {0, (IsWideScalar(signature.parameters[i]) ?
+					"invalid " + std::string(ScalarTypeName(signature.parameters[i])) + " argument at slot " :
+					"invalid 32-bit integer argument at slot ") + std::to_string(i)});
 		Scalar expected;
 		if (!parse(signature.result, expected_text, expected))
-			return Report(path, {0, signature.result == ValueType::F64 ?
-				"invalid expected f64 result" : "invalid expected 32-bit integer result"});
+			return Report(path, {0, IsWideScalar(signature.result) ?
+				"invalid expected " + std::string(ScalarTypeName(signature.result)) + " result" :
+				"invalid expected 32-bit integer result"});
 		const auto format = [&](Scalar value) {
 			if (signature.result == ValueType::F64)
 			{
@@ -391,6 +393,8 @@ namespace
 					std::chars_format::general);
 				return std::string(buffer, formatted.ptr);
 			}
+			if (signature.result == ValueType::U64)
+				return std::to_string(DecodeU64(value));
 			return signature.result == ValueType::U32 ? std::to_string(DecodeU32(value)) : std::to_string(value);
 		};
 

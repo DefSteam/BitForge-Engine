@@ -34,6 +34,10 @@ namespace bitforge::scripting
 	{
 		if (type == "i32")
 			return ValueType::I32;
+		if (type == "i64")
+			return ValueType::I64;
+		if (type == "u64")
+			return ValueType::U64;
 		if (type == "u32")
 			return ValueType::U32;
 		if (type == "bool")
@@ -47,6 +51,16 @@ namespace bitforge::scripting
 
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value)
 	{
+		if (type == ValueType::I64)
+			return ParseInteger(text, value);
+		if (type == ValueType::U64)
+		{
+			std::uint64_t parsed;
+			if (!ParseInteger(text, parsed))
+				return false;
+			value = EncodeU64(parsed);
+			return true;
+		}
 		if (type == ValueType::I32)
 		{
 			std::int32_t parsed;
@@ -89,6 +103,8 @@ namespace bitforge::scripting
 		switch (type)
 		{
 		case ValueType::I32: return "i32";
+		case ValueType::I64: return "i64";
+		case ValueType::U64: return "u64";
 		case ValueType::U32: return "u32";
 		case ValueType::Bool: return "bool";
 		case ValueType::Void: return "void";
@@ -120,6 +136,8 @@ namespace bitforge::scripting
 			{
 				if (type == ValueType::U32)
 					output << DecodeU32(value);
+				else if (type == ValueType::U64)
+					output << DecodeU64(value);
 				else
 					output << value;
 				return;
@@ -654,13 +672,18 @@ namespace bitforge::scripting
 							break;
 						}
 					}
-					else if (type == ValueType::U32)
+					else if (type == ValueType::U32 || type == ValueType::U64)
 					{
 						switch (step.binary)
 						{
 						case Binary::Equal: folded = *left == *right; break;
-						case Binary::Less: folded = DecodeU32(*left) < DecodeU32(*right); break;
-						default: valid = UnsignedArithmetic(step.binary, *left, *right, folded); break;
+						case Binary::Less:
+							folded = type == ValueType::U64 ? DecodeU64(*left) < DecodeU64(*right) : DecodeU32(*left) < DecodeU32(*right);
+							break;
+						default:
+							valid = type == ValueType::U64 ? Unsigned64Arithmetic(step.binary, *left, *right, folded) :
+								UnsignedArithmetic(step.binary, *left, *right, folded);
+							break;
 						}
 					}
 					else
@@ -669,7 +692,10 @@ namespace bitforge::scripting
 						{
 						case Binary::Equal: folded = *left == *right; break;
 						case Binary::Less: folded = *left < *right; break;
-						default: valid = IntegerArithmetic(step.binary, *left, *right, folded); break;
+						default:
+							valid = type == ValueType::I64 ? Signed64Arithmetic(step.binary, *left, *right, folded) :
+								IntegerArithmetic(step.binary, *left, *right, folded);
+							break;
 						}
 					}
 					if (valid)

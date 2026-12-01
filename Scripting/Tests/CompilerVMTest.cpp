@@ -453,6 +453,74 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1707, "reject an out-of-range f64 literal");
 	}
 
+	void CheckWideIntegers(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "WideInteger" / "Values.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile wide integer graphs");
+		auto bytecode = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(bytecode, {}, error);
+		Require(verified.has_value(), "verify wide integer bytecode");
+		const auto check = [&](Id graph, std::span<const Scalar> args, RunResult native,
+			Scalar expected, Fault fault = Fault::None) {
+			const auto vm = Execute(*verified, {2000, graph}, args);
+			Require(vm.fault == fault && native.fault == fault && vm.value == expected &&
+				native.value == expected && vm.location == native.location, "wide integer execution or source locations differ");
+		};
+		const auto signed_case = [&](Id graph, auto native, Scalar a, Scalar b, Scalar result, Fault fault = Fault::None) {
+			check(graph, std::array{a, b}, native({}, a, b, 0, 0), result, fault);
+		};
+		const auto unsigned_case = [&](Id graph, auto native, std::uint64_t a, std::uint64_t b,
+			std::uint64_t result, Fault fault = Fault::None) {
+			check(graph, std::array{EncodeU64(a), EncodeU64(b)}, native({}, a, b, 0, 0), EncodeU64(result), fault);
+		};
+		constexpr Scalar min = INT64_MIN, max = INT64_MAX;
+		constexpr std::uint64_t top = UINT64_MAX;
+		signed_case(2001, generated::graph_2000_2001, max - 1, 1, max);
+		signed_case(2001, generated::graph_2000_2001, max, 1, 0, Fault::Arithmetic);
+		signed_case(2001, generated::graph_2000_2001, min, -1, 0, Fault::Arithmetic);
+		signed_case(2021, generated::graph_2000_2021, min, 1, 0, Fault::Arithmetic);
+		signed_case(2021, generated::graph_2000_2021, -1, min, max);
+		signed_case(2041, generated::graph_2000_2041, min, -1, 0, Fault::Arithmetic);
+		signed_case(2041, generated::graph_2000_2041, min / 2, 2, min);
+		signed_case(2061, generated::graph_2000_2061, min, -1, 0, Fault::Arithmetic);
+		signed_case(2061, generated::graph_2000_2061, -7, 2, -3);
+		signed_case(2081, generated::graph_2000_2081, min, min, 1);
+		signed_case(2101, generated::graph_2000_2101, min, max, 1);
+		unsigned_case(2201, generated::graph_2000_2201, top, 1, 0, Fault::Arithmetic);
+		unsigned_case(2221, generated::graph_2000_2221, 0, 1, 0, Fault::Arithmetic);
+		unsigned_case(2221, generated::graph_2000_2221, top, 1, top - 1);
+		unsigned_case(2241, generated::graph_2000_2241, top, 2, 0, Fault::Arithmetic);
+		unsigned_case(2241, generated::graph_2000_2241, top, 1, top);
+		unsigned_case(2261, generated::graph_2000_2261, top, 0, 0, Fault::Arithmetic);
+		unsigned_case(2261, generated::graph_2000_2261, top, 2, top / 2);
+		unsigned_case(2281, generated::graph_2000_2281, top, top, 1);
+		unsigned_case(2301, generated::graph_2000_2301, max, std::uint64_t{1} << 63, 1);
+		unsigned_case(2321, generated::graph_2000_2321, top - 1, 1, top);
+		check(2461, {}, generated::graph_2000_2461({}), min);
+
+		check(2341, std::array{EncodeU64(top)}, generated::graph_2000_2341({}, top), 0, Fault::Arithmetic);
+		check(2361, std::array{Scalar(-1)}, generated::graph_2000_2361({}, -1), 0, Fault::Arithmetic);
+		check(2381, std::array{EncodeU64(top)}, generated::graph_2000_2381({}, top), EncodeF64(0x1p64));
+		check(2401, std::array{EncodeF64(0x1p64)}, generated::graph_2000_2401({}, 0x1p64), 0, Fault::Arithmetic);
+		check(2401, std::array{EncodeF64(0x1p64 - 2048)}, generated::graph_2000_2401({}, 0x1p64 - 2048),
+			EncodeU64(top - 2047));
+		check(2421, std::array{EncodeF64(0x1p63)}, generated::graph_2000_2421({}, 0x1p63), 0, Fault::Arithmetic);
+		check(2421, std::array{EncodeF64(-0x1p63)}, generated::graph_2000_2421({}, -0x1p63), min);
+		constexpr Scalar round_once = (INT64_C(1) << 62) + (INT64_C(1) << 38) + 1;
+		check(2441, std::array{round_once}, generated::graph_2000_2441({}, round_once),
+			EncodeF32(std::nextafter(0x1p62f, std::numeric_limits<float>::infinity())));
+
+		for (auto& op : bytecode.at({2000, 2001}).code)
+			if (op.opcode == Opcode::I64Add)
+				op.opcode = Opcode::I32Add;
+		Require(!VerifiedBytecode::Verify(std::move(bytecode), {}, error), "reject a narrow opcode for wide integers");
+		source.graphs.at(2461).nodes.at(2464).pins.at(2466).default_value = "-9223372036854775809";
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 2466, "reject a signed literal below the minimum");
+	}
+
 	void CheckNumericConversions(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "Unsigned" / "Conversions.bf");
@@ -689,6 +757,7 @@ int main(int argc, char** argv)
 		CheckFloatingPoint(samples);
 		CheckUnsigned(samples);
 		CheckDouble(samples);
+		CheckWideIntegers(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();
