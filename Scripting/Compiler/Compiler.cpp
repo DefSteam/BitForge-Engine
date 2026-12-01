@@ -184,7 +184,7 @@ namespace bitforge::scripting
 
 		struct SemanticNode
 		{
-			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert } kind;
+			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert } kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
 			Binary binary = Binary::Add;
@@ -521,6 +521,18 @@ namespace bitforge::scripting
 					if (!incoming() || !arguments(target->second) || !next("then"))
 						return false;
 				}
+				else if (op == "try_convert")
+				{
+					info.kind = Kind::TryConvert;
+					const auto input = ports.Take(PinKind::DataIn, "input");
+					const auto result = fn.locals.find(ReadNodeReference(node, "result"));
+					if (!input.pin || result == fn.locals.end() ||
+						!CanConvertNumeric(input.type, fn.initial[result->second].type))
+						return Fail("try_convert requires a result local of a different numeric type", id, input.id);
+					info.local = result->second;
+					if (!incoming() || !read_input(input) || !next("success") || !next("failure"))
+						return false;
+				}
 				else if (op == "convert")
 				{
 					info.kind = Kind::Convert;
@@ -814,6 +826,15 @@ namespace bitforge::scripting
 					block.end.first = successor(0);
 					block.end.second = successor(1);
 				}
+				else if (node.kind == Kind::TryConvert)
+				{
+					block.end.kind = Terminator::Kind::TryConvert;
+					block.end.value = values.front();
+					block.end.destination_local = node.local;
+					block.end.first = successor(0);
+					block.end.second = successor(1);
+					block.end.source.pin = node.inputs.front().id;
+				}
 				else
 				{
 					block.end.kind = Terminator::Kind::Jump;
@@ -996,13 +1017,20 @@ namespace bitforge::scripting
 				{
 				case Terminator::Kind::Jump: output << "jump " << end.first; break;
 				case Terminator::Kind::Branch: output << "branch %" << end.value << ' ' << end.first << ' ' << end.second; break;
+				case Terminator::Kind::TryConvert:
+					output << "try_convert %" << end.value << " -> local " << end.destination_local <<
+						" success " << end.first << " failure " << end.second;
+					break;
 				case Terminator::Kind::Return:
 					output << "return";
 					if (end.value != NoSlot)
 						output << " %" << end.value;
 					break;
 				}
-				output << " @" << end.source.node << '\n';
+				output << " @" << end.source.node;
+				if (end.source.pin)
+					output << '/' << end.source.pin;
+				output << '\n';
 			}
 		}
 	}

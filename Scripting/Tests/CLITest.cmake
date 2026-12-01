@@ -102,6 +102,12 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3000/3141 returned 4294967295"
     message(FATAL_ERROR "wide call argument validation failed: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3300 3301 -17 1e20
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3300/3301 returned -17")
+    message(FATAL_ERROR "graph conversion did not recover: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

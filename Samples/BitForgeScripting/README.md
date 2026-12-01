@@ -13,6 +13,7 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1300 1
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1700 1780 2.0000000000000004 1.0000000000000002
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 2000 2321 18446744073709551615 18446744073709551614 1
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3000 3141 4294967295
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3300 3301 -17 1e20
 Build/Scripting/bitforge compile Samples/BitForgeScripting/NativeDemo.bfproj /tmp/bitforge-native-code
 Build/Scripting/bitforge canonicalize Samples/BitForgeScripting/Source/Answer.bf
 Build/Scripting/bitforge fingerprint Samples/BitForgeScripting/Source/Answer.bf
@@ -33,6 +34,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 `WideInteger/Values.bf` exercises checked arithmetic and signedness changes over the full 64-bit integer range. The unsigned CLI example reaches 18446744073709551615 through a call and a typed local. `WideInteger/Counter.bf` drives signed and unsigned actor fields through native reads and writes, and the packaged demo verifies their scene archive round trips.
 
 `WideInteger/Widen.bf` shows the six permitted implicit conversions. Graph 3141 connects a single `u32` local to `i64` and `u64` call parameters and preserves the value 4294967295.
+
+`ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
 `ControlFlow/Defaults.bf` sums a required argument and two default parameters. Graph `1341` passes 30 and uses the defaults 7 and 5 to return 42. Graph `1381` overrides the second argument with a pin literal and uses the third parameter's default to return 43. To edit the default, open **Add three values**, click its **second** entry output, change the value in the inspector, and click **Apply default**, **Save**, and **Compile**. Save controls the CLI-visible source. Compile controls Debug activation.
 

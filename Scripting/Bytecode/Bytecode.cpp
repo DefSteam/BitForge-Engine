@@ -190,6 +190,11 @@ namespace bitforge::scripting
 				{
 				case Opcode::Jump: return starts.contains(op.x);
 				case Opcode::Branch: return read(op.x, ValueType::Bool) && starts.contains(op.y) && starts.contains(op.z);
+				case Opcode::TryConvert:
+					return op.x < fn.registers.size() && op.destination_local < fn.locals.size() &&
+						read(op.x, fn.registers[op.x]) &&
+						CanConvertNumeric(fn.registers[op.x], fn.locals[op.destination_local].type) &&
+						starts.contains(op.y) && starts.contains(op.z);
 				case Opcode::Return:
 					return fn.signature.result == ValueType::Void ? op.x == NoSlot : read(op.x, fn.signature.result);
 				default: return false;
@@ -331,6 +336,13 @@ namespace bitforge::scripting
 					op.x = block.end.value;
 					op.y = body.blocks[block.end.first];
 					op.z = body.blocks[block.end.second];
+					break;
+				case Terminator::Kind::TryConvert:
+					op.opcode = Opcode::TryConvert;
+					op.x = block.end.value;
+					op.y = body.blocks[block.end.first];
+					op.z = body.blocks[block.end.second];
+					op.destination_local = block.end.destination_local;
 					break;
 				case Terminator::Kind::Return:
 					op.opcode = Opcode::Return;
@@ -552,6 +564,11 @@ namespace bitforge::scripting
 					break;
 				case Opcode::Jump: frame.ip = op.x; break;
 				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
+				case Opcode::TryConvert:
+					frame.ip = ConvertNumeric(frame.fn->registers[op.x],
+						frame.fn->locals[op.destination_local].type, r[op.x],
+						frame.locals[op.destination_local]) ? op.y : op.z;
+					break;
 				case Opcode::Call:
 					marshal();
 					if (dispatch.call)

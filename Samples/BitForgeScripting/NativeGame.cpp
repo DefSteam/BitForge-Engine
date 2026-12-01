@@ -132,6 +132,7 @@ int main()
 	const auto signed_min = generated::graph_2000_2461({});
 	const auto unsigned_max = generated::graph_2000_2321({}, UINT64_MAX - 1, 1);
 	const auto widening = generated::graph_3000_3141({});
+	const auto fallback = generated::graph_3300_3301({}, 1e20);
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
@@ -148,6 +149,7 @@ int main()
 		signed_min.fault != Fault::None || signed_min.value != INT64_MIN ||
 		unsigned_max.fault != Fault::None || DecodeU64(unsigned_max.value) != UINT64_MAX ||
 		widening.fault != Fault::None || widening.value != UINT32_MAX ||
+		fallback.fault != Fault::None || fallback.value != -17 ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

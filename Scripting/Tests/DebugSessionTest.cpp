@@ -956,7 +956,8 @@ namespace
 		const auto values = Read(samples / "WideInteger" / "Values.bf");
 		const auto counter = Read(samples / "WideInteger" / "Counter.bf");
 		const auto widen = Read(samples / "WideInteger" / "Widen.bf");
-		const Source* input[]{&values, &counter, &widen};
+		const auto recover = Read(samples / "ControlFlow" / "Recover.bf");
+		const Source* input[]{&values, &counter, &widen, &recover};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile wide integers for Debug");
 		constexpr FunctionId id{2000, 2321};
@@ -969,6 +970,11 @@ namespace
 			const auto converted = session.RunLifecycle(widening, {}, {});
 			Require(session.Target(widening) == target && converted.fault == Fault::None &&
 				converted.value == UINT32_MAX, "Debug preserves both widened call operands");
+			constexpr FunctionId fallback{3300, 3301};
+			const std::array outside{EncodeF64(1e20)};
+			const auto recovered = session.RunLifecycle(fallback, outside, {});
+			Require(session.Target(fallback) == target && recovered.fault == Fault::None &&
+				recovered.value == -17 && recovered.location.node == 3316, "Debug takes the recoverable failure path");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

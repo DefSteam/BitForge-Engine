@@ -71,6 +71,14 @@ namespace bitforge::scripting
 				output << value;
 		}
 
+		void WriteConversion(std::ostream& output, ValueType from, ValueType to, Slot input)
+		{
+			output << "ConvertNumeric(static_cast<ValueType>(" << static_cast<unsigned>(from)
+				<< "),static_cast<ValueType>(" << static_cast<unsigned>(to) << "),";
+			WritePacked(output, from, "r" + std::to_string(input));
+			output << ",converted)";
+		}
+
 		void At(std::ostream& output, SourceLocation source)
 		{
 			output << "{{" << source.function.asset << "ULL," << source.function.graph << "ULL},"
@@ -136,11 +144,9 @@ namespace bitforge::scripting
 					<< ">(r" << step.a << ");\n";
 				break;
 			case Kind::Convert:
-				output << "  { Scalar converted;\n    if (!ConvertNumeric(static_cast<ValueType>("
-					<< static_cast<unsigned>(fn.registers[step.a]) << "),static_cast<ValueType>("
-					<< static_cast<unsigned>(fn.registers[step.destination]) << "),";
-				WritePacked(output, fn.registers[step.a], "r" + std::to_string(step.a));
-				output << ",converted)) ";
+				output << "  { Scalar converted;\n    if (!";
+				WriteConversion(output, fn.registers[step.a], fn.registers[step.destination], step.a);
+				output << ") ";
 				FaultAt(output, "Arithmetic", step.source);
 				output << "    r" << step.destination << " = ";
 				WriteFromScalar(output, fn.registers[step.destination], "converted");
@@ -267,6 +273,16 @@ namespace bitforge::scripting
 					output << "  if (r" << end.value << ") goto b" << end.first << ";\n"
 						<< "  goto b" << end.second << ";\n";
 					break;
+				case Terminator::Kind::TryConvert:
+				{
+					const auto destination = fn.locals[end.destination_local].type;
+					output << "  { Scalar converted;\n    if (!";
+					WriteConversion(output, fn.registers[end.value], destination, end.value);
+					output << ") goto b" << end.second << ";\n    l" << end.destination_local << " = ";
+					WriteFromScalar(output, destination, "converted");
+					output << ";\n    goto b" << end.first << ";\n  }\n";
+					break;
+				}
 				case Terminator::Kind::Return:
 					output << "  return {Fault::None,";
 					if (end.value == NoSlot)

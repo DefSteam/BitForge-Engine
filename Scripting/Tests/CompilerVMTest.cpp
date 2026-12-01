@@ -453,6 +453,67 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1707, "reject an out-of-range f64 literal");
 	}
 
+	void CheckRecoverableConversion(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Recover.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile recoverable conversions");
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("try_convert %0 -> local 0 success 2 failure 3 @3308/3310") != std::string_view::npos,
+			"IR records both branches and the conversion input");
+		const auto encoded = Encode(ir);
+		auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify conversion branches");
+		auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+		const auto compare = [&](double input, Scalar expected, bool takes_success) {
+			const std::array args{EncodeF64(input)};
+			BytecodeExecution execution(program, {3300, 3301}, args);
+			const BytecodeBreakpoint before_conversion{nullptr, [](void*, const BytecodeFrameView& frame) noexcept {
+				return frame.location.node == 3308 && frame.location.pin == 3310;
+			}};
+			Require(execution.Resume({}, SIZE_MAX, before_conversion).state == BytecodeRunState::Paused &&
+				execution.Inspect()->locals[0] == 17, "debugger pauses before any destination write");
+			Require(execution.Resume({}, 1, before_conversion).state == BytecodeRunState::SliceEnded &&
+				execution.Inspect()->locals[0] == (takes_success ? expected : 17), "only success commits the new value");
+			const auto vm = execution.Resume().result;
+			const auto native = generated::graph_3300_3301({}, input);
+			Require(vm.fault == Fault::None && native.fault == Fault::None && vm.value == expected &&
+				native.value == expected && vm.location == native.location &&
+				vm.location.node == (takes_success ? 3313 : 3316), "both backends reach the correct recovery branch");
+		};
+		compare(42.75, 42, true);
+		compare(-2147483648.0, INT32_MIN, true);
+		compare(2147483648.0, -17, false);
+		compare(std::numeric_limits<double>::infinity(), -17, false);
+		compare(std::numeric_limits<double>::quiet_NaN(), -17, false);
+		const std::array negative{Scalar{-1}};
+		const auto fallback = Execute(*program, {3300, 3341}, negative);
+		Require(fallback.fault == Fault::None && DecodeU64(fallback.value) == UINT64_MAX &&
+			generated::graph_3300_3341({}, -1).value == fallback.value, "merged branch keeps a full-width fallback");
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({3300, 3301}).code)
+			if (op.opcode == Opcode::TryConvert)
+				op.destination_local = NoSlot;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error) && error.location.pin == 3310,
+			"verifier rejects an invalid result local");
+		invalid = encoded;
+		for (auto& op : invalid.at({3300, 3301}).code)
+			if (op.opcode == Opcode::TryConvert)
+				op.z = NoSlot;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error) && error.location.pin == 3310,
+			"verifier checks the failure target");
+		auto& graph = source.graphs.at(3301);
+		graph.nodes.at(3308).metadata.at("result") = "3313";
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 3310, "compiler requires a typed result local");
+		graph.nodes.at(3308).metadata.at("result") = "3305";
+		std::erase(graph.edges, Edge{3312, 3317});
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 3312, "compiler requires a wired failure output");
+	}
+
 	void CheckWidening(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "WideInteger" / "Widen.bf");
@@ -807,6 +868,7 @@ int main(int argc, char** argv)
 		CheckDouble(samples);
 		CheckWideIntegers(samples);
 		CheckWidening(samples);
+		CheckRecoverableConversion(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();

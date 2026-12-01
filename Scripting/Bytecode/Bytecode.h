@@ -18,7 +18,7 @@ namespace bitforge::scripting
 		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide, F64Equal, F64Less,
 		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide, I64Equal, I64Less,
 		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide, U64Equal, U64Less,
-		Widen
+		Widen, TryConvert
 	};
 
 	struct BytecodeOp
@@ -28,6 +28,7 @@ namespace bitforge::scripting
 		Slot y = NoSlot;
 		Slot z = NoSlot;
 		Scalar immediate = 0;
+		Slot destination_local = NoSlot;
 		FunctionId callee;
 		BindingId binding;
 		std::vector<Slot> arguments;

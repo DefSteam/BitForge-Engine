@@ -51,11 +51,12 @@ namespace bitforge::scripting
 
 	struct Terminator
 	{
-		enum class Kind { Jump, Branch, Return } kind;
+		enum class Kind { Jump, Branch, Return, TryConvert } kind;
 		SourceLocation source;
 		Slot value = NoSlot;
 		Slot first = NoSlot;
 		Slot second = NoSlot;
+		Slot destination_local = NoSlot;
 		bool operator==(const Terminator&) const = default;
 	};
 

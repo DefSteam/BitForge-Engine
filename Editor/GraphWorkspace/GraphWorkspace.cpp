@@ -62,7 +62,8 @@ namespace bitforge::editor
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
-			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64"
+			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
+			"try convert"
 		};
 		constexpr std::array numeric_types{"i32", "u32", "f32", "f64", "i64", "u64"};
 
@@ -1755,6 +1756,31 @@ namespace bitforge::editor
 				}
 				add(DataIn,"initial",type.c_str(),initial.c_str());
 				add(DataOut,"value",type.c_str());
+			}
+			else if (op == "try convert")
+			{
+				const auto target = current->nodes.find(selected.node);
+				if (target == current->nodes.end() || target->second.operation != "local")
+				{
+					Status("Select a result local before adding try convert.");
+					return;
+				}
+				const auto result = std::ranges::find_if(target->second.pins,[](const auto& item) {
+					return item.second.kind == DataOut && item.second.name == "value";
+				});
+				const auto destination = result == target->second.pins.end() ? std::nullopt :
+					ParseScalarType(result->second.type);
+				if (!destination || !CanConvertNumeric(*ParseScalarType(numeric_type), *destination))
+				{
+					Status("Choose an input type different from the numeric result local.");
+					return;
+				}
+				node.operation = "try_convert";
+				node.metadata["result"] = std::to_string(target->first);
+				add(ExecIn,"in");
+				add(DataIn,"input",numeric_type,"0");
+				add(ExecOut,"success");
+				add(ExecOut,"failure");
 			}
 			else if (std::string_view destination = palette[choice.value()]; destination.starts_with("convert to "))
 			{
