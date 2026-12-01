@@ -11,8 +11,10 @@ namespace bitforge::scripting
 			return "graph_" + std::to_string(id.asset) + "_" + std::to_string(id.graph);
 		}
 
-		const char* Typed(ValueType type)
+		std::string Typed(ValueType type)
 		{
+			if (IsEnumType(type))
+				return "Enum_" + std::to_string(EnumTypeId(type));
 			switch (type)
 			{
 			case ValueType::Bool: return "bool";
@@ -28,7 +30,9 @@ namespace bitforge::scripting
 
 		void WritePacked(std::ostream& output, ValueType type, std::string_view expression)
 		{
-			if (type == ValueType::F32)
+			if (IsEnumType(type))
+				output << "EncodeU64(static_cast<std::uint64_t>(" << expression << "))";
+			else if (type == ValueType::F32)
 				output << "EncodeF32(" << expression << ')';
 			else if (type == ValueType::F64)
 				output << "EncodeF64(" << expression << ')';
@@ -42,7 +46,9 @@ namespace bitforge::scripting
 
 		void WriteFromScalar(std::ostream& output, ValueType type, std::string_view expression)
 		{
-			if (type == ValueType::F32)
+			if (IsEnumType(type))
+				output << "static_cast<" << Typed(type) << ">(DecodeU64(" << expression << "))";
+			else if (type == ValueType::F32)
 				output << "DecodeF32(" << expression << ')';
 			else if (type == ValueType::F64)
 				output << "DecodeF64(" << expression << ')';
@@ -58,7 +64,9 @@ namespace bitforge::scripting
 
 		void WriteLiteral(std::ostream& output, ValueType type, Scalar value)
 		{
-			if (type == ValueType::F32)
+			if (IsEnumType(type))
+				output << Typed(type) << "::Case_" << DecodeU64(value);
+			else if (type == ValueType::F32)
 				output << "DecodeF32(static_cast<Scalar>(" << value << "))";
 			else if (type == ValueType::F64)
 				output << "DecodeF64(std::bit_cast<Scalar>(std::uint64_t{" << std::bit_cast<std::uint64_t>(value) << "ULL}))";
@@ -70,6 +78,26 @@ namespace bitforge::scripting
 				output << "std::bit_cast<Scalar>(std::uint64_t{" << DecodeU64(value) << "ULL})";
 			else
 				output << value;
+		}
+
+		void WriteEnums(std::ostream& output, const ProgramIR& program, const std::set<FunctionId>* selected = nullptr)
+		{
+			std::map<ValueType, const std::vector<Id>*> types;
+			for (const auto& [id, fn] : program.functions)
+				if (!selected || selected->contains(id))
+					for (const auto& [type, cases] : fn.enum_cases)
+						types.try_emplace(type, &cases);
+			for (const auto& [type, cases] : types)
+			{
+				output << "enum class " << Typed(type) << " : std::uint64_t {\n";
+				for (const auto id : *cases)
+					output << "  Case_" << id << " = " << id << "ULL,\n";
+				output << "};\n[[maybe_unused]] static constexpr bool IsCase_" << EnumTypeId(type)
+					<< "(std::uint64_t value) noexcept {\n  switch (value) {\n";
+				for (const auto id : *cases)
+					output << "  case " << id << "ULL:\n";
+				output << "    return true;\n  default: return false;\n  }\n}\n";
+			}
 		}
 
 		void WriteConversion(std::ostream& output, ValueType from, ValueType to, Slot input)
@@ -261,8 +289,14 @@ namespace bitforge::scripting
 				output << "    if (result.fault != Fault::None) return result;\n";
 				if (step.destination != NoSlot)
 				{
+					const auto type = fn.locals[step.destination].type;
+					if (patch && IsEnumType(type))
+					{
+						output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(result.value))) ";
+						FaultAt(output, "Runtime", step.source);
+					}
 					output << "    l" << step.destination << " = ";
-					WriteFromScalar(output, fn.locals[step.destination].type, "result.value");
+					WriteFromScalar(output, type, "result.value");
 					output << ";\n";
 				}
 				output << "  }\n";
@@ -284,8 +318,12 @@ namespace bitforge::scripting
 				FaultAt(output, "Native", step.source);
 				if (step.destination != NoSlot)
 				{
-					output << "    if (!ValidValue(static_cast<ValueType>("
-						<< static_cast<unsigned>(fn.locals[step.destination].type) << "),value,host.strings)) ";
+					const auto type = fn.locals[step.destination].type;
+					if (IsEnumType(type))
+						output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(value))) ";
+					else
+						output << "    if (!ValidValue(static_cast<ValueType>("
+							<< static_cast<unsigned>(type) << "),value,host.strings)) ";
 					FaultAt(output, "Native", step.source);
 					output << "    l" << step.destination << " = ";
 					WriteFromScalar(output, fn.locals[step.destination].type, "value");
@@ -327,9 +365,13 @@ namespace bitforge::scripting
 			}
 			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
 			{
-				if (fn.signature.parameters[i] != ValueType::String)
+				const auto type = fn.signature.parameters[i];
+				if (IsEnumType(type))
+					output << "  if (!IsCase_" << EnumTypeId(type) << "(static_cast<std::uint64_t>(r" << i << "))) ";
+				else if (type == ValueType::String)
+					output << "  if (!ValidValue(ValueType::String,r" << i << ",host.strings)) ";
+				else
 					continue;
-				output << "  if (!ValidValue(ValueType::String,r" << i << ",host.strings)) ";
 				FaultAt(output, "InvalidArguments", fn.blocks.front().end.source);
 			}
 			for (std::size_t i = fn.signature.parameters.size(); i < fn.registers.size(); ++i)
@@ -463,6 +505,7 @@ namespace bitforge::scripting
 		if (!declarations)
 			output << "#include <array>\n";
 		output << "namespace bitforge::scripting::generated {\n";
+		WriteEnums(output, program);
 		for (const auto& [id, fn] : program.functions)
 		{
 			Prototype(output, id, fn.signature, declarations);
@@ -478,6 +521,7 @@ namespace bitforge::scripting
 	{
 		output << "#include \"PatchABI.h\"\n#include <array>\n"
 			<< "using namespace bitforge::scripting;\n";
+		WriteEnums(output, program, &functions);
 		for (const auto id : functions)
 			Body(output, id, program.functions.at(id), true);
 		output << "static constexpr std::array<PatchFunction," << functions.size() << "> entries{{\n";

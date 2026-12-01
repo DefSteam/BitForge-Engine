@@ -19,7 +19,7 @@ namespace bitforge::scripting
 	enum class AssetKind { Class, Library };
 	enum class GraphKind { Event, Function, Macro, Construction, Collapsed };
 	enum class PinKind { DataIn, DataOut, ExecIn, ExecOut };
-	enum class MemberKind { Variable, Function, Graph };
+	enum class MemberKind { Variable, Function, Graph, Enum };
 
 	std::string_view SourceKindName(AssetKind kind);
 	std::string_view SourceKindName(GraphKind kind);

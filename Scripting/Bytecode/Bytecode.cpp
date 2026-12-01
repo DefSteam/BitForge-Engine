@@ -86,9 +86,19 @@ namespace bitforge::scripting
 
 		bool IsValue(ValueType type)
 		{
-			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type);
+			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type) || IsEnumType(type);
 		}
 
+		bool ValidEnumCase(const EnumCases& cases, ValueType type, Scalar value)
+		{
+			const auto found = cases.find(type);
+			return found != cases.end() && std::ranges::binary_search(found->second, DecodeU64(value));
+		}
+
+		bool ValidArgument(const EnumCases& cases, ValueType type, Scalar value, StringAccess strings)
+		{
+			return IsEnumType(type) ? ValidEnumCase(cases, type, value) : ValidValue(type, value, strings);
+		}
 
 		bool CheckSignature(const Signature& signature)
 		{
@@ -110,6 +120,7 @@ namespace bitforge::scripting
 			const Bytecode& program;
 			const BindingSignatures& bindings;
 			CompileError& error;
+			std::map<ValueType, const std::vector<Id>*> enum_registry;
 		};
 
 		bool Verifier::Function(FunctionId id, const BytecodeFunction& fn)
@@ -128,9 +139,21 @@ namespace bitforge::scripting
 			if (!std::equal(fn.signature.parameters.begin(), fn.signature.parameters.end(), fn.registers.begin()) ||
 				!std::all_of(fn.registers.begin(), fn.registers.end(), IsValue))
 				return fail("invalid bytecode register types");
+			for (const auto& [type, cases] : fn.enum_cases)
+			{
+				if (!IsEnumType(type) || EnumTypeId(type) == 0 || cases.empty() || cases.front() == 0 ||
+					!std::ranges::is_sorted(cases) || std::ranges::adjacent_find(cases) != cases.end())
+					return fail("invalid bytecode enum declaration");
+				const auto [entry, inserted] = enum_registry.try_emplace(type, &cases);
+				if (!inserted && *entry->second != cases)
+					return fail("inconsistent bytecode enum declaration");
+			}
+			const auto declared = [&](ValueType type) { return !IsEnumType(type) || fn.enum_cases.contains(type); };
+			if (!declared(fn.signature.result) || !std::ranges::all_of(fn.registers, declared))
+				return fail("undeclared bytecode enum type");
 			for (const auto& local : fn.locals)
 				if (local.type == ValueType::String ? local.initial != 0 || local.text.size() > MaxScriptStringBytes :
-					!local.text.empty() || !ValidScalar(local.type, local.initial))
+					!local.text.empty() || !ValidArgument(fn.enum_cases, local.type, local.initial, {}))
 					return fail("invalid bytecode local initializer");
 
 			std::set<Slot> starts;
@@ -219,6 +242,9 @@ namespace bitforge::scripting
 				return write(op.x, ValueType::I64);
 			case Opcode::U64Constant:
 				return write(op.x, ValueType::U64);
+			case Opcode::EnumConstant:
+				return op.x < fn.registers.size() && IsEnumType(fn.registers[op.x]) &&
+					ValidEnumCase(fn.enum_cases, fn.registers[op.x], op.immediate) && write(op.x, fn.registers[op.x]);
 			case Opcode::StringConstant:
 				return op.immediate >= 0 && static_cast<std::uint64_t>(op.immediate) < fn.strings.size() &&
 					fn.strings[op.immediate].size() <= MaxScriptStringBytes && write(op.x, ValueType::String);
@@ -306,6 +332,7 @@ namespace bitforge::scripting
 			body.signature = fn.signature;
 			body.registers = fn.registers;
 			body.locals = fn.locals;
+			body.enum_cases = fn.enum_cases;
 			Slot address = 0;
 			for (const auto& block : fn.blocks)
 			{
@@ -337,7 +364,9 @@ namespace bitforge::scripting
 							op.immediate = static_cast<Scalar>(body.strings.size());
 							body.strings.push_back(step.text);
 							break;
-						default: op.opcode = Opcode::I32Constant; break;
+						default:
+							op.opcode = IsEnumType(fn.registers[step.destination]) ? Opcode::EnumConstant : Opcode::I32Constant;
+							break;
 						}
 						break;
 					case Instruction::Kind::LoadLocal: op.opcode = Opcode::LoadLocal; break;
@@ -433,7 +462,7 @@ namespace bitforge::scripting
 				const auto& signature = start->second.signature;
 				bool valid = arguments.size() == signature.parameters.size();
 				for (std::size_t i = 0; valid && i < arguments.size(); ++i)
-					valid = ValidValue(signature.parameters[i], arguments[i], strings);
+					valid = ValidArgument(start->second.enum_cases, signature.parameters[i], arguments[i], strings);
 				if (!valid)
 				{
 					Finish({Fault::InvalidArguments, 0, location}, 0);
@@ -565,7 +594,7 @@ namespace bitforge::scripting
 				switch (op.opcode)
 				{
 				case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant: case Opcode::U32Constant: case Opcode::F64Constant:
-				case Opcode::I64Constant: case Opcode::U64Constant:
+				case Opcode::I64Constant: case Opcode::U64Constant: case Opcode::EnumConstant:
 					r[op.x] = op.immediate;
 					break;
 				case Opcode::StringConstant:
@@ -650,8 +679,9 @@ namespace bitforge::scripting
 							return finish(result);
 						if (op.x != NoSlot)
 						{
-							if (frame.fn->locals[op.x].type == ValueType::String &&
-								!ValidValue(ValueType::String, result.value, strings))
+							const auto type = frame.fn->locals[op.x].type;
+							if ((type == ValueType::String || IsEnumType(type)) &&
+								!ValidArgument(frame.fn->enum_cases, type, result.value, strings))
 								return finish({Fault::Runtime, 0, location});
 							frame.locals[op.x] = result.value;
 						}
@@ -673,7 +703,7 @@ namespace bitforge::scripting
 						return finish({Fault::Native, 0, location});
 					if (op.x != NoSlot)
 					{
-						if (!ValidValue(frame.fn->locals[op.x].type, value, strings))
+						if (!ValidArgument(frame.fn->enum_cases, frame.fn->locals[op.x].type, value, strings))
 							return finish({Fault::Native, 0, location});
 						frame.locals[op.x] = value;
 					}

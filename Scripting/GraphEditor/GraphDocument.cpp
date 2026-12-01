@@ -378,14 +378,14 @@ namespace bitforge::scripting
 		call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "then", {}, {}, {}});
 		for (std::size_t index = 0; index < signature.parameters.size(); ++index)
 			call.pins.emplace(NewId(), Pin{PinKind::DataIn, "arg" + std::to_string(index),
-				std::string(ScalarTypeName(signature.parameters[index])), {}, {}});
+				TypeName(signature.parameters[index]), {}, {}});
 		if (signature.result != ValueType::Void)
 		{
 			const Id result_id = NewId();
-			const std::string type(ScalarTypeName(signature.result));
+			const std::string type(TypeName(signature.result));
 			Node result{"local", {}, {}};
 			result.pins.emplace(NewId(), Pin{PinKind::DataIn, "initial", type,
-				signature.result == ValueType::Bool ? "false" : "0", {}});
+				signature.result == ValueType::Bool ? "false" : IsEnumType(signature.result) ? "" : "0", {}});
 			result.pins.emplace(NewId(), Pin{PinKind::DataOut, "value", type, {}, {}});
 			call.metadata.emplace("result", std::to_string(result_id));
 			parent->second.nodes.emplace(result_id, std::move(result));

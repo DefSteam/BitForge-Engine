@@ -369,6 +369,14 @@ namespace
 		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
 			if (type == ValueType::String)
 				return access.Intern(text, value);
+			if (IsEnumType(type))
+			{
+				Id id;
+				if (!ParseId(text, id) || !std::ranges::binary_search(function->second.enum_cases.at(type), id))
+					return false;
+				value = EncodeU64(id);
+				return true;
+			}
 			if (type == ValueType::Bool && ParseScalarLiteral(type, text, value))
 				return true;
 			if (type == ValueType::U32 || IsWideScalar(type))
@@ -385,8 +393,8 @@ namespace
 			return Report(path, {0, "test arguments must match the function's parameter count"});
 		std::vector<Scalar> arguments(argument_text.size());
 		const auto type_label = [](ValueType type) {
-			return IsWideScalar(type) || type == ValueType::Bool || type == ValueType::String ?
-				std::string(ScalarTypeName(type)) : std::string("32-bit integer");
+			return IsWideScalar(type) || type == ValueType::Bool || type == ValueType::String || IsEnumType(type) ?
+				TypeName(type) : std::string("32-bit integer");
 		};
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
@@ -403,7 +411,7 @@ namespace
 					std::chars_format::general);
 				return std::string(buffer, formatted.ptr);
 			}
-			if (signature.result == ValueType::U64)
+			if (signature.result == ValueType::U64 || IsEnumType(signature.result))
 				return std::to_string(DecodeU64(value));
 			return signature.result == ValueType::U32 ? std::to_string(DecodeU32(value)) : std::to_string(value);
 		};

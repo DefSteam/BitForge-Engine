@@ -177,6 +177,7 @@ int main()
 	const auto access = strings.Access();
 	const auto string_result = generated::graph_4400_4421({.strings = access});
 	const auto concatenated_length = generated::graph_4400_4521({.strings = access});
+	const auto enum_result = generated::graph_4900_4901({});
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -201,6 +202,7 @@ int main()
 		negate.fault != Fault::None || negate.value != -INT64_MAX ||
 		string_result.fault != Fault::None || !access.Read(string_result.value, string_text) ||
 		concatenated_length.fault != Fault::None || concatenated_length.value != 8 ||
+		enum_result.fault != Fault::None || DecodeU64(enum_result.value) != UINT64_MAX ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||

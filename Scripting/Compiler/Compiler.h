@@ -16,7 +16,7 @@ namespace bitforge::scripting
 	std::optional<ValueType> ParsePinType(std::string_view name);
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value);
 	bool ValidPinLiteral(ValueType type, std::string_view text);
-	std::string_view ScalarTypeName(ValueType type);
+	std::string TypeName(ValueType type);
 	bool CanConnectPinTypes(std::string_view from, std::string_view to);
 
 	struct CompileError
@@ -81,6 +81,8 @@ namespace bitforge::scripting
 		bool operator==(const LocalSlot&) const = default;
 	};
 
+	using EnumCases = std::map<ValueType, std::vector<Id>>;
+
 	struct FunctionIR
 	{
 		GraphKind kind = GraphKind::Function;
@@ -88,6 +90,7 @@ namespace bitforge::scripting
 		std::vector<ValueType> registers;
 		std::vector<LocalSlot> locals;
 		std::vector<BasicBlock> blocks; // block 0 is entry
+		EnumCases enum_cases;
 		bool operator==(const FunctionIR&) const = default;
 	};
 

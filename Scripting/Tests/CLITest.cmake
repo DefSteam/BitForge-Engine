@@ -12,6 +12,16 @@ endif()
 
 set(project "${created}/Project.bfproj")
 set(source "${created}/Source/Main.bf")
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4900 4901 18446744073709551615
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4900/4901 returned 18446744073709551615")
+    message(FATAL_ERROR "cross-asset enum default failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4800 4841 false 124
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid enum:4890 argument")
+    message(FATAL_ERROR "unknown enum case was accepted: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" validate "${project}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "1 graph\\(s\\) semantically validated")

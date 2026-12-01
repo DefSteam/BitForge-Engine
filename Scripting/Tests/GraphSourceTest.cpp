@@ -93,7 +93,7 @@ namespace
 	void TestMalformed()
 	{
 		constexpr std::string_view bad[] = {
-			"bitforge-source 3\nasset 1 library \"a\"\n",
+			"bitforge-source 4\nasset 1 library \"a\"\n",
 			"bitforge-source 2\nasset 0 library \"a\"\n",
 			"bitforge-source 2\nasset 1 library \"a\"extra\n",
 			"bitforge-source 2\nasset 1 library \"\\q\"\n",

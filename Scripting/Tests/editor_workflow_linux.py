@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -213,7 +213,7 @@ elif args.mode == "string-field":
     fixture = samples / "Actor" / "StringFields.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops"):
+elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "function-authoring":
@@ -251,11 +251,15 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops"):
+if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
     result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
-                   "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32"}[args.mode]
+                   "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32", "enum-values": "bool"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
+if args.mode == "enum-values":
+    fixture = graph.read_text().replace("bitforge-source 2", "bitforge-source 3")
+    declaration = 'member 4890 enum "State" "" ""\n  meta "123" "Idle"\n  meta "456" "Active"\nendmember\n'
+    graph.write_text(fixture.replace("graph 101", declaration + "graph 101", 1))
 if args.mode == "recover-conversion":
     original = graph.read_text()
     template = original[:original.index("graph 3301")] + original[original.index("graph 3341"):]
@@ -273,7 +277,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -704,10 +708,10 @@ with log.open("w") as output:
             for expected, first, second in (("8", "Café", " λ"), ("0", "", "")):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,first,second],check=True)
             capture("wired-string-operations.png")
-        elif args.mode in ("boolean", "string"):
+        elif args.mode in ("boolean", "string", "enum-values"):
             click(1130,225)
             see("Add a parameter with")
-            operand_type = "string" if args.mode == "string" else "bool"
+            operand_type = {"boolean": "bool", "string": "string", "enum-values": "enum:4890"}[args.mode]
             for index, parameter in enumerate((f"first:{operand_type}", f"second:{operand_type}"), 1):
                 click(136,69)
                 keyboard("a",True)
@@ -716,7 +720,7 @@ with log.open("w") as output:
                 wait_for(lambda: text().count("Parameter added") >= index)
             click(1218,69)
             click(1222,249)
-            for _ in range(7 if operand_type == "string" else 6):
+            for _ in range({"bool": 6, "string": 7, "enum:4890": 8}[operand_type]):
                 keyboard("Down")
             keyboard("Return")
             click(1090,251)
@@ -732,12 +736,12 @@ with log.open("w") as output:
             click(510,26)
             see("Graph saved")
             saved = graph.read_text()
-            default = "" if operand_type == "string" else "true"
+            default = {"bool": "true", "string": "", "enum:4890": "123"}[operand_type]
             assert '"equal"' in saved and f'data-in "right" "{operand_type}" "{default}"' in saved
             click(585,26)
             see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
-            left, different = ("Café", "café") if operand_type == "string" else ("false", "true")
+            left, different = {"bool": ("false", "true"), "string": ("Café", "café"), "enum:4890": ("123", "456")}[operand_type]
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")

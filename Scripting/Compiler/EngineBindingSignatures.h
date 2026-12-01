@@ -15,6 +15,8 @@ namespace bitforge::scripting
 				return false;
 			for (const auto& [member_id, member] : asset->members)
 			{
+				if (member.kind == MemberKind::Enum)
+					continue;
 				if (member.kind != MemberKind::Variable)
 					return false;
 				const auto type = ParsePinType(member.type);

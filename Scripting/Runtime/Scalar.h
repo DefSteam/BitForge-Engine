@@ -9,7 +9,23 @@
 
 namespace bitforge::scripting
 {
-	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32, F64, I64, U64, String };
+	enum class ValueType : std::uint64_t { Void, Bool, I32, F32, U32, F64, I64, U64, String };
+	inline constexpr std::uint64_t EnumTypeBit = UINT64_C(1) << 63;
+
+	constexpr bool IsEnumType(ValueType type) noexcept
+	{
+		return (static_cast<std::uint64_t>(type) & EnumTypeBit) != 0;
+	}
+
+	constexpr std::uint64_t EnumTypeId(ValueType type) noexcept
+	{
+		return static_cast<std::uint64_t>(type) & ~EnumTypeBit;
+	}
+
+	constexpr ValueType EnumType(std::uint64_t id) noexcept
+	{
+		return static_cast<ValueType>(EnumTypeBit | id);
+	}
 	enum class Binary : std::uint8_t
 	{
 		Add, Subtract, Multiply, Divide, Equal, Less, BitAnd, BitOr, BitXor, ShiftLeft, ShiftRight,
@@ -136,7 +152,8 @@ namespace bitforge::scripting
 	{
 		switch (op)
 		{
-		case Binary::Equal: case Binary::NotEqual: return type == ValueType::Bool || type == ValueType::String || IsNumeric(type);
+		case Binary::Equal: case Binary::NotEqual:
+			return type == ValueType::Bool || type == ValueType::String || IsNumeric(type) || IsEnumType(type);
 		case Binary::Less: case Binary::LessEqual:
 		case Binary::Greater: case Binary::GreaterEqual: return IsNumeric(type);
 		case Binary::BoolAnd: case Binary::BoolOr: case Binary::BoolXor: return type == ValueType::Bool;

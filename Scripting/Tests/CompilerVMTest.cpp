@@ -614,6 +614,68 @@ namespace
 		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject invalid string constant index");
 	}
 
+	void CheckEnums(const std::filesystem::path& samples)
+	{
+		auto schema = Load(samples / "ControlFlow" / "Enums.bf");
+		auto consumer = Load(samples / "ControlFlow" / "EnumConsumer.bf");
+		const Source* sources[]{&consumer, &schema};
+		constexpr FunctionId echo{4800, 4801}, is_running{4800, 4841}, caller{4900, 4901};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(sources, {}, ir, error), "enum declarations resolve across assets in either order");
+		const auto type = EnumType(4890);
+		Require(ir.functions.at(echo).signature.parameters == std::vector{type} &&
+			ir.functions.at(caller).locals.front().initial == 123, "enum signature and synthesized local are nominal");
+		std::ostringstream output;
+		WriteIR(output, ir);
+		Require(output.view().find("enum:4890 18446744073709551615") != std::string_view::npos,
+			"IR prints the complete enum case ID");
+		const auto bytecode = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(bytecode, {}, error);
+		Require(verified.has_value(), "verify enum bytecode");
+		const auto forwarded = Execute(*verified, caller, {}, {});
+		const auto native = generated::graph_4900_4901({});
+		Require(forwarded.fault == Fault::None && native.fault == Fault::None &&
+			DecodeU64(forwarded.value) == UINT64_MAX && native.value == forwarded.value,
+			"a full-width enum default survives cross-asset call and local initialization");
+		const auto idle = std::array{Scalar{123}};
+		const auto running = std::array{EncodeU64(UINT64_MAX)};
+		const auto compare = [&](const auto& args, generated::Enum_4890 input, Scalar expected) {
+			const auto vm = Execute(*verified, is_running, args, {});
+			const auto generated_value = generated::graph_4800_4841({}, input);
+			Require(vm.fault == Fault::None && generated_value.fault == Fault::None &&
+				vm.value == expected && generated_value.value == expected, "VM and native enum equality agree");
+		};
+		compare(idle, generated::Enum_4890::Case_123, 0);
+		compare(running, generated::Enum_4890::Case_18446744073709551615, 1);
+		Require(Execute(*verified, echo, std::array{Scalar{124}}, {}).fault == Fault::InvalidArguments &&
+			generated::graph_4800_4801({}, static_cast<generated::Enum_4890>(124)).fault == Fault::InvalidArguments,
+			"both backends reject an unknown case at entry");
+
+		auto invalid = bytecode;
+		for (auto& op : invalid.at(caller).code)
+			if (op.opcode == Opcode::EnumConstant)
+				op.immediate = 124;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject unknown bytecode enum literal");
+		invalid = bytecode;
+		invalid.at(is_running).enum_cases.at(type).push_back(123);
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject malformed bytecode enum registry");
+		invalid = bytecode;
+		invalid.at(caller).enum_cases.at(type).insert(invalid.at(caller).enum_cases.at(type).begin() + 1, 124);
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject inconsistent enum registries");
+		auto& pin = schema.graphs.at(4841).nodes.at(4845).pins.at(4847);
+		pin.type = "enum:4891";
+		Require(!Compile(sources, {}, ir, error) && error.location.node == 4845,
+			"types that share their entire representation still cannot be compared");
+		pin.type = "enum:4890";
+		pin.default_value = "124";
+		Require(!Compile(sources, {}, ir, error) && error.location.pin == 4847, "reject unknown authored case");
+		pin.default_value = "123";
+		auto [it, inserted] = consumer.members.emplace(4890, schema.members.at(4890));
+		Require(inserted && !Compile(sources, {}, ir, error) && error.message.find("duplicate project enum") != std::string::npos,
+			"enum type IDs must be unique across a project");
+	}
+
 	void CheckStringOperations(const std::filesystem::path& samples)
 	{
 		const auto source = Load(samples / "ControlFlow" / "Strings.bf");
@@ -1270,6 +1332,7 @@ int main(int argc, char** argv)
 		CheckRemainderAndNegation(samples);
 		CheckStrings(samples);
 		CheckStringOperations(samples);
+		CheckEnums(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

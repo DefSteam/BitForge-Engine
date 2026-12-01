@@ -33,6 +33,7 @@
 #include <limits>
 #include <map>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -258,6 +259,7 @@ namespace bitforge::editor
 		std::optional<GraphDocument> document;
 		fs::path project_file;
 		GraphAssetRegistry project_assets;
+		std::vector<std::pair<std::string, std::string>> enum_pin_options;
 		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
 		std::map<Id,std::string> debug_instance_values;
 		Id selected_member = 0;
@@ -545,10 +547,49 @@ namespace bitforge::editor
 			(void)ui.set_text(member_spec,std::move(value));
 		}
 
+		void RefreshPinTypes()
+		{
+			const auto selection = ui.selected_index(scalar_type_list);
+			const auto selected = selection ? selection.value() : 0;
+			const auto old_index = selected >= scalar_types.size() ? selected - scalar_types.size() : enum_pin_options.size();
+			const std::string old_type = old_index < enum_pin_options.size() ? enum_pin_options[old_index].first : "";
+			enum_pin_options.clear();
+			std::vector<std::string> labels(scalar_types.begin(), scalar_types.end());
+			std::size_t index = selected < scalar_types.size() ? selected : 0;
+			std::set<Id> seen;
+			const auto add = [&](const Source& source) {
+				for (const auto& [id, member] : source.members)
+				{
+					if (member.kind != MemberKind::Enum || id == 0 || id >= EnumTypeBit ||
+						member.metadata.empty() || !seen.insert(id).second)
+						continue;
+					const auto type = TypeName(EnumType(id));
+					std::string first;
+					for (const auto& [key, label] : member.metadata)
+						if (ValidPinLiteral(EnumType(id), key) &&
+							(first.empty() || key.size() < first.size() || (key.size() == first.size() && key < first)))
+							first = key;
+					if (first.empty())
+						continue;
+					if (type == old_type)
+						index = labels.size();
+					labels.push_back(member.name);
+					enum_pin_options.emplace_back(type, std::move(first));
+				}
+			};
+			if (document)
+				add(document->Current().logic);
+			for (const auto& [id, asset] : project_assets.Assets())
+				if (!document || id != document->Current().logic.id)
+					add(asset.source);
+			(void)ui.set_options(scalar_type_list, std::move(labels), index);
+		}
+
 		void RefreshMembers()
 		{
 			if (!built)
 				return;
+			RefreshPinTypes();
 			members_in_ui.clear();
 			members_in_ui.push_back(0);
 			std::vector<std::string> labels{"New variable"};
@@ -598,7 +639,8 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
-			return ParsePinType(type).has_value();
+			const auto parsed = ParsePinType(type);
+			return parsed && (optional_default || !IsEnumType(*parsed));
 		}
 
 		void ChooseGraph()
@@ -1727,11 +1769,16 @@ namespace bitforge::editor
 				node.pins.emplace(document->NewId(), Pin{kind,name,type,value,{}});
 			};
 			using enum PinKind;
-			const auto selected_type = ui.selected_index(scalar_type_list);
-			const char* scalar_type = selected_type && selected_type.value() < scalar_types.size() ?
-				scalar_types[selected_type.value()] : scalar_types.front();
+			const auto selection = ui.selected_index(scalar_type_list);
+			const auto selected_type = selection ? selection.value() : 0;
+			const auto enum_index = selected_type >= scalar_types.size() ? selected_type - scalar_types.size() :
+				enum_pin_options.size();
+			const auto* enum_option = enum_index < enum_pin_options.size() ? &enum_pin_options[enum_index] : nullptr;
+			const char* scalar_type = enum_option ? enum_option->first.c_str() :
+				selected_type < scalar_types.size() ? scalar_types[selected_type] : scalar_types.front();
 			const auto selected_scalar = *ParsePinType(scalar_type);
-			const char* zero = selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" : "0";
+			const char* zero = enum_option ? enum_option->second.c_str() :
+				selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
 			if (op == "entry") add(ExecOut,"then");
@@ -1818,7 +1865,12 @@ namespace bitforge::editor
 					return;
 				}
 				const auto& type = output->second.type;
-				exec(); add(DataIn,"value",type.c_str(),type == "string" ? "" : type == "bool" ? "false" : "0");
+				const auto default_enum = std::ranges::find_if(enum_pin_options, [&](const auto& option) {
+					return option.first == type;
+				});
+				exec();
+				add(DataIn,"value",type.c_str(), default_enum != enum_pin_options.end() ? default_enum->second.c_str() :
+					type == "string" ? "" : type == "bool" ? "false" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
 			else if (op == "native")
@@ -1903,7 +1955,8 @@ namespace bitforge::editor
 				const char* operand_type = logical ? "bool" : scalar_type;
 				const bool boolean_operand = logical || selected_scalar == ValueType::Bool;
 				const char* left = boolean_operand ? "false" : zero;
-				const char* right = boolean_operand ? "true" : selected_scalar == ValueType::String ? "" : "1";
+				const char* right = boolean_operand ? "true" : enum_option ? enum_option->second.c_str() :
+					selected_scalar == ValueType::String ? "" : "1";
 				if (op == "bit_not" || op == "bool_not" || op == "negate")
 					add(DataIn,"input",operand_type,left);
 				else
@@ -2105,7 +2158,7 @@ namespace bitforge::editor
 				output << std::setprecision(std::numeric_limits<double>::max_digits10) << DecodeF64(value);
 			else if (type == ValueType::U32)
 				output << DecodeU32(value);
-			else if (type == ValueType::U64)
+			else if (type == ValueType::U64 || IsEnumType(type))
 				output << DecodeU64(value);
 			else if (type == ValueType::String)
 			{

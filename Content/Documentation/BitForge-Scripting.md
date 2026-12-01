@@ -30,6 +30,17 @@ The `string` pin type supports literals, function parameters and defaults, local
 
 **string_concat** joins its left and right inputs in that order. **string_byte_length** returns the number of bytes as an `i32`. Each UTF-8 character can occupy several bytes. The empty string has length zero and concatenating it preserves the other input. A concatenation that exceeds the string size or domain storage limit reports a runtime fault at its output pin. Joining to an existing interned value requires no additional storage in the domain.
 
+Declare enums in version 3 graph source. This declaration defines the pin type `enum:4890` and gives each case an explicit stable ID.
+
+```text
+member 4890 enum "State" "" ""
+  meta "123" "Idle"
+  meta "456" "Running"
+endmember
+```
+
+Enum type IDs are project-wide and use the range 1 through 2⁶³−1. Case IDs are nonzero unsigned 64-bit values scoped to their enum, and labels are unique within their enum. Pins, defaults, and CLI arguments use decimal case IDs. Labels can change without changing a case's identity. Use a declared enum in the graph type menu to author locals, returns and equality comparisons. For function parameters, use `state:enum:4890` or `state:enum:4890=123`. An enum local with an empty initializer starts with the lowest case ID. Calls and equality require the exact enum type. Generated C++ exposes a scoped `Enum_<type-id>` with stable `Case_<case-id>` names. Both backends reject invalid case IDs at function entry. In Debug, changing case membership recompiles functions that use the type. Enum declarations are edited in source. Scene-owned enum fields remain open.
+
 Native callers create a `StringStorage` and supply its access table as `NativeHost::strings`. Intern arguments through that table and resolve returned handles with the same table. The caller owns the bytes until it resets or destroys the storage. Read views expire on either action. Values stay valid across patch activation and retirement while their host domain lives. A different domain rejects a nonempty handle. A domain supports up to 4096 distinct nonempty strings and 4 MiB of string bytes. Materializing a nonempty literal without storage or when capacity is exhausted reports a runtime fault. The engine scopes a transient domain to each lifecycle invocation and keeps it alive while a Debug update is paused. Paused frame and actor watches display string text.
 
 Function parameters can declare typed defaults on trailing entry outputs using `meta "default" "value"`. Select the parameter pin and use **Apply default** in the editor. Clear the text to make that parameter required. A graph call inherits the callee's default when its `argN` pin is absent or has neither a wire nor a literal. A wire takes precedence over a call-site literal. Both override the declaration. The compiler inserts inherited literals into call sites, so Debug can update callers that use a changed default while keeping the callee and other callers native. Direct VM and C++ entry points still take the full argument list.

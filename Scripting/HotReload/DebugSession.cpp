@@ -314,7 +314,7 @@ namespace bitforge::scripting
 				if (parameters.size() != count)
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
-				if (!ValidValue(parameters[i], args[i], invocation.native.strings))
+				if (!IsEnumType(parameters[i]) && !ValidValue(parameters[i], args[i], invocation.native.strings))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;

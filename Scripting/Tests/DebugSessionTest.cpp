@@ -936,6 +936,34 @@ namespace
 		world.Stop();
 	}
 
+	void CheckEnums(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto schema = Read(samples / "ControlFlow" / "Enums.bf");
+		const auto consumer = Read(samples / "ControlFlow" / "EnumConsumer.bf");
+		const Source* input[]{&schema, &consumer};
+		constexpr FunctionId echo{4800, 4801}, caller{4900, 4901};
+		DebugSession session(toolchain, {});
+		const auto check = [&](TargetKind kind, Scalar expected) {
+			const auto result = session.RunLifecycle(caller);
+			Require(session.Target(echo) == kind && session.Target(caller) == kind &&
+				result.fault == Fault::None && result.value == expected, "Debug enum schema and call targets agree");
+		};
+		Require(session.ManualCompile(input), "compile Debug enum cases");
+		check(TargetKind::Bytecode, EncodeU64(UINT64_MAX));
+		WaitForPatch(session);
+		check(TargetKind::Native, EncodeU64(UINT64_MAX));
+		const std::array added{Scalar{456}};
+		Require(session.RunLifecycle(echo, added).fault == Fault::InvalidArguments, "patch rejects an unknown case");
+		schema.members.at(4890).metadata.emplace("456", "Paused");
+		Require(session.ManualCompile(input), "change the enum schema");
+		check(TargetKind::Bytecode, EncodeU64(UINT64_MAX));
+		Require(session.RunLifecycle(echo, added).value == 456, "updated bytecode accepts a new case");
+		WaitForPatch(session);
+		check(TargetKind::Native, EncodeU64(UINT64_MAX));
+		const auto updated = session.RunLifecycle(echo, added);
+		Require(updated.fault == Fault::None && updated.value == 456, "updated patch accepts a new case");
+	}
+
 	void CheckStringFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -1471,6 +1499,7 @@ int main(int argc, char** argv)
 		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckStrings(samples, toolchain, registry);
 		CheckStringFields(samples, toolchain, registry);
+		CheckEnums(samples, toolchain);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);

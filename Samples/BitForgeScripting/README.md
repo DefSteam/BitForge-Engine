@@ -47,6 +47,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 
 Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4400 4481 'Café λ' 'Café' ' λ'` to join two inputs. Graph 4521 composes concatenation with **string_byte_length** and returns 8.
 
+`ControlFlow/Enums.bf` declares two distinct enum types with overlapping case IDs. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4900 4901 18446744073709551615` to forward the full-width case through a cross-asset call and an enum local in `ControlFlow/EnumConsumer.bf`.
+
 `ControlFlow/Defaults.bf` sums a required argument and two default parameters. Graph `1341` passes 30 and uses the defaults 7 and 5 to return 42. Graph `1381` overrides the second argument with a pin literal and uses the third parameter's default to return 43. To edit the default, open **Add three values**, click its **second** entry output, change the value in the inspector, and click **Apply default**, **Save**, and **Compile**. Save controls the CLI-visible source. Compile controls Debug activation.
 
 To author a caller in the editor, open the project and create a function with an entry and a `u32` return. Use **Parameters and calls** to add `seed:u32=22` and a call to **Add three values**. Wire entry to call and call to return. Wire `seed` to `arg0` and the result local to the return value. Leave `arg1` and `arg2` blank to inherit their defaults. The result for input 22 is 34. Save and manually compile the graph to validate the new call.

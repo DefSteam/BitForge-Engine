@@ -102,11 +102,24 @@ namespace bitforge::scripting
 
 	std::optional<ValueType> ParsePinType(std::string_view name)
 	{
+		if (name.starts_with("enum:"))
+		{
+			Id id = 0;
+			const auto digits = name.substr(5);
+			if (ParseInteger(digits, id) && id > 0 && id < EnumTypeBit && digits.front() != '0')
+				return EnumType(id);
+			return std::nullopt;
+		}
 		return name == "string" ? std::optional{ValueType::String} : ParseScalarType(name);
 	}
 
 	bool ValidPinLiteral(ValueType type, std::string_view text)
 	{
+		if (IsEnumType(type))
+		{
+			Id id;
+			return ParseInteger(text, id) && id != 0 && text.front() != '0';
+		}
 		if (type == ValueType::String)
 			return text.size() <= MaxScriptStringBytes && std::ranges::none_of(text, [](unsigned char byte) {
 				return byte < 32 || byte == 127;
@@ -124,8 +137,10 @@ namespace bitforge::scripting
 		return source && destination && CanWidenNumeric(*source, *destination);
 	}
 
-	std::string_view ScalarTypeName(ValueType type)
+	std::string TypeName(ValueType type)
 	{
+		if (IsEnumType(type))
+			return "enum:" + std::to_string(EnumTypeId(type));
 		switch (type)
 		{
 		case ValueType::I32: return "i32";
@@ -177,7 +192,7 @@ namespace bitforge::scripting
 			{
 				if (type == ValueType::U32)
 					output << DecodeU32(value);
-				else if (type == ValueType::U64)
+				else if (type == ValueType::U64 || IsEnumType(type))
 					output << DecodeU64(value);
 				else
 					output << value;
@@ -214,9 +229,23 @@ namespace bitforge::scripting
 			std::string_view text;
 		};
 
-		std::optional<Literal> ReadLiteral(ValueType type, std::string_view text)
+		std::optional<Literal> ReadLiteral(ValueType type, std::string_view text, const EnumCases* enums)
 		{
 			Literal value{};
+			if (IsEnumType(type))
+			{
+				Id id;
+				if (!ParseInteger(text, id) || id == 0 || text.front() == '0')
+					return {};
+				if (enums)
+				{
+					const auto found = enums->find(type);
+					if (found == enums->end() || !std::ranges::binary_search(found->second, id))
+						return {};
+				}
+				value.number = EncodeU64(id);
+				return value;
+			}
 			if (type == ValueType::String)
 			{
 				if (!ValidPinLiteral(type, text))
@@ -298,6 +327,7 @@ namespace bitforge::scripting
 			CompileError& error;
 			FunctionId current;
 			std::map<FunctionId, Function> functions;
+			const EnumCases* enums = nullptr;
 		};
 
 		// Input and output pins have independent name spaces. Using pin IDs for
@@ -352,6 +382,8 @@ namespace bitforge::scripting
 					const auto type = IsExecution(pin.kind) ? ValueType::Void : ParsePinType(pin.type);
 					if (!type)
 						return Fail("unsupported pin type: " + pin.type, node_id, pin_id);
+					if (enums && IsEnumType(*type) && !enums->contains(*type))
+						return Fail("undeclared enum pin type: " + pin.type, node_id, pin_id);
 					if ((IsExecution(pin.kind) && !pin.type.empty()) ||
 						(pin.kind != PinKind::DataIn && !pin.default_value.empty()))
 						return Fail("invalid type or default on pin", node_id, pin_id);
@@ -381,7 +413,11 @@ namespace bitforge::scripting
 					Ports ports(node_id, node, fn.pins);
 					const auto initial = ports.Take(PinKind::DataIn, "initial");
 					const auto value = ports.Take(PinKind::DataOut, "value");
-					const auto literal = initial.pin ? ReadLiteral(initial.type, initial.pin->default_value) : std::nullopt;
+					auto literal = initial.pin ? ReadLiteral(initial.type, initial.pin->default_value, enums) : std::nullopt;
+					// Synthesized result locals have no authored default. Use the first
+					// case in numeric ID order once the project registry is available.
+					if (initial.pin && IsEnumType(initial.type) && initial.pin->default_value.empty())
+						literal = Literal{enums ? EncodeU64(enums->at(initial.type).front()) : 0, {}};
 					if (!value.pin || initial.type != value.type || !literal || !ports.Done())
 						return Fail("local requires a typed initial literal and matching value output", node_id);
 					if (fn.initial.size() >= max_registers)
@@ -402,7 +438,7 @@ namespace bitforge::scripting
 				std::optional<Literal> default_value;
 				if (const auto found = pin.pin->metadata.find(ParameterDefaultKey); found != pin.pin->metadata.end())
 				{
-					default_value = ReadLiteral(pin.type, found->second);
+					default_value = ReadLiteral(pin.type, found->second, enums);
 					if (!default_value)
 						return Fail("invalid parameter default literal", pin.node, pin.id);
 				}
@@ -444,7 +480,7 @@ namespace bitforge::scripting
 				{
 					if (!fn.links.contains(pin.id))
 					{
-						if (!ValidPinLiteral(pin.type, pin.pin->default_value))
+						if (!ReadLiteral(pin.type, pin.pin->default_value, enums))
 							return Fail("missing input or invalid default literal", id, pin.id);
 					}
 					info.inputs.push_back(pin);
@@ -454,7 +490,7 @@ namespace bitforge::scripting
 				{
 					auto pin = ports.Take(PinKind::DataIn, name);
 					if ((!pin.pin && !fallback) || (pin.pin && pin.type != type))
-						return Fail("expected " + std::string(ScalarTypeName(type)) + " input " + std::string(name), id, pin.id);
+						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
 					if (fallback && (!pin.pin || (!fn.links.contains(pin.id) && pin.pin->default_value.empty())))
 					{
 						pin.type = type;
@@ -756,7 +792,7 @@ namespace bitforge::scripting
 			{
 				step.kind = Instruction::Kind::Constant;
 				const auto literal = input.inherited_default ? input.inherited_default :
-					ReadLiteral(input.type, input.pin->default_value);
+					ReadLiteral(input.type, input.pin->default_value, enums);
 				if (!literal)
 					return Fail("invalid default value", input.node, input.id);
 				step.constant = literal->number;
@@ -962,6 +998,15 @@ namespace bitforge::scripting
 					return Fail("unreachable execution node", id);
 				reachable_return |= node.kind == Kind::Return;
 			}
+			const auto record_enum = [&](ValueType type) {
+				if (IsEnumType(type))
+					output.enum_cases.try_emplace(type, enums->at(type));
+			};
+			for (const auto type : output.registers)
+				record_enum(type);
+			for (const auto& local : output.locals)
+				record_enum(local.type);
+			record_enum(output.signature.result);
 			return reachable_return || Fail("no reachable return");
 		}
 
@@ -983,13 +1028,39 @@ namespace bitforge::scripting
 		{
 			std::set<Id> asset_ids;
 			ProgramIR program;
+			EnumCases declared;
+			enums = &declared;
 			for (const auto* asset : assets)
 			{
 				current = {asset ? asset->id : 0, 0};
 				if (!asset || !asset->id || !asset_ids.insert(asset->id).second)
 					return Fail("invalid or duplicate source asset");
-				if (!asset->members.empty() && asset->kind != AssetKind::Class)
-					return Fail("only class assets can declare instance variables");
+				for (const auto& [id, member] : asset->members)
+				{
+					if (member.kind != MemberKind::Enum)
+						continue;
+					if (id == 0 || id >= EnumTypeBit || member.name.empty() || !member.type.empty() ||
+						!member.default_value.empty() || member.metadata.empty())
+						return Fail("invalid enum declaration " + std::to_string(id));
+					const auto [it, added] = declared.try_emplace(EnumType(id));
+					if (!added)
+						return Fail("duplicate project enum type ID " + std::to_string(id));
+					std::set<std::string_view> labels;
+					auto& cases = it->second;
+					for (const auto& [key, label] : member.metadata)
+					{
+						Id value;
+						if (!ParseInteger(key, value) || value == 0 || key.front() == '0' ||
+							label.empty() || !labels.insert(label).second)
+							return Fail("invalid enum case in " + member.name);
+						cases.push_back(value);
+					}
+					std::ranges::sort(cases);
+				}
+			}
+			for (const auto* asset : assets)
+			{
+				current = {asset->id, 0};
 				auto* class_members = asset->kind == AssetKind::Class ?
 					&program.class_variables.emplace(asset->id, std::vector<ScriptVariableDefinition>{}).first->second : nullptr;
 				std::set<Id> ids{asset->id};
@@ -998,10 +1069,14 @@ namespace bitforge::scripting
 					current.graph = 0;
 					if (!member_id || !ids.insert(member_id).second)
 						return Fail("invalid or duplicate source member ID");
-					if (member.kind != MemberKind::Variable)
+					if (member.kind == MemberKind::Enum)
+						continue;
+					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
 					const auto type = ParsePinType(member.type);
-					const auto initial = type ? ReadLiteral(*type, member.default_value) : std::nullopt;
+					if (type && IsEnumType(*type))
+						return Fail("enum fields require scene serialization support");
+					const auto initial = type ? ReadLiteral(*type, member.default_value, enums) : std::nullopt;
 					if (!initial)
 						return Fail("unsupported or invalid script variable type/default");
 					class_members->push_back({member_id, *type, initial->number, std::string(initial->text)});
@@ -1062,7 +1137,7 @@ namespace bitforge::scripting
 			output << "class " << asset << '\n';
 			for (const auto& variable : variables)
 			{
-				output << "  variable " << variable.member << ' ' << ScalarTypeName(variable.type) << " = ";
+				output << "  variable " << variable.member << ' ' << TypeName(variable.type) << " = ";
 				WriteValue(output, variable.type, variable.initial);
 				output << '\n';
 			}
@@ -1071,11 +1146,11 @@ namespace bitforge::scripting
 		{
 			output << (fn.kind == GraphKind::Event ? "event " : "function ") << id.asset << '/' << id.graph << '(';
 			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
-				output << (i == 0 ? "" : ", ") << ScalarTypeName(fn.signature.parameters[i]);
-			output << ") -> " << ScalarTypeName(fn.signature.result) << '\n';
+				output << (i == 0 ? "" : ", ") << TypeName(fn.signature.parameters[i]);
+			output << ") -> " << TypeName(fn.signature.result) << '\n';
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
 			{
-				output << "  local " << i << ' ' << ScalarTypeName(fn.locals[i].type) << " = ";
+				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = ";
 				WriteValue(output, fn.locals[i].type, fn.locals[i].initial);
 				output << '\n';
 			}
@@ -1089,7 +1164,7 @@ namespace bitforge::scripting
 					switch (step.kind)
 					{
 					case Instruction::Kind::Constant:
-						output << '%' << step.destination << " = const " << ScalarTypeName(fn.registers[step.destination]) << ' ';
+						output << '%' << step.destination << " = const " << TypeName(fn.registers[step.destination]) << ' ';
 						if (fn.registers[step.destination] == ValueType::String)
 							output << std::quoted(step.text);
 						else
@@ -1120,8 +1195,8 @@ namespace bitforge::scripting
 					case Instruction::Kind::Widen:
 						output << '%' << step.destination << " = "
 							<< (step.kind == Instruction::Kind::Widen ? "widen " : "convert ")
-							<< ScalarTypeName(fn.registers[step.a]) << " %"
-							<< step.a << " to " << ScalarTypeName(fn.registers[step.destination]);
+							<< TypeName(fn.registers[step.a]) << " %"
+							<< step.a << " to " << TypeName(fn.registers[step.destination]);
 						break;
 					case Instruction::Kind::Call:
 					case Instruction::Kind::Native:
