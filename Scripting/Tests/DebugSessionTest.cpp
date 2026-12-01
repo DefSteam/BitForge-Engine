@@ -836,7 +836,8 @@ namespace
 	{
 		const auto values = Read(samples / "Unsigned" / "Values.bf");
 		const auto counter = Read(samples / "Unsigned" / "Counter.bf");
-		const Source* input[]{&values, &counter};
+		const auto conversions = Read(samples / "Unsigned" / "Conversions.bf");
+		const Source* input[]{&values, &counter, &conversions};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile unsigned Debug fixture");
 		constexpr FunctionId call{700, 840};
@@ -845,6 +846,15 @@ namespace
 			const auto result = session.RunLifecycle(call, arguments, {});
 			Require(session.Target(call) == backend && result.fault == Fault::None &&
 				DecodeU32(result.value) == 4294967295u, "Debug dispatch preserves unsigned payloads");
+			constexpr FunctionId conversion{1000, 1101};
+			const std::array positive{EncodeF32(42.75f)};
+			const std::array negative{EncodeF32(-1.75f)};
+			const auto cast = session.RunLifecycle(conversion, positive, {});
+			const auto invalid = session.RunLifecycle(conversion, negative, {});
+			Require(session.Target(conversion) == backend && cast.fault == Fault::None && DecodeU32(cast.value) == 42,
+				"Debug numeric conversion truncates in both backends");
+			Require(invalid.fault == Fault::Arithmetic && invalid.location == SourceLocation{conversion, 1105, 1107},
+				"Debug numeric conversion faults at its output pin in both backends");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

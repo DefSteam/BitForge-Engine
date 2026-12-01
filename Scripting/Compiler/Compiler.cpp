@@ -142,13 +142,15 @@ namespace bitforge::scripting
 
 		struct SemanticNode
 		{
-			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native } kind;
+			enum class Kind { Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert } kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
 			Binary binary = Binary::Add;
 			Slot local = NoSlot;
 			FunctionId callee;
 			BindingId binding;
+
+			bool IsExpression() const { return kind == Kind::Binary || kind == Kind::Convert; }
 		};
 
 		struct Function
@@ -322,11 +324,8 @@ namespace bitforge::scripting
 			{
 				Ports ports(id, node, fn.pins);
 				SemanticNode info{};
-				const auto data = [&](std::string_view name, ValueType type)
+				const auto read_input = [&](PinView pin)
 				{
-					const auto pin = ports.Take(PinKind::DataIn, name);
-					if (!pin.pin || pin.type != type)
-						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
 					if (!fn.links.contains(pin.id))
 					{
 						Scalar literal;
@@ -335,6 +334,13 @@ namespace bitforge::scripting
 					}
 					info.inputs.push_back(pin);
 					return true;
+				};
+				const auto data = [&](std::string_view name, ValueType type)
+				{
+					const auto pin = ports.Take(PinKind::DataIn, name);
+					if (!pin.pin || pin.type != type)
+						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
+					return read_input(pin);
 				};
 				const auto output = [&](std::string_view name, ValueType type)
 				{
@@ -452,6 +458,16 @@ namespace bitforge::scripting
 					if (!incoming() || !arguments(target->second) || !next("then"))
 						return false;
 				}
+				else if (op == "convert")
+				{
+					info.kind = Kind::Convert;
+					const auto input = ports.Take(PinKind::DataIn, "input");
+					const auto result = ports.Take(PinKind::DataOut, "value");
+					if (!input.pin || !result.pin || !CanConvertNumeric(input.type, result.type))
+						return Fail("convert requires different numeric input and output types", id, result.id);
+					if (!read_input(input))
+						return false;
+				}
 				else if (const auto binary = ParseBinary(op))
 				{
 					info.kind = Kind::Binary;
@@ -460,20 +476,12 @@ namespace bitforge::scripting
 					const auto right = ports.Take(PinKind::DataIn, "right");
 					const auto result = ports.Take(PinKind::DataOut, "value");
 					if (!left.pin || !right.pin || !result.pin ||
-						(left.type != ValueType::I32 && left.type != ValueType::F32 && left.type != ValueType::U32) ||
+						!IsNumeric(left.type) ||
 						right.type != left.type ||
 						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
 						return Fail("binary node requires matching i32, u32 or f32 inputs and a compatible output", id);
-					for (const auto pin : {left, right})
-					{
-						if (!fn.links.contains(pin.id))
-						{
-							Scalar literal = 0;
-							if (!ParseScalarLiteral(pin.type, pin.pin->default_value, literal))
-								return Fail("missing input or invalid default literal", id, pin.id);
-						}
-						info.inputs.push_back(pin);
-					}
+					if (!read_input(left) || !read_input(right))
+						return false;
 				}
 				else
 					return Fail("unsupported node operation: " + op, id);
@@ -495,7 +503,7 @@ namespace bitforge::scripting
 			std::vector<Visit> pending;
 			for (const auto& [id, node] : fn.nodes)
 			{
-				if (node.kind != SemanticNode::Kind::Binary || done.contains(id))
+				if (!node.IsExpression() || done.contains(id))
 					continue;
 				pending.push_back({id, 0});
 				active.insert(id);
@@ -517,7 +525,7 @@ namespace bitforge::scripting
 					const Id dependency = edge->second.node;
 					if (active.contains(dependency))
 						return Fail("data dependency cycle", port.node, port.id);
-					if (fn.nodes.at(dependency).kind == SemanticNode::Kind::Binary && !done.contains(dependency))
+					if (fn.nodes.at(dependency).IsExpression() && !done.contains(dependency))
 					{
 						active.insert(dependency);
 						pending.push_back({dependency, 0});
@@ -559,14 +567,15 @@ namespace bitforge::scripting
 					step.kind = Instruction::Kind::LoadLocal;
 					step.a = node.local;
 				}
-				else if (node.kind == Kind::Binary)
+				else if (node.IsExpression())
 				{
 					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
 						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
-					step.kind = Instruction::Kind::Binary;
+					const bool binary = node.kind == Kind::Binary;
+					step.kind = binary ? Instruction::Kind::Binary : Instruction::Kind::Convert;
 					step.binary = node.binary;
 					if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
-						!Expression(fn, output, block, node.inputs[1], step.b, reuse, active))
+						(binary && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
 						return false;
 					active.erase(origin.id);
 				}
@@ -717,7 +726,7 @@ namespace bitforge::scripting
 			bool reachable_return = false;
 			for (const auto& [id, node] : fn.nodes)
 			{
-				if (node.kind == Kind::Binary || node.kind == Kind::Local)
+				if (node.IsExpression() || node.kind == Kind::Local)
 					continue;
 				if (!ids.contains(id))
 					return Fail("unreachable execution node", id);
@@ -840,6 +849,10 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::Binary:
 						output << '%' << step.destination << " = " << BinaryName(step.binary) << " %" << step.a << " %" << step.b;
+						break;
+					case Instruction::Kind::Convert:
+						output << '%' << step.destination << " = convert " << TypeName(fn.registers[step.a]) << " %"
+							<< step.a << " to " << TypeName(fn.registers[step.destination]);
 						break;
 					case Instruction::Kind::Call:
 					case Instruction::Kind::Native:

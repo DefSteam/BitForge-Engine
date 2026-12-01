@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 
@@ -19,6 +20,62 @@ namespace bitforge::scripting
 	constexpr float DecodeF32(Scalar value) noexcept { return std::bit_cast<float>(value); }
 	constexpr Scalar EncodeU32(std::uint32_t value) noexcept { return std::bit_cast<Scalar>(value); }
 	constexpr std::uint32_t DecodeU32(Scalar value) noexcept { return std::bit_cast<std::uint32_t>(value); }
+
+	constexpr bool IsNumeric(ValueType type) noexcept
+	{
+		return type == ValueType::I32 || type == ValueType::U32 || type == ValueType::F32;
+	}
+
+	constexpr bool CanConvertNumeric(ValueType from, ValueType to) noexcept
+	{
+		return from != to && IsNumeric(from) && IsNumeric(to);
+	}
+
+	enum class NumericConversion { Explicit, Exact };
+
+	// Explicit casts allow rounding to f32 and truncation toward zero to
+	// integers. Exact conversion also preserves signed zero for reload safety.
+	// Both modes check bounds before any narrowing integer cast.
+	inline bool ConvertNumeric(ValueType from, ValueType to, Scalar input, Scalar& result,
+		NumericConversion mode = NumericConversion::Explicit) noexcept
+	{
+		if (!CanConvertNumeric(from, to))
+			return false;
+		double value = input;
+		if (from == ValueType::F32)
+			value = DecodeF32(input);
+		else if (from == ValueType::U32)
+			value = DecodeU32(input);
+
+		const bool exact = mode == NumericConversion::Exact;
+		if (!std::isfinite(value) || (exact && value == 0.0 && std::signbit(value)))
+			return false;
+		if (to == ValueType::F32)
+		{
+			const float narrowed = static_cast<float>(value);
+			if (exact && static_cast<double>(narrowed) != value)
+				return false;
+			result = EncodeF32(narrowed);
+			return true;
+		}
+
+		const double whole = std::trunc(value);
+		if (exact && whole != value)
+			return false;
+		if (to == ValueType::U32)
+		{
+			if (whole < 0.0 || whole > std::numeric_limits<std::uint32_t>::max())
+				return false;
+			result = EncodeU32(static_cast<std::uint32_t>(whole));
+		}
+		else
+		{
+			if (whole < std::numeric_limits<std::int32_t>::min() || whole > std::numeric_limits<std::int32_t>::max())
+				return false;
+			result = static_cast<Scalar>(whole);
+		}
+		return true;
+	}
 
 	// Both execution backends use these checked integer semantics. A failure
 	// leaves the destination untouched. Division rounds toward zero.

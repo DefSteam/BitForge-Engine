@@ -8,6 +8,7 @@ Build/Scripting/bitforge validate Samples/BitForgeScripting/SourceExample.bfproj
 Build/Scripting/bitforge validate Samples/BitForgeScripting/Source/Answer.bf Samples/BitForgeScripting/Source/Answer.bflayout
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 200 201 45 10
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 700 840 4294967295 4294967294 1
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1000 1001 2147483647 2147483647
 Build/Scripting/bitforge compile Samples/BitForgeScripting/NativeDemo.bfproj /tmp/bitforge-native-code
 Build/Scripting/bitforge canonicalize Samples/BitForgeScripting/Source/Answer.bf
 Build/Scripting/bitforge fingerprint Samples/BitForgeScripting/Source/Answer.bf
@@ -22,6 +23,8 @@ Build/Scripting/bitforge create /tmp/NewBitForgeProject "My Game"
 The project discovers `.bf` source beneath each configured source root. Validation checks semantic compilation, source identities and (when supplied) layout references. `test` compiles the project, verifies its bytecode and executes the selected scalar function with a decimal result expectation and optional integer arguments. A `u32` result or parameter uses unsigned decimal input and output. The CLI provides the standard registered actor host for native calls. `compile` writes the project-wide generated C++ translation unit and header; it does not link a game executable. `create` writes a starter project with a working function that returns 42.
 
 The source file groups pins under nodes and nodes under graphs. References use decimal IDs. Change the graph name while keeping ID `101` to preserve all layout references. Change a coordinate in `Answer.bflayout` and run the fingerprint command again to verify that the separate layout has no effect on the logic fingerprint. Layout coordinates use 1/1024 of a logical pixel.
+
+`Unsigned/Conversions.bf` demonstrates all six explicit conversions among `i32`, `u32`, and `f32`. In the graph workspace, choose the input type beside the node palette, then choose a **convert to** entry for a different output type. The example CLI call checks the largest signed value converting to unsigned. Use `0 -1` in place of the expected result and argument to see the arithmetic fault at the conversion node. The packaged example also converts `1.75` to unsigned `1`.
 
 Canonicalization writes to standard output. To inspect a migrated or reformatted source, redirect it to a separate file.
 

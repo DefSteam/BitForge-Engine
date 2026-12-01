@@ -506,6 +506,11 @@ with log.open("w") as output:
                 keyboard("Down")
             keyboard("Return")
             click(1090,288)
+            click(1090,251)
+            for _ in range(17):
+                keyboard("Down")
+            keyboard("Return")
+            click(1090,288)
             click(1145,646)
             keyboard("a",True)
             type_text("total:u32=4294967295")
@@ -515,6 +520,8 @@ with log.open("w") as output:
             see("Graph saved")
             assert 'variable "total" "u32" "4294967295"' in graph.read_text()
             assert graph.read_text().count('data-in "initial" "u32"') == 2
+            assert re.search(r'node \d+ "convert"\s+pin \d+ data-in "input" "u32" "0"\s+endpin\s+'
+                             r'pin \d+ data-out "value" "f32" ""', graph.read_text())
             click(585,26)
             see("Native patch active")
             capture("unsigned-graph.png")

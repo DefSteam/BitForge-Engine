@@ -8,11 +8,8 @@
 
 #include <algorithm>
 #include <atomic>
-#include <bit>
 #include <chrono>
 #include <charconv>
-#include <cmath>
-#include <limits>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -28,47 +25,19 @@ namespace bitforge::scripting
 		{
 			const auto from = StoredScriptType(source);
 			const auto to = StoredScriptType(destination);
-			if (!from || !to || source == ValueType::Bool || destination == ValueType::Bool)
+			if (!from || !to)
 				return false;
 
 			uint64_t payload = 0;
-			if (!component.ReadVariable(member, *from, payload))
+			Scalar converted;
+			if (!component.ReadVariable(member, *from, payload) ||
+				!ConvertNumeric(source, destination, EncodeU32(static_cast<uint32_t>(payload)), converted,
+					NumericConversion::Exact))
 				return false;
-			const auto bits = static_cast<uint32_t>(payload);
-			double value;
-			switch (source)
-			{
-			case ValueType::I32: value = std::bit_cast<int32_t>(bits); break;
-			case ValueType::U32: value = bits; break;
-			case ValueType::F32: value = std::bit_cast<float>(bits); break;
-			default: return false;
-			}
-			if (!std::isfinite(value) || (value == 0.0 && std::signbit(value)))
-				return false;
-
-			uint32_t converted;
-			if (destination == ValueType::F32)
-			{
-				const float narrowed = static_cast<float>(value);
-				if (static_cast<double>(narrowed) != value)
-					return false;
-				converted = std::bit_cast<uint32_t>(narrowed);
-			}
-			else
-			{
-				const bool is_unsigned = destination == ValueType::U32;
-				const double minimum = is_unsigned ? 0.0 : std::numeric_limits<int32_t>::min();
-				const double maximum = is_unsigned ? double(std::numeric_limits<uint32_t>::max()) :
-					double(std::numeric_limits<int32_t>::max());
-				if (value < minimum || value > maximum || std::trunc(value) != value)
-					return false;
-				converted = is_unsigned ? static_cast<uint32_t>(value) :
-					std::bit_cast<uint32_t>(static_cast<int32_t>(value));
-			}
 			const auto field = std::lower_bound(component.variables.begin(), component.variables.end(), member,
 				[](const auto& variable, Id key) { return variable.id < key; });
 			field->type = *to;
-			field->value = converted;
+			field->value = DecodeU32(converted);
 			return true;
 		}
 

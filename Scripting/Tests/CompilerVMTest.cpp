@@ -395,6 +395,75 @@ namespace
 		}
 	}
 
+	void CheckNumericConversions(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "Unsigned" / "Conversions.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile all six numeric conversions");
+		std::ostringstream output;
+		WriteIR(output, ir);
+		Require(output.view().find("convert f32 %0 to u32 @1105/1107") != std::string_view::npos,
+			"IR reports conversion types and source");
+		const auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify conversion bytecode");
+
+		const auto check = [&](Id graph, Scalar input, RunResult native, Scalar expected, Fault fault = Fault::None) {
+			const auto vm = Execute(*verified, {1000, graph}, std::span<const Scalar>(&input, 1));
+			Require(vm.fault == native.fault && vm.value == native.value && vm.location == native.location,
+				"conversion in VM and AOT disagrees");
+			Require(vm.fault == fault && vm.value == expected, "conversion returned an unexpected result");
+			if (fault != Fault::None)
+				Require(vm.location == SourceLocation{{1000, graph}, graph + 4, graph + 6}, "conversion fault source");
+		};
+		const auto max_i = std::numeric_limits<Scalar>::max();
+		const auto min_i = std::numeric_limits<Scalar>::min();
+		const auto max_u = std::numeric_limits<std::uint32_t>::max();
+		check(1001, max_i, generated::graph_1000_1001({}, max_i), EncodeU32(max_i));
+		check(1001, -1, generated::graph_1000_1001({}, -1), 0, Fault::Arithmetic);
+		check(1021, EncodeU32(max_i), generated::graph_1000_1021({}, max_i), max_i);
+		check(1021, EncodeU32(max_u), generated::graph_1000_1021({}, max_u), 0, Fault::Arithmetic);
+		check(1041, 16777217, generated::graph_1000_1041({}, 16777217), EncodeF32(16777216.0f));
+		check(1061, EncodeU32(max_u), generated::graph_1000_1061({}, max_u), EncodeF32(4294967296.0f));
+		check(1081, EncodeF32(-1.75f), generated::graph_1000_1081({}, -1.75f), -1);
+		check(1081, EncodeF32(-2147483648.0f), generated::graph_1000_1081({}, -2147483648.0f), min_i);
+		check(1081, EncodeF32(2147483648.0f), generated::graph_1000_1081({}, 2147483648.0f), 0, Fault::Arithmetic);
+		check(1101, EncodeF32(-0.75f), generated::graph_1000_1101({}, -0.75f), EncodeU32(0));
+		check(1101, EncodeF32(-0.0f), generated::graph_1000_1101({}, -0.0f), EncodeU32(0));
+		check(1101, EncodeF32(4294967040.0f), generated::graph_1000_1101({}, 4294967040.0f), EncodeU32(4294967040u));
+		for (float invalid : {-1.0f, 4294967296.0f, std::numeric_limits<float>::infinity(),
+			std::numeric_limits<float>::quiet_NaN()})
+			check(1101, EncodeF32(invalid), generated::graph_1000_1101({}, invalid), 0, Fault::Arithmetic);
+
+		auto malformed = encoded;
+		auto& body = malformed.at({1000, 1001});
+		body.registers[0] = body.signature.parameters[0] = ValueType::Bool;
+		Require(!VerifiedBytecode::Verify(std::move(malformed), {}, error), "boolean conversion bytecode is rejected");
+		malformed = encoded;
+		for (auto& op : malformed.at({1000, 1001}).code)
+			if (op.opcode == Opcode::Convert)
+				op.y = NoSlot;
+		Require(!VerifiedBytecode::Verify(std::move(malformed), {}, error), "out-of-range conversion input is rejected");
+
+		auto& graph = source.graphs.at(1001);
+		graph.nodes.at(1002).pins.at(1004).type = "bool";
+		graph.nodes.at(1005).pins.at(1006).type = "bool";
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1007, "boolean conversion source is rejected");
+		graph.nodes.at(1002).pins.at(1004).type = "i32";
+		graph.nodes.at(1005).pins.at(1006).type = "i32";
+		Node reverse{"convert", {}, {}};
+		reverse.pins.emplace(1201, Pin{PinKind::DataIn, "input", "u32", "", {}});
+		reverse.pins.emplace(1202, Pin{PinKind::DataOut, "value", "i32", "", {}});
+		graph.nodes.emplace(1200, std::move(reverse));
+		std::erase(graph.edges, Edge{1004, 1006});
+		graph.edges.push_back({1007, 1201});
+		graph.edges.push_back({1202, 1006});
+		Require(!Compile(inputs, {}, ir, error) && error.message == "data dependency cycle",
+			"conversion nodes participate in data cycle checking");
+	}
+
 	void CheckEngineBinding(const std::filesystem::path& samples)
 	{
 		using namespace wi::gameplay;
@@ -513,6 +582,7 @@ int main(int argc, char** argv)
 		CheckResumableExecution(samples);
 		CheckFloatingPoint(samples);
 		CheckUnsigned(samples);
+		CheckNumericConversions(samples);
 		CheckLegacyScriptInstanceFormat();
 		CheckEngineBinding(samples);
 	}

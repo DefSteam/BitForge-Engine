@@ -48,12 +48,12 @@ namespace bitforge::scripting
 
 		bool IsScalar(ValueType type)
 		{
-			return type == ValueType::Bool || type == ValueType::I32 || type == ValueType::F32 || type == ValueType::U32;
+			return type == ValueType::Bool || IsNumeric(type);
 		}
 
 		bool ValidScalar(ValueType type, Scalar value)
 		{
-			return type == ValueType::I32 || type == ValueType::F32 || type == ValueType::U32 ||
+			return IsNumeric(type) ||
 				(type == ValueType::Bool && (value == 0 || value == 1));
 		}
 
@@ -190,6 +190,10 @@ namespace bitforge::scripting
 				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::U32);
 			case Opcode::U32Equal: case Opcode::U32Less:
 				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::Bool);
+			case Opcode::Convert:
+				return op.y < fn.registers.size() && op.x < fn.registers.size() &&
+					CanConvertNumeric(fn.registers[op.y], fn.registers[op.x]) &&
+					read(op.y, fn.registers[op.y]) && write(op.x, fn.registers[op.x]);
 			case Opcode::Call:
 			{
 				const auto target = program.find(op.callee);
@@ -245,6 +249,7 @@ namespace bitforge::scripting
 					case Instruction::Kind::Binary:
 						op.opcode = EncodeBinary(step.binary, fn.registers[step.a]);
 						break;
+					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
 					case Instruction::Kind::Call:
 						op.opcode = Opcode::Call;
 						op.callee = step.callee;
@@ -465,6 +470,9 @@ namespace bitforge::scripting
 				case Opcode::U32Divide: success = UnsignedArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
 				case Opcode::U32Equal: r[op.x] = r[op.y] == r[op.z]; break;
 				case Opcode::U32Less: r[op.x] = DecodeU32(r[op.y]) < DecodeU32(r[op.z]); break;
+				case Opcode::Convert:
+					success = ConvertNumeric(frame.fn->registers[op.y], frame.fn->registers[op.x], r[op.y], r[op.x]);
+					break;
 				case Opcode::Jump: frame.ip = op.x; break;
 				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
 				case Opcode::Call:

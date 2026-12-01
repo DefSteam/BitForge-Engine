@@ -63,6 +63,17 @@ if(result EQUAL 0 OR NOT error MATCHES "invalid 32-bit integer argument")
     message(FATAL_ERROR "unsigned graph did not reject a negative input: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1000 1001 2147483647 2147483647
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1000/1001 returned 2147483647")
+    message(FATAL_ERROR "explicit i32 to u32 conversion failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1000 1001 0 -1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "arithmetic fault at node 1005")
+    message(FATAL_ERROR "explicit conversion did not report its range fault: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" search "${SAMPLE_DIR}/NativeDemo.bfproj" "SCALE BY TWO"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

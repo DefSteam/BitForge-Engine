@@ -113,6 +113,17 @@ namespace bitforge::scripting
 					FaultAt(output, "Arithmetic", step.source);
 				}
 				break;
+			case Kind::Convert:
+				output << "  { Scalar converted;\n    if (!ConvertNumeric(static_cast<ValueType>("
+					<< static_cast<unsigned>(fn.registers[step.a]) << "),static_cast<ValueType>("
+					<< static_cast<unsigned>(fn.registers[step.destination]) << "),";
+				WritePacked(output, fn.registers[step.a], "r" + std::to_string(step.a));
+				output << ",converted)) ";
+				FaultAt(output, "Arithmetic", step.source);
+				output << "    r" << step.destination << " = ";
+				WriteFromScalar(output, fn.registers[step.destination], "converted");
+				output << ";\n  }\n";
+				break;
 			case Kind::Call:
 				if (patch)
 				{

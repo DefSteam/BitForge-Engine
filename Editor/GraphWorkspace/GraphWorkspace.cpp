@@ -60,8 +60,10 @@ namespace bitforge::editor
 		constexpr std::size_t search_limit = 100;
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
-			"multiply", "divide", "equal", "less", "native", "member_get", "member_set"
+			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
+			"convert to i32", "convert to u32", "convert to f32"
 		};
+		constexpr std::array numeric_types{"i32", "u32", "f32"};
 
 		void Require(bool valid)
 		{
@@ -439,7 +441,8 @@ namespace bitforge::editor
 			Button("Add function",Action::AddFunction,128,134,116,true);
 			std::vector<std::string> node_names(palette.begin(),palette.end());
 			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
-			numeric_type_list = Place(ui.create_dropdown(controls,{"i32", "u32", "f32"}),172,187,72,29,true);
+			numeric_type_list = Place(ui.create_dropdown(controls,
+				std::vector<std::string>(numeric_types.begin(),numeric_types.end())),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
 			inspector = Place(ui.create_text_box(controls,"Select a data input"),10,272,rail-20,26,true);
@@ -1569,7 +1572,6 @@ namespace bitforge::editor
 				node.pins.emplace(document->NewId(), Pin{kind,name,type,value,{}});
 			};
 			using enum PinKind;
-			constexpr std::array numeric_types{"i32","u32","f32"};
 			const auto selected_type = ui.selected_index(numeric_type_list);
 			const char* numeric_type = selected_type && selected_type.value() < numeric_types.size() ?
 				numeric_types[selected_type.value()] : numeric_types.front();
@@ -1601,6 +1603,18 @@ namespace bitforge::editor
 				}
 				add(DataIn,"initial",type.c_str(),initial.c_str());
 				add(DataOut,"value",type.c_str());
+			}
+			else if (std::string_view destination = palette[choice.value()]; destination.starts_with("convert to "))
+			{
+				destination.remove_prefix(std::string_view("convert to ").size());
+				if (destination == numeric_type)
+				{
+					Status("Choose a source type different from the conversion output.");
+					return;
+				}
+				node.operation = "convert";
+				add(DataIn,"input",numeric_type,"0");
+				add(DataOut,"value",destination.data());
 			}
 			else if (op == "store")
 			{

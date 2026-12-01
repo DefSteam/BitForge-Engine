@@ -126,6 +126,7 @@ int main()
 	const auto float_divide = generated::graph_500_560({}, 1.0f, 0.0f);
 	const auto float_call = generated::graph_500_580({}, 1.25f);
 	const auto unsigned_call = generated::graph_700_840({}, 4294967294u, 1u);
+	const auto converted = generated::graph_1000_1101({}, 1.75f);
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
 		factorial.fault != Fault::None || factorial.value != 3628800 ||
@@ -135,6 +136,7 @@ int main()
 		float_divide.fault != Fault::None || !std::isinf(DecodeF32(float_divide.value)) ||
 		float_call.fault != Fault::None || DecodeF32(float_call.value) != 2.5f ||
 		unsigned_call.fault != Fault::None || DecodeU32(unsigned_call.value) != 4294967295u ||
+		converted.fault != Fault::None || DecodeU32(converted.value) != 1u ||
 		!CheckUnsignedActor(registry) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
