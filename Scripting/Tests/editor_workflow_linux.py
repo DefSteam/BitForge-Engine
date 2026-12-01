@@ -5,6 +5,7 @@ import ctypes as c
 import ctypes.util
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,8 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults"))
 args = parser.parse_args()
+long_input_events = args.mode in ("batch-defaults", "diff")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -92,10 +94,10 @@ def click(px,py):
     motion(display,-1,offset_x.value+px,offset_y.value+py,0)
     button(display, 1, 1, 0)
     flush(display)
-    time.sleep(.085)
+    time.sleep(.18 if long_input_events else .085)
     button(display, 1, 0, 0)
     flush(display)
-    time.sleep(.12)
+    time.sleep(.20 if long_input_events else .12)
 
 def drag(a,b):
     motion(display,-1,offset_x.value+a[0],offset_y.value+a[1],0)
@@ -132,14 +134,14 @@ def keyboard(letter, control=False, shift=False):
         key(display,code("Shift_L"),1,0)
     key(display, code(letter), 1, 0)
     flush(display)
-    time.sleep(.08)
+    time.sleep(.18 if long_input_events else .08)
     key(display,code(letter),0,0)
     if shift:
         key(display,code("Shift_L"),0,0)
     if control:
         key(display,code("Control_L"),0,0)
     flush(display)
-    time.sleep(.12)
+    time.sleep(.20 if long_input_events else .12)
 
 def type_text(text):
     for character in text:
@@ -168,7 +170,7 @@ samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
 entry = graph
-if args.mode in ("dev", "cache", "diff", "merge", "merge-wires", "merge-dangling"):
+if args.mode in ("dev", "cache", "diff", "merge", "merge-wires", "merge-dangling", "batch-defaults"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     if args.mode == "merge":
@@ -222,10 +224,18 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
+if args.mode == "batch-defaults":
+    original = fixture.read_text()
+    extra_graph = re.sub(r"\b(10[1-6])\b", lambda match: str(int(match[0]) + 100),
+                         original[original.index("graph 101"):]).replace('"Answer"', '"Other"')
+    batch_source = original + extra_graph
+    graph.write_text(batch_source)
+    with layout.open("a") as positions:
+        positions.write("position 201 202 10240 20480\nposition 201 204 245760 20480\n")
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -444,6 +454,44 @@ with log.open("w") as output:
             assert 'graph 501 function "Sum constants"' in saved
             assert 'graph 540 function "Double value"' in saved
             assert 'meta "graph" "540"' in saved
+        elif args.mode=="batch-defaults":
+            def stage(value):
+                click(1060,402)
+                keyboard("a",True)
+                type_text(value)
+                click(1060,439)
+
+            keyboard("e",control=True,shift=True)
+            see("Batch defaults · stage each value")
+            click(270,215)
+            stage("7")
+            see("Staged defaults · 1")
+            click(1100,201)
+            click(1100,257)
+            click(270,215)
+            stage("9")
+            see("Staged defaults · 2")
+            click(744,67)
+            see("Staged pin #106")
+            capture("staged-defaults.png")
+            assert graph.read_text() == batch_source
+            click(890,67)
+            wait_for(lambda: text().count("Staged defaults · 1") == 2)
+            stage("7")
+            wait_for(lambda: text().count("Staged defaults · 2") == 2)
+            click(1040,67)
+            see("Defaults updated · 2")
+            assert graph.read_text() == batch_source
+            keyboard("z",True)
+            keyboard("s",True)
+            see("Graph saved")
+            assert graph.read_text() == batch_source
+            keyboard("y",True)
+            keyboard("s",True)
+            wait_for(lambda: text().count("Graph saved") == 2)
+            edited = graph.read_text()
+            assert 'pin 106 data-in "value" "i32" "7"' in edited
+            assert 'pin 206 data-in "value" "i32" "9"' in edited
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

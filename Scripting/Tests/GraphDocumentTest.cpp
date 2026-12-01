@@ -115,6 +115,36 @@ namespace
 		Require(reopened && reopened->Current().logic.graphs.at(540).name == "Double",
 			"renamed label and stable graph ID round trip");
 	}
+
+	void CheckDefaultBatch(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path.parent_path() / "FloatingPoint.bf", diagnostic);
+		Require(loaded.has_value(), "open a document for batch defaults");
+		auto& document = *loaded;
+		const auto baseline = document.Snapshot();
+		std::map<GraphPinAddress, std::string> values;
+		for (const auto graph : {501, 540})
+			for (const auto& [node_id, node] : baseline->logic.graphs.at(graph).nodes)
+				for (const auto& [pin_id, pin] : node.pins)
+					if (pin_id == 507 || pin_id == 548)
+						values.emplace(GraphPinAddress{Id(graph), node_id, pin_id}, "3.5");
+		Require(values.size() == 2, "locate defaults in two graphs");
+		auto invalid = values;
+		invalid.emplace(GraphPinAddress{999, 1, 2}, "0");
+		Require(!document.SetDefaults(invalid, diagnostic) && document.Snapshot() == baseline,
+			"invalid address rolls back the entire batch");
+		Require(document.SetDefaults(values, diagnostic), "batch updates valid input defaults");
+		const auto updated = document.Snapshot();
+		for (const auto& [address, value] : values)
+			Require(updated->logic.graphs.at(address.graph).nodes.at(address.node).pins.at(address.pin).default_value == value,
+				"batch applied the value to the intended pin");
+		Require(updated->layout.nodes == baseline->layout.nodes &&
+			document.SetDefaults(values, diagnostic) && document.Snapshot() == updated,
+			"defaults keep node positions and no-op batches preserve history");
+		Require(document.Undo() && document.Snapshot() == baseline && document.Redo() &&
+			document.Snapshot() == updated, "batch defaults are one undoable edit");
+	}
 }
 
 int main(int argc, char** argv)
@@ -124,6 +154,7 @@ int main(int argc, char** argv)
 		Require(argc == 2, "expected sample source");
 		CheckMergeTransaction(argv[1]);
 		CheckRenameTransaction(argv[1]);
+		CheckDefaultBatch(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");

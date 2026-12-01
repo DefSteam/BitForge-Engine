@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <ranges>
 #include <sstream>
@@ -190,7 +191,7 @@ namespace bitforge::editor
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
-			ApplyRenames, CancelRenames };
+			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
@@ -230,6 +231,10 @@ namespace bitforge::editor
 		std::string rename_shown;
 		Id rename_graph = 0;
 		bool rename_open = false;
+		veyra::WidgetHandle default_button, default_batch_list;
+		std::array<veyra::WidgetHandle,5> default_batch_controls;
+		std::map<GraphPinAddress,std::string> default_drafts;
+		bool default_batch_open = false;
 		struct Control
 		{
 			veyra::WidgetHandle widget;
@@ -420,6 +425,12 @@ namespace bitforge::editor
 				row_button("Cancel",Action::CancelRenames)};
 			for (const auto control : rename_controls)
 				(void)ui.set_visible(control,false);
+			default_batch_list = ui.create_dropdown(controls,{"No staged defaults"}).value();
+			default_batch_controls = {default_batch_list,row_button("Go to pin",Action::GoToDefaultDraft),
+				row_button("Remove",Action::RemoveDefaultDraft),row_button("Apply batch",Action::ApplyDefaults),
+				row_button("Cancel",Action::CancelDefaults)};
+			for (const auto control : default_batch_controls)
+				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
@@ -432,7 +443,8 @@ namespace bitforge::editor
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
 			inspector = Place(ui.create_text_box(controls,"Select a data input"),10,272,rail-20,26,true);
 			default_field = Place(ui.create_editable_text(controls,""),10,304,rail-20,29,true);
-			Button("Apply default",Action::ApplyDefault,10,340,rail-20,true);
+			default_button = Place(ui.create_button(controls,"Apply default",[this] { action = Action::ApplyDefault; }),
+				10,340,rail-20,32,true);
 			Button("Undo",Action::Undo,10,382,112,true);
 			Button("Redo",Action::Redo,128,382,116,true);
 			role_list = Place(ui.create_dropdown(controls,{"Start", "Update", "Stop"}),
@@ -627,6 +639,7 @@ namespace bitforge::editor
 					ShowSearch(false);
 					ShowDiff(false);
 					ShowMerge(false);
+					ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 					CloseCondition();
 					ShowWatches(false);
@@ -706,8 +719,107 @@ namespace bitforge::editor
 			const auto* pin = FindPin(hit.pin);
 			const bool default_input = pin && pin->kind == PinKind::DataIn;
 			(void)ui.set_text(inspector,default_input ? pin->name + " · " + pin->type : "Select a data input");
-			(void)ui.set_text(default_field,default_input ? pin->default_value : "");
+			const auto draft = default_drafts.find({graph,hit.node,hit.pin});
+			(void)ui.set_text(default_field,default_input ?
+				(draft != default_drafts.end() ? draft->second : pin->default_value) : "");
 			(void)ui.set_enabled(default_field,default_input);
+		}
+
+		void RefreshDefaultBatch()
+		{
+			std::vector<std::string> labels;
+			for (const auto& [address,value] : default_drafts)
+				labels.push_back("Graph " + std::to_string(address.graph) + " · pin #" + std::to_string(address.pin) +
+					" = " + (value.empty() ? "\"\"" : value.substr(0,100)));
+			if (labels.empty())
+				labels.emplace_back("No staged defaults");
+			const auto index = ui.selected_index(default_batch_list);
+			const auto next = std::min(index ? index.value() : 0,labels.size()-1);
+			(void)ui.set_options(default_batch_list,std::move(labels),next);
+			(void)ui.set_enabled(default_batch_controls[3],!default_drafts.empty());
+		}
+
+		void ShowDefaultBatch(bool visible)
+		{
+			if (default_batch_open == visible)
+				return;
+			if (visible)
+			{
+				if (!document)
+				{
+					Status("Open a graph before staging defaults.");
+					return;
+				}
+				ShowSearch(false);
+				ShowDiff(false);
+				ShowMerge(false);
+				ShowRename(false);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				CloseCondition();
+				ShowWatches(false);
+#endif
+			}
+			default_batch_open = visible;
+			default_drafts.clear();
+			layout_width = -1;
+			for (const auto control : default_batch_controls)
+				(void)ui.set_visible(control,visible);
+			(void)ui.set_text(default_button,visible ? "Stage default" : "Apply default");
+			if (visible)
+			{
+				RefreshDefaultBatch();
+				Status("Batch defaults · stage each value, then apply the batch.");
+			}
+			else
+				SetSelection(selected);
+		}
+
+		void StagePinDefault(std::string value)
+		{
+			const auto* pin = FindPin(selected.pin);
+			if (!pin || pin->kind != PinKind::DataIn)
+				return;
+			const GraphPinAddress address{graph,selected.node,selected.pin};
+			if (value == pin->default_value)
+				default_drafts.erase(address);
+			else
+				default_drafts.insert_or_assign(address,std::move(value));
+			RefreshDefaultBatch();
+			Status("Staged defaults · " + std::to_string(default_drafts.size()));
+		}
+
+		void SelectDefaultDraft(bool remove)
+		{
+			const auto index = ui.selected_index(default_batch_list);
+			if (!document || !index || index.value() >= default_drafts.size())
+				return;
+			const auto draft = std::next(default_drafts.begin(),index.value());
+			const auto address = draft->first;
+			if (remove)
+			{
+				default_drafts.erase(draft);
+				RefreshDefaultBatch();
+				SetSelection(selected);
+				Status("Staged defaults · " + std::to_string(default_drafts.size()));
+				return;
+			}
+			NavigateGraphRecord({{document->Current().logic.id,address.graph},address.node,address.pin},0,{});
+			Status("Staged pin #" + std::to_string(address.pin));
+		}
+
+		void ApplyDefaultBatch()
+		{
+			if (!document || default_drafts.empty())
+				return;
+			Diagnostic diagnostic;
+			if (!document->SetDefaults(default_drafts,diagnostic))
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			const auto count = default_drafts.size();
+			ShowDefaultBatch(false);
+			Status("Defaults updated · " + std::to_string(count));
 		}
 
 		bool CanReplace()
@@ -773,6 +885,7 @@ namespace bitforge::editor
 #endif
 			project_file = file.extension() == ".bfproj" ? file : fs::path{};
 			project_assets = std::move(index);
+			ShowDefaultBatch(false);
 			ShowRename(false);
 			ShowDiff(false);
 			ShowMerge(false);
@@ -811,6 +924,7 @@ namespace bitforge::editor
 			ShowDiff(false);
 			ShowMerge(false);
 			ShowRename(false);
+			ShowDefaultBatch(false);
 			document = std::move(opened);
 			graph = 0;
 			canvas.Reset();
@@ -836,6 +950,7 @@ namespace bitforge::editor
 				ShowDiff(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowDefaultBatch(false);
 			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (visible)
@@ -957,6 +1072,7 @@ namespace bitforge::editor
 				ShowSearch(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ShowWatches(false);
 				CloseCondition();
@@ -1050,6 +1166,7 @@ namespace bitforge::editor
 				ShowSearch(false);
 				ShowDiff(false);
 				ShowRename(false);
+				ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				CloseCondition();
 				ShowWatches(false);
@@ -1403,6 +1520,7 @@ namespace bitforge::editor
 			ShowDiff(false);
 			ShowMerge(false);
 			ShowRename(false);
+			ShowDefaultBatch(false);
 			ResetSearchResults();
 			document = std::move(created);
 			if (!project_file.empty())
@@ -1639,6 +1757,7 @@ namespace bitforge::editor
 			ShowDiff(false);
 			ShowMerge(false);
 			ShowRename(false);
+			ShowDefaultBatch(false);
 			ShowWatches(false);
 			editing_breakpoint = *key;
 			layout_width = -1;
@@ -1771,6 +1890,7 @@ namespace bitforge::editor
 				ShowDiff(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowDefaultBatch(false);
 			}
 			watches_open = visible;
 			layout_width = -1;
@@ -2271,10 +2391,15 @@ namespace bitforge::editor
 			case Action::ApplyDefault:
 				if (document && selected.pin)
 				{
-					const auto value = ui.text(default_field);
+					auto value = ui.text(default_field);
 					if (value)
-						Status(document->SetDefault(graph,selected.node,selected.pin,value.value(),diag) ?
-							"Default updated" : diag.message);
+					{
+						if (default_batch_open)
+							StagePinDefault(std::move(value.value()));
+						else
+							Status(document->SetDefault(graph,selected.node,selected.pin,value.value(),diag) ?
+								"Default updated" : diag.message);
+					}
 				}
 				break;
 			case Action::ApplyVariable:
@@ -2337,6 +2462,10 @@ namespace bitforge::editor
 			case Action::CloseMerge: ShowMerge(false); break;
 			case Action::ApplyRenames: ApplyGraphRenames(); break;
 			case Action::CancelRenames: ShowRename(false); break;
+			case Action::GoToDefaultDraft: SelectDefaultDraft(false); break;
+			case Action::RemoveDefaultDraft: SelectDefaultDraft(true); break;
+			case Action::ApplyDefaults: ApplyDefaultBatch(); break;
+			case Action::CancelDefaults: ShowDefaultBatch(false); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -2387,6 +2516,7 @@ namespace bitforge::editor
 				if (!document || !document->IsDirty())
 				{
 					ShowRename(false);
+					ShowDefaultBatch(false);
 					Stop();
 					active = false;
 				}
@@ -2507,6 +2637,8 @@ namespace bitforge::editor
 					ShowDiff(!diff_open);
 				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('M')))
 					ShowMerge(!merge_open);
+				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('E')))
+					ShowDefaultBatch(!default_batch_open);
 				if (Press(static_cast<BUTTON>('S'))) action = Action::Save;
 				if (Press(static_cast<BUTTON>('Z'))) action = Action::Undo;
 				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
@@ -2568,6 +2700,8 @@ namespace bitforge::editor
 							ShowMerge(false);
 						else if (rename_open)
 							ShowRename(false);
+						else if (default_batch_open)
+							ShowDefaultBatch(false);
 						else
 							action = Action::Close;
 					}
@@ -2604,7 +2738,7 @@ namespace bitforge::editor
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
-			bool show_extra_row = search_open || diff_open || rename_open;
+			bool show_extra_row = search_open || diff_open || rename_open || default_batch_open;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
@@ -2660,6 +2794,8 @@ namespace bitforge::editor
 				place_row(diff_controls,std::array{0.80f,0.12f,0.08f});
 			if (rename_open)
 				place_row(rename_controls,std::array{0.18f,0.56f,0.16f,0.10f});
+			if (default_batch_open)
+				place_row(default_batch_controls,std::array{0.53f,0.12f,0.10f,0.15f,0.10f});
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});

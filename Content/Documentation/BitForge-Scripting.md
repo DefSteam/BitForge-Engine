@@ -44,6 +44,10 @@ Search uses the current document, including unsaved edits, and the project’s s
 
 Select a graph and press **F2** to edit its display name. To rename several graphs in the same asset together, switch graphs in the sidebar and enter each new name before clicking **Apply renames**. **Enter** in the name field also applies the batch. **Cancel** discards the drafts. A blank or otherwise invalid name leaves the whole batch unapplied. Renames keep graph IDs, connections, positions, and local and cross-asset calls intact. Undo and redo operate on the full batch.
 
+## Edit several pin defaults together
+
+Press **Ctrl+Shift+E** to start a default batch. Select a data input, enter its value in the inspector, and click **Stage default**. Repeat for other inputs in the same asset, including other graphs. The batch list lets you jump to a staged pin or remove its draft. Click **Apply batch** to commit one undoable edit. Use **Save** to persist it. Default text remains editable before semantic validation, so use **Compile** to check the values and types.
+
 ## Compare graph revisions
 
 Press **Ctrl+Shift+D** in the graph workspace to compare the working asset with its last saved revision. The list shows the first 100 logic changes. Choose a row and click **Go to change** to focus the surviving graph, node, pin, or class member. Teal marks added nodes and blue marks changed nodes and surviving endpoints of changed connections. Saving, undoing, or redoing updates the comparison. Layout and formatting changes are excluded.

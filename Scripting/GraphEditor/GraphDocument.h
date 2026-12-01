@@ -17,6 +17,12 @@ namespace bitforge::scripting
 		Layout layout;
 	};
 
+	struct GraphPinAddress
+	{
+		Id graph, node, pin;
+		auto operator<=>(const GraphPinAddress&) const = default;
+	};
+
 	class GraphDocument
 	{
 	public:
@@ -41,6 +47,7 @@ namespace bitforge::scripting
 		bool Connect(Id graph, Id source_pin, Id destination_pin, Diagnostic& diagnostic);
 		bool Disconnect(Id graph, Edge edge, Diagnostic& diagnostic);
 		bool SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic);
+		bool SetDefaults(const std::map<GraphPinAddress, std::string>& values, Diagnostic& diagnostic);
 		bool MoveNode(Id graph, Id node, NodePosition position, Diagnostic& diagnostic);
 		bool ApplyMergedRevision(GraphRevision revision, Diagnostic& diagnostic);
 		bool Undo();

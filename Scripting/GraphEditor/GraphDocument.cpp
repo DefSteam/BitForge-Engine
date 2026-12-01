@@ -348,17 +348,32 @@ namespace bitforge::scripting
 
 	bool GraphDocument::SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic)
 	{
+		return SetDefaults({{{graph, node, pin}, std::move(value)}}, diagnostic);
+	}
+
+	bool GraphDocument::SetDefaults(const std::map<GraphPinAddress, std::string>& values, Diagnostic& diagnostic)
+	{
 		auto revision = Current();
-		const auto parent = revision.logic.graphs.find(graph);
-		if (parent == revision.logic.graphs.end())
-			return Fail(diagnostic, "unknown graph");
-		const auto item = parent->second.nodes.find(node);
-		if (item == parent->second.nodes.end())
-			return Fail(diagnostic, "unknown node");
-		const auto port = item->second.pins.find(pin);
-		if (port == item->second.pins.end() || port->second.kind != PinKind::DataIn)
-			return Fail(diagnostic, "expected a data input");
-		port->second.default_value = std::move(value);
+		bool changed = false;
+		for (const auto& [address, value] : values)
+		{
+			const auto parent = revision.logic.graphs.find(address.graph);
+			if (parent == revision.logic.graphs.end())
+				return Fail(diagnostic, "unknown graph #" + std::to_string(address.graph));
+			const auto item = parent->second.nodes.find(address.node);
+			if (item == parent->second.nodes.end())
+				return Fail(diagnostic, "unknown node #" + std::to_string(address.node));
+			const auto port = item->second.pins.find(address.pin);
+			if (port == item->second.pins.end() || port->second.kind != PinKind::DataIn)
+				return Fail(diagnostic, "expected a data input at pin #" + std::to_string(address.pin));
+			changed |= port->second.default_value != value;
+			port->second.default_value = value;
+		}
+		if (!changed)
+		{
+			diagnostic = {};
+			return true;
+		}
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
