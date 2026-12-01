@@ -19,6 +19,7 @@ namespace bitforge::scripting
 		case ValueType::I64: return Stored::I64;
 		case ValueType::U64: return Stored::U64;
 		case ValueType::U32: return Stored::U32;
+		case ValueType::String: return Stored::String;
 		default: return std::nullopt;
 		}
 	}
@@ -42,6 +43,7 @@ namespace bitforge::scripting
 		const wi::gameplay::TypeRegistry& registry;
 		wi::gameplay::ActorScriptComponent* script_instance = nullptr;
 		Id script_asset = 0;
+		StringAccess strings{};
 
 		NativeHost Host() noexcept;
 	};
@@ -69,11 +71,18 @@ namespace bitforge::scripting
 					case wi::gameplay::ActorScriptComponent::VariableType::F64: type = ValueType::F64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::I64: type = ValueType::I64; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U64: type = ValueType::U64; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::String: type = ValueType::String; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
 					default: return false;
 					}
 					if (id.member == ScriptVariableReadBindingMemberId(variable.id, type))
 					{
+						if (type == ValueType::String)
+						{
+							std::string_view text;
+							return arguments.empty() && binding.script_instance->ReadString(variable.id, text) &&
+								binding.strings.Intern(text, result);
+						}
 						uint64_t payload = 0;
 						if (!arguments.empty() || !binding.script_instance->ReadVariable(variable.id, variable.type, payload))
 							return false;
@@ -82,7 +91,23 @@ namespace bitforge::scripting
 					}
 					if (id.member == ScriptVariableWriteBindingMemberId(variable.id, type))
 					{
-						if (arguments.size() != 1 || !ValidScalar(type, arguments.front()))
+						if (arguments.size() != 1)
+							return false;
+						if (type == ValueType::String)
+						{
+							std::string_view text;
+							if (!binding.strings.Read(arguments.front(), text))
+								return false;
+							try
+							{
+								return binding.script_instance->WriteString(variable.id, std::string(text));
+							}
+							catch (...)
+							{
+								return false;
+							}
+						}
+						if (!ValidScalar(type, arguments.front()))
 							return false;
 						const auto payload = ToStoredScriptValue(type, arguments.front());
 						return binding.script_instance->WriteVariable(variable.id, variable.type, payload);
@@ -111,6 +136,6 @@ namespace bitforge::scripting
 				}
 			}
 			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);
-		}};
+		}, strings};
 	}
 }

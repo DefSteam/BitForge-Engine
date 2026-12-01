@@ -598,7 +598,7 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
-			return (optional_default ? ParsePinType(type) : ParseScalarType(type)).has_value();
+			return ParsePinType(type).has_value();
 		}
 
 		void ChooseGraph()
@@ -1752,7 +1752,7 @@ namespace bitforge::editor
 				Id member_id = 0;
 				if (const auto* member = SelectedVariable(member_id))
 				{
-					if (ParseScalarType(member->type))
+					if (ParsePinType(member->type))
 					{
 						type = member->type;
 						initial = member->default_value;
@@ -2094,7 +2094,8 @@ namespace bitforge::editor
 				std::to_string(actor.member);
 		}
 
-		void WriteDebugValue(std::ostream& output, ValueType type, Scalar value) const
+		void WriteDebugValue(std::ostream& output, ValueType type, Scalar value,
+			const std::optional<std::string>& owned_text = {}) const
 		{
 			if (type == ValueType::Bool)
 				output << (value ? "true" : "false");
@@ -2108,7 +2109,9 @@ namespace bitforge::editor
 				output << DecodeU64(value);
 			else if (type == ValueType::String)
 			{
-				if (const auto text = debug->ReadPausedString(value))
+				if (owned_text)
+					output << std::quoted(*owned_text);
+				else if (const auto text = debug->ReadPausedString(value))
 					output << std::quoted(*text);
 				else
 					output << "(unavailable)";
@@ -2131,7 +2134,7 @@ namespace bitforge::editor
 				row << WatchName(watch) << " = ";
 				const auto value = paused ? debug->InspectWatch(watch,world.get()) : std::nullopt;
 				if (value)
-					WriteDebugValue(row,value->type,value->value);
+					WriteDebugValue(row,value->type,value->value,value->text);
 				else
 					row << (paused ? "unavailable" : "pause to inspect");
 				rows.push_back(row.str());
@@ -2231,7 +2234,7 @@ namespace bitforge::editor
 					report << " (" << name << ')';
 				report << " = ";
 				if (property.value)
-					WriteDebugValue(report,property.value->type,property.value->value);
+					WriteDebugValue(report,property.value->type,property.value->value,property.value->text);
 				else
 					report << "unavailable";
 			}
@@ -2429,6 +2432,9 @@ namespace bitforge::editor
 					case wi::gameplay::ActorScriptComponent::VariableType::F64:
 						actor_text << "f64 = " << std::setprecision(std::numeric_limits<double>::max_digits10) <<
 							std::bit_cast<double>(variable.value);
+						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::String:
+						actor_text << "string = " << std::quoted(variable.text);
 						break;
 					default:
 						actor_text << "unknown type";
@@ -2702,7 +2708,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value with i32, u32, i64, u64, bool, f32 or f64.");
+						Status("Use name:type=value with i32, u32, i64, u64, bool, f32, f64 or string.");
 						break;
 					}
 					if (selected_member != 0)

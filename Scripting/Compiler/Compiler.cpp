@@ -560,7 +560,7 @@ namespace bitforge::scripting
 						if (member_id == 0 || member == fn.source->members.end() ||
 							member->second.kind != MemberKind::Variable)
 							return Fail("unknown script variable member", id);
-						const auto value_type = ParseScalarType(member->second.type);
+						const auto value_type = ParsePinType(member->second.type);
 						if (!value_type || *value_type == ValueType::Void)
 							return Fail("unsupported script variable type", id);
 						info.binding = {ScriptVariableBindingTypeId(current.asset),
@@ -1000,11 +1000,11 @@ namespace bitforge::scripting
 						return Fail("invalid or duplicate source member ID");
 					if (member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
-					const auto type = ParseScalarType(member.type);
-					Scalar initial = 0;
-					if (!type || *type == ValueType::Void || !ParseScalarLiteral(*type, member.default_value, initial))
+					const auto type = ParsePinType(member.type);
+					const auto initial = type ? ReadLiteral(*type, member.default_value) : std::nullopt;
+					if (!initial)
 						return Fail("unsupported or invalid script variable type/default");
-					class_members->push_back({member_id, *type, initial});
+					class_members->push_back({member_id, *type, initial->number, std::string(initial->text)});
 				}
 				for (const auto& [id, graph] : asset->graphs)
 				{

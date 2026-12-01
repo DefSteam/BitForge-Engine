@@ -24,6 +24,8 @@ namespace bitforge::scripting
 		bool ConvertNumericField(wi::gameplay::ActorScriptComponent& component, Id member,
 			ValueType source, ValueType destination)
 		{
+			if (!CanConvertNumeric(source, destination))
+				return false;
 			const auto from = StoredScriptType(source);
 			const auto to = StoredScriptType(destination);
 			if (!from || !to)
@@ -793,7 +795,10 @@ namespace bitforge::scripting
 			}
 			for (const auto& field : new_fields)
 			{
-				if (!ScriptWorld::InitializeActorScriptVariable(&next, field.member, field.type, field.initial))
+				const bool initialized = field.type == ValueType::String ?
+					ScriptWorld::InitializeActorScriptString(&next, field.member, field.text) :
+					ScriptWorld::InitializeActorScriptVariable(&next, field.member, field.type, field.initial);
+				if (!initialized)
 					return fail(entry.asset, field.member, "invalid stored script field during migration");
 			}
 			prepared.emplace_back(current, std::move(next));
@@ -1002,6 +1007,13 @@ namespace bitforge::scripting
 		const auto field = std::ranges::find(schema->second, watch.member, &ScriptVariableDefinition::member);
 		if (field == schema->second.end())
 			return std::nullopt;
+		if (field->type == ValueType::String)
+		{
+			std::string_view text;
+			if (!script->ReadString(field->member, text))
+				return std::nullopt;
+			return DebugValue{ValueType::String, 0, std::string(text)};
+		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
 		const auto host = binding.Host();
 		const BindingId id{ScriptVariableBindingTypeId(script->asset), ScriptVariableReadBindingMemberId(field->member, field->type)};
@@ -1130,7 +1142,8 @@ namespace bitforge::scripting
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}
-			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset};
+			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
+				s.paused_strings.Access()};
 			const auto capture = s.profile;
 			Invocation observer;
 			observer.profile = capture.get();
@@ -1139,9 +1152,7 @@ namespace bitforge::scripting
 			const auto fault_callers = trace.fault == Fault::None ?
 				std::span<SourceLocation>(trace.callers) : std::span<SourceLocation>{};
 			const auto frame_hooks = capture ? s.resumable_profile.Begin(*capture, *s.paused_update) : BytecodeFrameHooks{};
-			auto host = binding.Host();
-			host.strings = s.paused_strings.Access();
-			const auto result = s.paused_update->Resume(host, SIZE_MAX,
+			const auto result = s.paused_update->Resume(binding.Host(), SIZE_MAX,
 				{&probe, StepProbe::Pause}, {observer.Operations(false), fault_callers, frame_hooks});
 			if (capture)
 				s.resumable_profile.End(result.state == BytecodeRunState::Complete ? result.result.fault : Fault::None);
@@ -1196,16 +1207,18 @@ namespace bitforge::scripting
 			[](void* context, Id asset, VariableInitializer initializer) noexcept
 			{
 				auto& session = *static_cast<DebugSession*>(context);
-				if (initializer.initialize == nullptr)
-					return false;
 				const auto& variables = session.state->ActiveVariables();
 				const auto found = variables.find(asset);
 				if (found == variables.end())
 					return true;
 				for (const auto& definition : found->second)
 				{
-					if (!initializer.initialize(initializer.context, definition.member,
-						definition.type, definition.initial))
+					const bool initialized = definition.type == ValueType::String ?
+						initializer.initialize_string && initializer.initialize_string(initializer.context,
+							definition.member, definition.text) :
+						initializer.initialize && initializer.initialize(initializer.context, definition.member,
+							definition.type, definition.initial);
+					if (!initialized)
 						return false;
 				}
 				return true;

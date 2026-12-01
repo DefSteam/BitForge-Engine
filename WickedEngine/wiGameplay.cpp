@@ -6,11 +6,28 @@
 #include <atomic>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace wi::gameplay
 {
 	namespace
 	{
+		template<typename Variables>
+		auto ScriptVariablePosition(Variables& variables, uint64_t id)
+		{
+			return std::lower_bound(variables.begin(), variables.end(), id,
+				[](const ActorScriptComponent::Variable& variable, uint64_t key) { return variable.id < key; });
+		}
+
+		template<typename Variables, typename Iterator>
+		bool IsStringField(const Variables& variables, Iterator it, uint64_t id)
+		{
+			return id != 0 && it != variables.end() && it->id == id &&
+				it->type == ActorScriptComponent::VariableType::String && it->value == 0 &&
+				it->text.size() <= ActorScriptComponent::MaxStringBytes &&
+				(it + 1 == variables.end() || (it + 1)->id != id);
+		}
+
 		bool ValidScriptVariableValue(ActorScriptComponent::VariableType type, uint64_t value)
 		{
 			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::U64))
@@ -41,8 +58,7 @@ namespace wi::gameplay
 	{
 		if (id == 0 || !ValidScriptVariableValue(type, value))
 			return false;
-		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
-			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		const auto it = ScriptVariablePosition(variables, id);
 		if (it != variables.end() && it->id == id)
 			return it->type == type && ValidScriptVariableValue(it->type, it->value) &&
 				(it + 1 == variables.end() || (it + 1)->id != id);
@@ -54,8 +70,7 @@ namespace wi::gameplay
 	{
 		if (id == 0 || !ValidScriptVariableValue(type, 0))
 			return false;
-		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
-			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		const auto it = ScriptVariablePosition(variables, id);
 		if (it == variables.end() || it->id != id || it->type != type ||
 			!ValidScriptVariableValue(it->type, it->value) ||
 			(it + 1 != variables.end() && (it + 1)->id == id))
@@ -68,8 +83,7 @@ namespace wi::gameplay
 	{
 		if (id == 0 || !ValidScriptVariableValue(type, value))
 			return false;
-		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
-			[](const Variable& variable, uint64_t key) { return variable.id < key; });
+		const auto it = ScriptVariablePosition(variables, id);
 		if (it == variables.end() || it->id != id || it->type != type ||
 			!ValidScriptVariableValue(it->type, it->value) ||
 			(it + 1 != variables.end() && (it + 1)->id == id))
@@ -78,37 +92,130 @@ namespace wi::gameplay
 		return true;
 	}
 
+	bool ActorScriptComponent::InitializeString(uint64_t id, std::string value)
+	{
+		if (id == 0 || value.size() > MaxStringBytes)
+			return false;
+		const auto it = ScriptVariablePosition(variables, id);
+		if (it != variables.end() && it->id == id)
+			return IsStringField(variables, it, id);
+		variables.insert(it, {id, VariableType::String, 0, std::move(value)});
+		return true;
+	}
+
+	bool ActorScriptComponent::ReadString(uint64_t id, std::string_view& value) const
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!IsStringField(variables, it, id))
+			return false;
+		value = it->text;
+		return true;
+	}
+
+	bool ActorScriptComponent::WriteString(uint64_t id, std::string value)
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (value.size() > MaxStringBytes || !IsStringField(variables, it, id))
+			return false;
+		it->text = std::move(value);
+		return true;
+	}
+
 	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer)
 	{
+		const auto version = serializer.GetVersion();
+		constexpr size_t field_header = sizeof(uint64_t) + sizeof(uint8_t) + sizeof(uint64_t);
 		if (archive.IsReadMode())
 		{
 			archive >> asset >> start >> update >> stop;
 			variables.clear();
-			if (serializer.GetVersion() >= 2)
+			if (version < 2)
+				return;
+			uint64_t end = archive.GetSize();
+			if (version >= 3)
 			{
-				size_t count = 0;
-				archive >> count;
-				variables.resize(count);
-				for (auto& variable : variables)
-				{
-					uint8_t type = 0;
-					archive >> variable.id >> type >> variable.value;
-					variable.type = static_cast<VariableType>(type);
-				}
-				std::sort(variables.begin(), variables.end(),
-					[](const Variable& left, const Variable& right) { return left.id < right.id; });
+				if (archive.GetPos() > end || end - archive.GetPos() < sizeof(end))
+					return;
+				archive >> end;
+				if (end < archive.GetPos() || end > archive.GetSize())
+					return;
 			}
+			const auto fail = [&] {
+				variables.clear();
+				archive.Jump(end);
+			};
+			uint64_t count = 0;
+			if (end - archive.GetPos() < sizeof(count))
+			{
+				fail();
+				return;
+			}
+			archive >> count;
+			if (count > (end - archive.GetPos()) / field_header)
+			{
+				fail();
+				return;
+			}
+			variables.resize(static_cast<size_t>(count));
+			for (auto& variable : variables)
+			{
+				uint8_t type = 0;
+				uint64_t payload = 0;
+				if (end - archive.GetPos() < field_header)
+				{
+					fail();
+					return;
+				}
+				archive >> variable.id >> type >> payload;
+				variable.type = static_cast<VariableType>(type);
+				if (version == 2 && variable.type == VariableType::String)
+					variable.type = static_cast<VariableType>(UINT8_MAX);
+				if (version >= 3 && variable.type == VariableType::String)
+				{
+					if (payload > MaxStringBytes || payload > end - archive.GetPos())
+					{
+						fail();
+						return;
+					}
+					variable.text.assign(reinterpret_cast<const char*>(archive.GetData() + archive.GetPos()),
+						static_cast<size_t>(payload));
+					archive.Jump(archive.GetPos() + payload);
+				}
+				else
+				{
+					variable.value = payload;
+				}
+			}
+			if (version >= 3 && archive.GetPos() != end)
+			{
+				fail();
+				return;
+			}
+			std::sort(variables.begin(), variables.end(),
+				[](const Variable& left, const Variable& right) { return left.id < right.id; });
 		}
 		else
 		{
 			archive << asset << start << update << stop;
-			if (serializer.GetVersion() >= 2)
+			if (version >= 2)
 			{
-				archive << variables.size();
+				const auto end_offset = version >= 3 ? archive.WriteUnknownJumpPosition() : 0;
+				const auto count = version >= 3 ? variables.size() : static_cast<size_t>(std::count_if(
+					variables.begin(), variables.end(), [](const auto& field) { return field.type != VariableType::String; }));
+				archive << count;
 				for (const auto& variable : variables)
 				{
-					archive << variable.id << static_cast<uint8_t>(variable.type) << variable.value;
+					if (version >= 3 || variable.type != VariableType::String)
+					{
+						archive << variable.id << static_cast<uint8_t>(variable.type);
+						if (variable.type == VariableType::String)
+							archive << variable.text;
+						else
+							archive << variable.value;
+					}
 				}
+				if (version >= 3)
+					archive.PatchUnknownJumpPosition(end_offset);
 			}
 		}
 	}

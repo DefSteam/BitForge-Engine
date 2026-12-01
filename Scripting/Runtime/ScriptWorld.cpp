@@ -21,6 +21,23 @@ namespace bitforge::scripting
 		return component->InitializeVariable(member, *component_type, payload);
 	}
 
+	bool ScriptWorld::InitializeActorScriptString(void* context, Id member, std::string_view value) noexcept
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		static_assert(Component::MaxStringBytes == MaxScriptStringBytes);
+		auto* component = static_cast<Component*>(context);
+		if (component == nullptr || value.size() > Component::MaxStringBytes)
+			return false;
+		try
+		{
+			return component->InitializeString(member, std::string(value));
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
 	ScriptWorld::ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry)
 		: scene(scene), registry(registry)
 	{
@@ -83,7 +100,7 @@ namespace bitforge::scripting
 					return false;
 				}
 				auto initialized = *current;
-				VariableInitializer initializer{&initialized, InitializeActorScriptVariable};
+				VariableInitializer initializer{&initialized, InitializeActorScriptVariable, InitializeActorScriptString};
 				if (!implementation.initialize(implementation.context, entry.asset, initializer))
 				{
 					failure = {Fault::Runtime, 0, {{entry.asset, 0}, 0, 0}};
@@ -154,11 +171,9 @@ namespace bitforge::scripting
 				failure = {Fault::Native, 0, {{asset, graph}, 0, 0}};
 			return false;
 		}
-		ActorBinding receiver{*objects, actor, registry, script, asset};
 		StringStorage strings;
-		auto host = receiver.Host();
-		host.strings = strings.Access();
-		const auto result = backend.invoke(backend.context, {asset, graph}, host);
+		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access()};
+		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;
 		return result.fault == Fault::None;

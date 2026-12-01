@@ -81,6 +81,9 @@ void ActorScriptInstanceWindow::RefreshValues()
 					text << "f64 = " << std::setprecision(std::numeric_limits<double>::max_digits10) <<
 						std::bit_cast<double>(variable.value);
 					break;
+				case wi::gameplay::ActorScriptComponent::VariableType::String:
+					text << "string = " << std::quoted(variable.text);
+					break;
 				default:
 					text << "unknown type";
 					break;

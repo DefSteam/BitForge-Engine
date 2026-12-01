@@ -936,6 +936,59 @@ namespace
 		world.Stop();
 	}
 
+	void CheckStringFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		auto source = Read(samples / "Actor" / "StringFields.bf");
+		const Source* input[]{&source};
+		constexpr FunctionId event{4600, 4601};
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto actor = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "String field actor"));
+		Require(actor != wi::ecs::INVALID_ENTITY, "create string field actor");
+		auto& component = scene.actor_scripts.Create(actor);
+		component.asset = event.asset;
+		component.update = event.graph;
+		DebugSession session(toolchain, {});
+		ScriptWorld world(scene, registry);
+		const auto field = [&](Id id, std::string_view expected) {
+			std::string_view current;
+			return component.ReadString(id, current) && current == expected;
+		};
+		Require(session.ManualCompile(input) && world.Start(session.Lifecycle()) && field(4690, "Café"),
+			"initialize persistent string default");
+		Require(session.Target(event) == TargetKind::Bytecode && world.Update(0) && field(4690, "Café λ"),
+			"VM copies updated bytes back to the scene");
+		WaitForPatch(session, &world);
+		Require(session.Target(event) == TargetKind::Native && world.Update(0) && field(4690, "Café λ λ"),
+			"native patch reads the prior invocation's scene-owned bytes");
+
+		session.SetBreakpoint(event, 4614, true);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "pause before writing the string field");
+		const auto watch = session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, 4690}, &world);
+		Require(watch && watch->type == ValueType::String && watch->text == "Café λ λ",
+			"actor watch returns owned text independently of the paused frame domain");
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && field(4690, "Café λ λ λ") &&
+			watch->text == "Café λ λ", "resuming updates the field and preserves the previously sampled watch");
+		session.SetBreakpoint(event, 4614, false);
+
+		source.members.at(4690).default_value = "new default";
+		source.members.emplace(4692, Member{MemberKind::Variable, "extra", "string", "", {}});
+		Require(session.ManualCompile(input, &world) && field(4690, "Café λ λ λ") && field(4692, ""),
+			"metadata reload preserves existing bytes and initializes an empty string field");
+		Require(component.WriteString(4692, "saved extra"), "write a reloaded string field");
+		source.members.erase(4692);
+		Require(session.ManualCompile(input, &world) && component.variables.size() == 2 && field(4690, "Café λ λ λ"),
+			"removing a string field keeps the remaining fields");
+		source.members.at(4691).type = "string";
+		source.members.at(4691).default_value = "enabled";
+		uint64_t enabled = 0;
+		Require(!session.ManualCompile(input, &world) && !session.Running() && field(4690, "Café λ λ λ") &&
+			component.ReadVariable(4691, ActorScriptComponent::VariableType::Bool, enabled) && enabled == 1,
+			"reject a string type change and preserve every stored value");
+		world.Stop();
+	}
+
 	void CheckUnsignedDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -1417,6 +1470,7 @@ int main(int argc, char** argv)
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckStrings(samples, toolchain, registry);
+		CheckStringFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);
 		CheckDefaultArgumentReload(samples, toolchain);

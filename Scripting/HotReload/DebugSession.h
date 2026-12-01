@@ -65,6 +65,7 @@ namespace bitforge::scripting
 	{
 		ValueType type;
 		Scalar value;
+		std::optional<std::string> text{};
 	};
 
 	struct DebugFrameWatch

@@ -93,10 +93,9 @@ namespace bitforge::scripting
 			output << "};\n";
 		}
 
-		void WriteStringLiteral(std::ostream& output, std::string_view text, char destination, std::size_t slot,
-			SourceLocation source)
+		void WriteStringBytes(std::ostream& output, std::string_view text)
 		{
-			output << "  if (!host.strings.Intern(std::string_view(\"";
+			output << "std::string_view(\"";
 			for (unsigned char byte : text)
 			{
 				if (byte >= 32 && byte <= 126 && byte != '"' && byte != '\\')
@@ -104,7 +103,15 @@ namespace bitforge::scripting
 				else
 					output << '\\' << (byte >> 6) << ((byte >> 3) & 7) << (byte & 7);
 			}
-			output << "\"," << text.size() << ")," << destination << slot << ")) ";
+			output << "\"," << text.size() << ')';
+		}
+
+		void WriteStringLiteral(std::ostream& output, std::string_view text, char destination, std::size_t slot,
+			SourceLocation source)
+		{
+			output << "  if (!host.strings.Intern(";
+			WriteStringBytes(output, text);
+			output << ',' << destination << slot << ")) ";
 			FaultAt(output, "Runtime", source);
 		}
 
@@ -424,10 +431,20 @@ namespace bitforge::scripting
 					output << "true;\n";
 					continue;
 				}
-				output << "defaults.initialize != nullptr";
-				for (const auto& variable : variables)
+				for (std::size_t i = 0; i < variables.size(); ++i)
 				{
-					output << "\n      && defaults.initialize(defaults.context," << variable.member << "ULL,"
+					const auto& variable = variables[i];
+					if (i != 0)
+						output << "\n      && ";
+					if (variable.type == ValueType::String)
+					{
+						output << "defaults.initialize_string && defaults.initialize_string(defaults.context,"
+							<< variable.member << "ULL,";
+						WriteStringBytes(output, variable.text);
+						output << ')';
+						continue;
+					}
+					output << "defaults.initialize && defaults.initialize(defaults.context," << variable.member << "ULL,"
 						<< "static_cast<ValueType>(" << static_cast<unsigned>(variable.type) << "),"
 						<< "std::bit_cast<Scalar>(std::uint64_t{" << std::bit_cast<std::uint64_t>(variable.initial) << "ULL}))";
 				}

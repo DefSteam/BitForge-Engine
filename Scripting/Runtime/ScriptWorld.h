@@ -27,6 +27,7 @@ namespace bitforge::scripting
 	private:
 		friend class DebugSession;
 		static bool InitializeActorScriptVariable(void* context, Id member, ValueType type, Scalar value) noexcept;
+		static bool InitializeActorScriptString(void* context, Id member, std::string_view value) noexcept;
 		struct Entry
 		{
 			wi::gameplay::ObjectHandle actor;

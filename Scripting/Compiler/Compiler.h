@@ -96,6 +96,7 @@ namespace bitforge::scripting
 		Id member = 0;
 		ValueType type = ValueType::Void;
 		Scalar initial = 0;
+		std::string text{};
 		bool operator==(const ScriptVariableDefinition&) const = default;
 	};
 	using ScriptVariableDefinitions = std::map<Id, std::vector<ScriptVariableDefinition>>;

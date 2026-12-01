@@ -46,6 +46,41 @@ namespace
 			round_trip.actor_scripts[0].ReadVariable(field, type, stored) &&
 			stored == override_value;
 	}
+
+	bool CheckStringField(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		wi::scene::Scene source;
+		ObjectRuntime setup(source, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "String field actor"));
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto& instance = source.actor_scripts.Create(entity);
+		instance.asset = 4600;
+		instance.update = 4601;
+		ScriptWorld world(source, registry);
+		std::string_view text;
+		uint64_t enabled = 0;
+		if (!world.Start(generated::ActorLifecycle()) || !instance.ReadString(4690, text) || text != "Café" ||
+			!instance.ReadVariable(4691, ActorScriptComponent::VariableType::Bool, enabled) || enabled != 1 ||
+			!world.Update(0) || !instance.ReadString(4690, text) || text != "Café λ")
+			return false;
+		world.Stop();
+		const std::string saved("a\0b", 3);
+		if (!instance.WriteString(4690, saved))
+			return false;
+
+		wi::Archive archive;
+		source.Serialize(archive);
+		archive.SetReadModeAndResetPos(true);
+		wi::scene::Scene loaded;
+		loaded.Serialize(archive);
+		ScriptWorld restored(loaded, registry);
+		return loaded.actor_scripts.GetCount() == 1 && restored.Start(generated::ActorLifecycle()) &&
+			loaded.actor_scripts[0].ReadString(4690, text) && text == saved &&
+			restored.Update(0) && loaded.actor_scripts[0].ReadString(4690, text) && text == saved + " λ";
+	}
 }
 
 int main()
@@ -167,6 +202,7 @@ int main()
 		string_result.fault != Fault::None || !access.Read(string_result.value, string_text) ||
 		concatenated_length.fault != Fault::None || concatenated_length.value != 8 ||
 		string_text != "Café \"quote\" \\ path" ||
+		!CheckStringField(registry) ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

@@ -332,6 +332,30 @@ namespace
 		Require(migrated.asset == legacy.asset && migrated.start == legacy.start &&
 			migrated.update == legacy.update && migrated.stop == legacy.stop && migrated.variables.empty(),
 			"version-one actor script components load without instance variables");
+
+		using FieldType = wi::gameplay::ActorScriptComponent::VariableType;
+		wi::Archive v2;
+		v2 << legacy.asset << legacy.start << legacy.update << legacy.stop << uint64_t{1}
+			<< uint64_t{19} << static_cast<uint8_t>(FieldType::U64) << uint64_t{UINT64_MAX};
+		v2.SetReadModeAndResetPos(true);
+		serializer.version = 2;
+		migrated.Serialize(v2, serializer);
+		uint64_t payload = 0;
+		Require(migrated.ReadVariable(19, FieldType::U64, payload) && payload == UINT64_MAX,
+			"version-two numeric fields retain their complete payload");
+
+		wi::Archive malformed;
+		malformed << legacy.asset << legacy.start << legacy.update << legacy.stop;
+		const auto end = malformed.WriteUnknownJumpPosition();
+		malformed << uint64_t{1} << uint64_t{19} << static_cast<uint8_t>(FieldType::String) << uint64_t{UINT64_MAX};
+		malformed.PatchUnknownJumpPosition(end);
+		malformed << uint64_t{73};
+		malformed.SetReadModeAndResetPos(true);
+		serializer.version = 3;
+		migrated.Serialize(malformed, serializer);
+		malformed >> payload;
+		Require(migrated.variables.empty() && payload == 73,
+			"oversized fields discard the bounded variable block without consuming the next record");
 	}
 
 	void CheckUnsigned(const std::filesystem::path& samples)

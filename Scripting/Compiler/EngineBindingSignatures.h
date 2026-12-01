@@ -17,7 +17,7 @@ namespace bitforge::scripting
 			{
 				if (member.kind != MemberKind::Variable)
 					return false;
-				const auto type = ParseScalarType(member.type);
+				const auto type = ParsePinType(member.type);
 				if (!type)
 					return false;
 				const auto binding_type = ScriptVariableBindingTypeId(asset->id);
