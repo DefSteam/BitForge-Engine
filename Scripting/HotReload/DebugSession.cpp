@@ -26,36 +26,50 @@ namespace bitforge::scripting
 		bool ConvertNumericField(wi::gameplay::ActorScriptComponent& component, Id member,
 			ValueType source, ValueType destination)
 		{
-			using Type = wi::gameplay::ActorScriptComponent::VariableType;
-			const auto field = std::lower_bound(component.variables.begin(), component.variables.end(), member,
-				[](const auto& variable, Id key) { return variable.id < key; });
+			const auto from = StoredScriptType(source);
+			const auto to = StoredScriptType(destination);
+			if (!from || !to || source == ValueType::Bool || destination == ValueType::Bool)
+				return false;
 
 			uint64_t payload = 0;
-			if (source == ValueType::I32 && destination == ValueType::F32 &&
-				component.ReadVariable(member, Type::I32, payload))
+			if (!component.ReadVariable(member, *from, payload))
+				return false;
+			const auto bits = static_cast<uint32_t>(payload);
+			double value;
+			switch (source)
 			{
-				const auto integer = std::bit_cast<int32_t>(static_cast<uint32_t>(payload));
-				const float converted = static_cast<float>(integer);
-				if (static_cast<double>(converted) != static_cast<double>(integer))
-					return false;
-				field->type = Type::F32;
-				field->value = std::bit_cast<uint32_t>(converted);
-				return true;
+			case ValueType::I32: value = std::bit_cast<int32_t>(bits); break;
+			case ValueType::U32: value = bits; break;
+			case ValueType::F32: value = std::bit_cast<float>(bits); break;
+			default: return false;
 			}
+			if (!std::isfinite(value) || (value == 0.0 && std::signbit(value)))
+				return false;
 
-			if (source == ValueType::F32 && destination == ValueType::I32 &&
-				component.ReadVariable(member, Type::F32, payload))
+			uint32_t converted;
+			if (destination == ValueType::F32)
 			{
-				const double value = std::bit_cast<float>(static_cast<uint32_t>(payload));
-				if (!std::isfinite(value) || value < std::numeric_limits<int32_t>::min() ||
-					value > std::numeric_limits<int32_t>::max() || std::trunc(value) != value ||
-					(value == 0.0 && std::signbit(value)))
+				const float narrowed = static_cast<float>(value);
+				if (static_cast<double>(narrowed) != value)
 					return false;
-				field->type = Type::I32;
-				field->value = std::bit_cast<uint32_t>(static_cast<int32_t>(value));
-				return true;
+				converted = std::bit_cast<uint32_t>(narrowed);
 			}
-			return false;
+			else
+			{
+				const bool is_unsigned = destination == ValueType::U32;
+				const double minimum = is_unsigned ? 0.0 : std::numeric_limits<int32_t>::min();
+				const double maximum = is_unsigned ? double(std::numeric_limits<uint32_t>::max()) :
+					double(std::numeric_limits<int32_t>::max());
+				if (value < minimum || value > maximum || std::trunc(value) != value)
+					return false;
+				converted = is_unsigned ? static_cast<uint32_t>(value) :
+					std::bit_cast<uint32_t>(static_cast<int32_t>(value));
+			}
+			const auto field = std::lower_bound(component.variables.begin(), component.variables.end(), member,
+				[](const auto& variable, Id key) { return variable.id < key; });
+			field->type = *to;
+			field->value = converted;
+			return true;
 		}
 
 		struct TargetEntry

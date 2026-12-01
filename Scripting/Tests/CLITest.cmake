@@ -52,6 +52,17 @@ if(result EQUAL 0 OR NOT error MATCHES "expected 99, received 45")
     message(FATAL_ERROR "graph test did not reject an unexpected result: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 700 840 4294967295 4294967294 1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 700/840 returned 4294967295")
+    message(FATAL_ERROR "unsigned graph arguments or result failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 700 840 0 -1 1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid 32-bit integer argument")
+    message(FATAL_ERROR "unsigned graph did not reject a negative input: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" search "${SAMPLE_DIR}/NativeDemo.bfproj" "SCALE BY TWO"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

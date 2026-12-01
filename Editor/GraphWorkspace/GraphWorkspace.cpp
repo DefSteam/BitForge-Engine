@@ -194,7 +194,7 @@ namespace bitforge::editor
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
-			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list;
+			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, numeric_type_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		std::vector<GraphHit> search_hits;
 		bool search_open = false;
@@ -438,7 +438,8 @@ namespace bitforge::editor
 			Button("Add event",Action::AddGraph,10,134,112,true);
 			Button("Add function",Action::AddFunction,128,134,116,true);
 			std::vector<std::string> node_names(palette.begin(),palette.end());
-			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,rail-20,29,true);
+			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
+			numeric_type_list = Place(ui.create_dropdown(controls,{"i32", "u32", "f32"}),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
 			inspector = Place(ui.create_text_box(controls,"Select a data input"),10,272,rail-20,26,true);
@@ -575,7 +576,7 @@ namespace bitforge::editor
 			name.assign(text.substr(0,colon));
 			type.assign(text.substr(colon+1,equals-colon-1));
 			default_value.assign(text.substr(equals+1));
-			return type == "i32" || type == "bool" || type == "f32";
+			return ParseScalarType(type).has_value();
 		}
 
 		void ChooseGraph()
@@ -1568,6 +1569,10 @@ namespace bitforge::editor
 				node.pins.emplace(document->NewId(), Pin{kind,name,type,value,{}});
 			};
 			using enum PinKind;
+			constexpr std::array numeric_types{"i32","u32","f32"};
+			const auto selected_type = ui.selected_index(numeric_type_list);
+			const char* numeric_type = selected_type && selected_type.value() < numeric_types.size() ?
+				numeric_types[selected_type.value()] : numeric_types.front();
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
 			if (op == "entry") add(ExecOut,"then");
@@ -1575,7 +1580,7 @@ namespace bitforge::editor
 			{
 				add(ExecIn,"in");
 				if (current->kind == GraphKind::Function)
-					add(DataIn,"value","i32","0");
+					add(DataIn,"value",numeric_type,"0");
 			}
 			else if (op == "branch")
 			{
@@ -1584,11 +1589,11 @@ namespace bitforge::editor
 			}
 			else if (op == "local")
 			{
-				std::string type = "i32", initial = "0";
+				std::string type = numeric_type, initial = "0";
 				Id member_id = 0;
 				if (const auto* member = SelectedVariable(member_id))
 				{
-					if (member->type == "i32" || member->type == "bool" || member->type == "f32")
+					if (ParseScalarType(member->type))
 					{
 						type = member->type;
 						initial = member->default_value;
@@ -1608,7 +1613,16 @@ namespace bitforge::editor
 					Status("Add a local before creating a store.");
 					return;
 				}
-				exec(); add(DataIn,"value","i32","0");
+				const auto output = std::ranges::find_if(local->second.pins,[](const auto& item) {
+					return item.second.kind == DataOut;
+				});
+				if (output == local->second.pins.end() || !ParseScalarType(output->second.type))
+				{
+					Status("The referenced local needs a supported data output.");
+					return;
+				}
+				const auto& type = output->second.type;
+				exec(); add(DataIn,"value",type.c_str(),type == "bool" ? "false" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
 			else if (op == "native")
@@ -1654,8 +1668,8 @@ namespace bitforge::editor
 			}
 			else
 			{
-				add(DataIn,"left","i32","0"); add(DataIn,"right","i32","1");
-				add(DataOut,"value",op == "equal" || op == "less" ? "bool" : "i32");
+				add(DataIn,"left",numeric_type,"0"); add(DataIn,"right",numeric_type,"1");
+				add(DataOut,"value",op == "equal" || op == "less" ? "bool" : numeric_type);
 			}
 			const auto point = canvas.ToGraph({60+float(current->nodes.size()%4)*224,115+float(current->nodes.size()/4)*140});
 			Diagnostic diag;
@@ -1843,6 +1857,8 @@ namespace bitforge::editor
 				output << (value ? "true" : "false");
 			else if (type == ValueType::F32)
 				output << DecodeF32(value);
+			else if (type == ValueType::U32)
+				output << DecodeU32(value);
 			else
 				output << value;
 		}
@@ -2142,6 +2158,9 @@ namespace bitforge::editor
 					case wi::gameplay::ActorScriptComponent::VariableType::I32:
 						actor_text << "i32 = " << std::bit_cast<int32_t>(static_cast<uint32_t>(variable.value));
 						break;
+					case wi::gameplay::ActorScriptComponent::VariableType::U32:
+						actor_text << "u32 = " << static_cast<uint32_t>(variable.value);
+						break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F32:
 						actor_text << "f32 = " << std::setprecision(7) <<
 							std::bit_cast<float>(static_cast<uint32_t>(variable.value));
@@ -2418,7 +2437,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:i32=value, name:bool=value, or name:f32=value.");
+						Status("Use name:type=value with i32, u32, bool or f32.");
 						break;
 					}
 					if (selected_member != 0)

@@ -14,17 +14,12 @@ namespace bitforge::scripting
 		auto* component = static_cast<wi::gameplay::ActorScriptComponent*>(context);
 		if (component == nullptr)
 			return false;
-		wi::gameplay::ActorScriptComponent::VariableType component_type;
-		switch (type)
-		{
-		case ValueType::Bool: component_type = wi::gameplay::ActorScriptComponent::VariableType::Bool; break;
-		case ValueType::I32: component_type = wi::gameplay::ActorScriptComponent::VariableType::I32; break;
-		case ValueType::F32: component_type = wi::gameplay::ActorScriptComponent::VariableType::F32; break;
-		default: return false;
-		}
+		const auto component_type = StoredScriptType(type);
+		if (!component_type)
+			return false;
 		const uint64_t payload = type == ValueType::Bool ? static_cast<uint64_t>(value) :
 			static_cast<uint64_t>(std::bit_cast<uint32_t>(value));
-		return component->InitializeVariable(member, component_type, payload);
+		return component->InitializeVariable(member, *component_type, payload);
 	}
 
 	ScriptWorld::ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry)

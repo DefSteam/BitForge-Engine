@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -203,6 +203,8 @@ if args.mode in ("dev", "cache", "diff", "merge", "merge-wires", "merge-dangling
         (work / "incoming.bf").write_text(incoming_wiring)
 elif args.mode == "rename":
     fixture = samples / "Source" / "FloatingPoint.bf"
+elif args.mode == "unsigned":
+    fixture = samples / "Unsigned" / "Counter.bf"
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -235,7 +237,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -492,6 +494,30 @@ with log.open("w") as output:
             edited = graph.read_text()
             assert 'pin 106 data-in "value" "i32" "7"' in edited
             assert 'pin 206 data-in "value" "i32" "9"' in edited
+        elif args.mode=="unsigned":
+            click(1110,611)
+            keyboard("Up")
+            keyboard("Return")
+            click(1222,249)
+            keyboard("Down")
+            keyboard("Return")
+            click(1090,251)
+            for _ in range(3):
+                keyboard("Down")
+            keyboard("Return")
+            click(1090,288)
+            click(1145,646)
+            keyboard("a",True)
+            type_text("total:u32=4294967295")
+            click(1145,682)
+            see("Class variable added")
+            click(510,26)
+            see("Graph saved")
+            assert 'variable "total" "u32" "4294967295"' in graph.read_text()
+            assert graph.read_text().count('data-in "initial" "u32"') == 2
+            click(585,26)
+            see("Native patch active")
+            capture("unsigned-graph.png")
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

@@ -6,7 +6,7 @@
 
 namespace bitforge::scripting
 {
-	enum class ValueType : std::uint8_t { Void, Bool, I32, F32 };
+	enum class ValueType : std::uint8_t { Void, Bool, I32, F32, U32 };
 	enum class Binary : std::uint8_t { Add, Subtract, Multiply, Divide, Equal, Less };
 	using Scalar = std::int32_t;
 
@@ -17,6 +17,8 @@ namespace bitforge::scripting
 	// static ValueType on a register, parameter, or result defines the meaning.
 	constexpr Scalar EncodeF32(float value) noexcept { return std::bit_cast<Scalar>(value); }
 	constexpr float DecodeF32(Scalar value) noexcept { return std::bit_cast<float>(value); }
+	constexpr Scalar EncodeU32(std::uint32_t value) noexcept { return std::bit_cast<Scalar>(value); }
+	constexpr std::uint32_t DecodeU32(Scalar value) noexcept { return std::bit_cast<std::uint32_t>(value); }
 
 	// Both execution backends use these checked integer semantics. A failure
 	// leaves the destination untouched. Division rounds toward zero.
@@ -38,6 +40,41 @@ namespace bitforge::scripting
 		if (wide < std::numeric_limits<std::int32_t>::min() || wide > std::numeric_limits<std::int32_t>::max())
 			return false;
 		result = static_cast<std::int32_t>(wide);
+		return true;
+	}
+
+	// Underflow, overflow, and division by zero leave the destination unchanged.
+	constexpr bool UnsignedArithmetic(Binary op, std::uint32_t a, std::uint32_t b, std::uint32_t& result) noexcept
+	{
+		std::uint64_t wide = a;
+		switch (op)
+		{
+		case Binary::Add: wide += b; break;
+		case Binary::Subtract:
+			if (a < b)
+				return false;
+			wide -= b;
+			break;
+		case Binary::Multiply: wide *= b; break;
+		case Binary::Divide:
+			if (b == 0)
+				return false;
+			wide /= b;
+			break;
+		default: return false;
+		}
+		if (wide > std::numeric_limits<std::uint32_t>::max())
+			return false;
+		result = static_cast<std::uint32_t>(wide);
+		return true;
+	}
+
+	constexpr bool UnsignedArithmetic(Binary op, Scalar a, Scalar b, Scalar& result) noexcept
+	{
+		std::uint32_t value;
+		if (!UnsignedArithmetic(op, DecodeU32(a), DecodeU32(b), value))
+			return false;
+		result = EncodeU32(value);
 		return true;
 	}
 

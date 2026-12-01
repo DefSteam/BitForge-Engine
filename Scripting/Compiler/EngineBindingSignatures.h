@@ -17,21 +17,15 @@ namespace bitforge::scripting
 			{
 				if (member.kind != MemberKind::Variable)
 					return false;
-				ValueType type;
-				if (member.type == "i32")
-					type = ValueType::I32;
-				else if (member.type == "bool")
-					type = ValueType::Bool;
-				else if (member.type == "f32")
-					type = ValueType::F32;
-				else
+				const auto type = ParseScalarType(member.type);
+				if (!type)
 					return false;
 				const auto binding_type = ScriptVariableBindingTypeId(asset->id);
 				if (member_id == 0 || binding_type == 0 ||
-					!bindings.emplace(BindingId{binding_type, ScriptVariableReadBindingMemberId(member_id, type)},
-						Signature{{}, type}).second ||
-					!bindings.emplace(BindingId{binding_type, ScriptVariableWriteBindingMemberId(member_id, type)},
-						Signature{{type}, ValueType::Void}).second)
+					!bindings.emplace(BindingId{binding_type, ScriptVariableReadBindingMemberId(member_id, *type)},
+						Signature{{}, *type}).second ||
+					!bindings.emplace(BindingId{binding_type, ScriptVariableWriteBindingMemberId(member_id, *type)},
+						Signature{{*type}, ValueType::Void}).second)
 					return false;
 			}
 		}

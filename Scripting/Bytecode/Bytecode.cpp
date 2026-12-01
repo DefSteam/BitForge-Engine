@@ -10,6 +10,18 @@ namespace bitforge::scripting
 	{
 		Opcode EncodeBinary(Binary op, ValueType type)
 		{
+			if (type == ValueType::U32)
+			{
+				switch (op)
+				{
+				case Binary::Add: return Opcode::U32Add;
+				case Binary::Subtract: return Opcode::U32Subtract;
+				case Binary::Multiply: return Opcode::U32Multiply;
+				case Binary::Divide: return Opcode::U32Divide;
+				case Binary::Equal: return Opcode::U32Equal;
+				case Binary::Less: return Opcode::U32Less;
+				}
+			}
 			if (type == ValueType::F32)
 			{
 				switch (op)
@@ -36,12 +48,12 @@ namespace bitforge::scripting
 
 		bool IsScalar(ValueType type)
 		{
-			return type == ValueType::Bool || type == ValueType::I32 || type == ValueType::F32;
+			return type == ValueType::Bool || type == ValueType::I32 || type == ValueType::F32 || type == ValueType::U32;
 		}
 
 		bool ValidScalar(ValueType type, Scalar value)
 		{
-			return type == ValueType::I32 || type == ValueType::F32 ||
+			return type == ValueType::I32 || type == ValueType::F32 || type == ValueType::U32 ||
 				(type == ValueType::Bool && (value == 0 || value == 1));
 		}
 
@@ -160,6 +172,8 @@ namespace bitforge::scripting
 				return ValidScalar(ValueType::Bool, op.immediate) && write(op.x, ValueType::Bool);
 			case Opcode::F32Constant:
 				return write(op.x, ValueType::F32);
+			case Opcode::U32Constant:
+				return write(op.x, ValueType::U32);
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
 			case Opcode::StoreLocal:
@@ -172,6 +186,10 @@ namespace bitforge::scripting
 				return read(op.y, ValueType::F32) && read(op.z, ValueType::F32) && write(op.x, ValueType::F32);
 			case Opcode::F32Equal: case Opcode::F32Less:
 				return read(op.y, ValueType::F32) && read(op.z, ValueType::F32) && write(op.x, ValueType::Bool);
+			case Opcode::U32Add: case Opcode::U32Subtract: case Opcode::U32Multiply: case Opcode::U32Divide:
+				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::U32);
+			case Opcode::U32Equal: case Opcode::U32Less:
+				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::Bool);
 			case Opcode::Call:
 			{
 				const auto target = program.find(op.callee);
@@ -217,6 +235,7 @@ namespace bitforge::scripting
 						{
 						case ValueType::Bool: op.opcode = Opcode::BoolConstant; break;
 						case ValueType::F32: op.opcode = Opcode::F32Constant; break;
+						case ValueType::U32: op.opcode = Opcode::U32Constant; break;
 						default: op.opcode = Opcode::I32Constant; break;
 						}
 						op.immediate = step.constant;
@@ -423,7 +442,7 @@ namespace bitforge::scripting
 				bool success = true;
 				switch (op.opcode)
 				{
-				case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant:
+				case Opcode::I32Constant: case Opcode::BoolConstant: case Opcode::F32Constant: case Opcode::U32Constant:
 					r[op.x] = op.immediate;
 					break;
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;
@@ -440,6 +459,12 @@ namespace bitforge::scripting
 				case Opcode::F32Divide: success = FloatArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
 				case Opcode::F32Equal: r[op.x] = DecodeF32(r[op.y]) == DecodeF32(r[op.z]); break;
 				case Opcode::F32Less: r[op.x] = DecodeF32(r[op.y]) < DecodeF32(r[op.z]); break;
+				case Opcode::U32Add: success = UnsignedArithmetic(Binary::Add, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U32Subtract: success = UnsignedArithmetic(Binary::Subtract, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U32Multiply: success = UnsignedArithmetic(Binary::Multiply, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U32Divide: success = UnsignedArithmetic(Binary::Divide, r[op.y], r[op.z], r[op.x]); break;
+				case Opcode::U32Equal: r[op.x] = r[op.y] == r[op.z]; break;
+				case Opcode::U32Less: r[op.x] = DecodeU32(r[op.y]) < DecodeU32(r[op.z]); break;
 				case Opcode::Jump: frame.ip = op.x; break;
 				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;
 				case Opcode::Call:

@@ -12,7 +12,8 @@ namespace bitforge::scripting
 		I32Constant, BoolConstant, LoadLocal, StoreLocal,
 		I32Add, I32Subtract, I32Multiply, I32Divide, I32Equal, I32Less,
 		Call, Native, Jump, Branch, Return,
-		F32Constant, F32Add, F32Subtract, F32Multiply, F32Divide, F32Equal, F32Less
+		F32Constant, F32Add, F32Subtract, F32Multiply, F32Divide, F32Equal, F32Less,
+		U32Constant, U32Add, U32Subtract, U32Multiply, U32Divide, U32Equal, U32Less
 	};
 
 	struct BytecodeOp

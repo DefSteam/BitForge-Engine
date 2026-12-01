@@ -60,7 +60,7 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32 };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32 };
 		struct Variable
 		{
 			uint64_t id = 0;

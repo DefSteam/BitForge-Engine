@@ -343,7 +343,7 @@ namespace
 	}
 
 	int TestCommand(const std::filesystem::path& path, FunctionId entry,
-		std::int32_t expected, std::span<const Scalar> arguments)
+		std::string_view expected_text, std::span<const std::string_view> argument_text)
 	{
 		Project project;
 		std::map<Id, SourceAsset> assets;
@@ -362,6 +362,23 @@ namespace
 		if (function == program.functions.end() || function->second.kind != GraphKind::Function)
 			return Report(path, {0, "test target is not a compiled function graph"});
 
+		const auto& signature = function->second.signature;
+		const auto parse = [](ValueType type, std::string_view text, Scalar& value) {
+			return type == ValueType::U32 ? ParseScalarLiteral(type, text, value) : ParseInteger(text, value);
+		};
+		if (argument_text.size() != signature.parameters.size())
+			return Report(path, {0, "test arguments must match the function's parameter count"});
+		std::vector<Scalar> arguments(argument_text.size());
+		for (std::size_t i = 0; i < arguments.size(); ++i)
+			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
+				return Report(path, {0, "invalid 32-bit integer argument at slot " + std::to_string(i)});
+		Scalar expected;
+		if (!parse(signature.result, expected_text, expected))
+			return Report(path, {0, "invalid expected 32-bit integer result"});
+		const auto format = [&](Scalar value) {
+			return signature.result == ValueType::U32 ? std::to_string(DecodeU32(value)) : std::to_string(value);
+		};
+
 		CompileError verification_error;
 		auto verified = VerifiedBytecode::Verify(Encode(program), bindings, verification_error);
 		if (!verified)
@@ -377,8 +394,8 @@ namespace
 			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
 				" fault at node " + std::to_string(result.location.node)});
 		if (result.value != expected)
-			return Report(path, {0, "expected " + std::to_string(expected) + ", received " + std::to_string(result.value)});
-		std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << result.value << '\n';
+			return Report(path, {0, "expected " + format(expected) + ", received " + format(result.value)});
+		std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';
 		return 0;
 	}
 
@@ -459,7 +476,7 @@ namespace
 			"       bitforge validate <asset.bf> [layout.bflayout]\n"
 			"       bitforge validate <project.bfproj>\n"
 			"       bitforge compile <asset.bf|project.bfproj> <output-directory>\n"
-			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-i32> [argument-i32 ...]\n"
+			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-integer> [argument-integer ...]\n"
 			"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
 			"       bitforge ir <asset.bf|project.bfproj>\n"
 			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"
@@ -494,18 +511,12 @@ int main(int argc, char** argv)
 				return 2;
 			}
 			FunctionId entry;
-			std::int32_t expected = 0;
-			if (!ParseId(argv[3], entry.asset) || !ParseId(argv[4], entry.graph) || !ParseInteger(argv[5], expected))
-				return Report(argv[2], {0, "asset ID, graph ID and expected result must be valid integers"});
-			std::vector<Scalar> arguments;
+			if (!ParseId(argv[3], entry.asset) || !ParseId(argv[4], entry.graph))
+				return Report(argv[2], {0, "asset ID and graph ID must be valid integers"});
+			std::vector<std::string_view> arguments;
 			for (int i = 6; i < argc; ++i)
-			{
-				std::int32_t value = 0;
-				if (!ParseInteger(argv[i], value))
-					return Report(argv[2], {0, "function arguments must be 32-bit integers"});
-				arguments.push_back(value);
-			}
-			return TestCommand(argv[2], entry, expected, arguments);
+				arguments.emplace_back(argv[i]);
+			return TestCommand(argv[2], entry, argv[5], arguments);
 		}
 
 		if (command == "search" || command == "references")

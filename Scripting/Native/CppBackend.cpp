@@ -17,6 +17,7 @@ namespace bitforge::scripting
 			{
 			case ValueType::Bool: return "bool";
 			case ValueType::F32: return "float";
+			case ValueType::U32: return "std::uint32_t";
 			default: return "Scalar";
 			}
 		}
@@ -25,6 +26,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "EncodeF32(" << expression << ')';
+			else if (type == ValueType::U32)
+				output << "EncodeU32(" << expression << ')';
 			else
 				output << expression;
 		}
@@ -33,6 +36,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "DecodeF32(" << expression << ')';
+			else if (type == ValueType::U32)
+				output << "DecodeU32(" << expression << ')';
 			else if (type == ValueType::Bool)
 				output << '(' << expression << " != 0)";
 			else
@@ -43,6 +48,8 @@ namespace bitforge::scripting
 		{
 			if (type == ValueType::F32)
 				output << "DecodeF32(static_cast<Scalar>(" << value << "))";
+			else if (type == ValueType::U32)
+				output << DecodeU32(value) << 'u';
 			else
 				output << value;
 		}
@@ -96,15 +103,12 @@ namespace bitforge::scripting
 					output << "  r" << step.destination << " = r" << step.a
 						<< (step.binary == Binary::Equal ? " == " : " < ") << 'r' << step.b << ";\n";
 				}
-				else if (fn.registers[step.a] == ValueType::F32)
-				{
-					output << "  if (!FloatArithmetic(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
-						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";
-					FaultAt(output, "Arithmetic", step.source);
-				}
 				else
 				{
-					output << "  if (!IntegerArithmetic(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
+					const auto type = fn.registers[step.a];
+					const char* function = type == ValueType::F32 ? "FloatArithmetic" :
+						type == ValueType::U32 ? "UnsignedArithmetic" : "IntegerArithmetic";
+					output << "  if (!" << function << "(static_cast<Binary>(" << static_cast<unsigned>(step.binary)
 						<< "),r" << step.a << ",r" << step.b << ",r" << step.destination << ")) ";
 					FaultAt(output, "Arithmetic", step.source);
 				}
@@ -282,7 +286,7 @@ namespace bitforge::scripting
 				for (const auto& variable : variables)
 				{
 					const char* type = variable.type == ValueType::Bool ? "Bool" :
-						variable.type == ValueType::I32 ? "I32" : "F32";
+						variable.type == ValueType::I32 ? "I32" : variable.type == ValueType::U32 ? "U32" : "F32";
 					output << "\n      && defaults.initialize(defaults.context," << variable.member << "ULL,"
 						<< "ValueType::" << type << ",static_cast<Scalar>(" << variable.initial << "))";
 				}

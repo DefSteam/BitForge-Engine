@@ -6,6 +6,46 @@
 #include <bit>
 #include <cmath>
 #include <iostream>
+#include <limits>
+
+namespace
+{
+	bool CheckUnsignedActor(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		constexpr auto maximum = std::numeric_limits<uint32_t>::max();
+		constexpr auto override_value = uint32_t{1} << 31;
+		wi::scene::Scene source;
+		ObjectRuntime setup(source, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Unsigned counter"));
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto& script = source.actor_scripts.Create(entity);
+		script.asset = 900;
+		script.start = script.update = 901;
+		ScriptWorld original(source, registry);
+		uint64_t stored = 0;
+		if (!original.Start(generated::ActorLifecycle()) || !original.Update(0) ||
+			!script.ReadVariable(950, ActorScriptComponent::VariableType::U32, stored) || stored != maximum)
+			return false;
+		original.Stop();
+		if (!script.WriteVariable(950, ActorScriptComponent::VariableType::U32, override_value))
+			return false;
+
+		wi::Archive archive;
+		archive.SetReadModeAndResetPos(false);
+		source.Serialize(archive);
+		archive.SetReadModeAndResetPos(true);
+		wi::scene::Scene round_trip;
+		round_trip.Serialize(archive);
+		ScriptWorld restored(round_trip, registry);
+		return restored.Start(generated::ActorLifecycle()) && restored.Update(0) &&
+			round_trip.actor_scripts.GetCount() == 1 &&
+			round_trip.actor_scripts[0].ReadVariable(950, ActorScriptComponent::VariableType::U32, stored) &&
+			stored == override_value;
+	}
+}
 
 int main()
 {
@@ -85,6 +125,7 @@ int main()
 	const auto float_scale = generated::graph_500_540({}, 1.25f);
 	const auto float_divide = generated::graph_500_560({}, 1.0f, 0.0f);
 	const auto float_call = generated::graph_500_580({}, 1.25f);
+	const auto unsigned_call = generated::graph_700_840({}, 4294967294u, 1u);
 	if (answer.fault != Fault::None || answer.value != 42 ||
 		sum.fault != Fault::None || sum.value != 45 ||
 		factorial.fault != Fault::None || factorial.value != 3628800 ||
@@ -93,6 +134,8 @@ int main()
 		float_scale.fault != Fault::None || DecodeF32(float_scale.value) != 2.5f ||
 		float_divide.fault != Fault::None || !std::isinf(DecodeF32(float_divide.value)) ||
 		float_call.fault != Fault::None || DecodeF32(float_call.value) != 2.5f ||
+		unsigned_call.fault != Fault::None || DecodeU32(unsigned_call.value) != 4294967295u ||
+		!CheckUnsignedActor(registry) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||

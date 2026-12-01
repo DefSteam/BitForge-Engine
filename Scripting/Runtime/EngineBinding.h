@@ -3,8 +3,23 @@
 #include "Execution.h"
 #include "wiGameplay.h"
 
+#include <optional>
+
 namespace bitforge::scripting
 {
+	inline std::optional<wi::gameplay::ActorScriptComponent::VariableType> StoredScriptType(ValueType type) noexcept
+	{
+		using Stored = wi::gameplay::ActorScriptComponent::VariableType;
+		switch (type)
+		{
+		case ValueType::Bool: return Stored::Bool;
+		case ValueType::I32: return Stored::I32;
+		case ValueType::F32: return Stored::F32;
+		case ValueType::U32: return Stored::U32;
+		default: return std::nullopt;
+		}
+	}
+
 	// Registered gameplay callbacks and reflected properties use the owner's
 	// generation-checked actor handle on the scene thread.
 	struct ActorBinding
@@ -38,6 +53,7 @@ namespace bitforge::scripting
 					case wi::gameplay::ActorScriptComponent::VariableType::Bool: type = ValueType::Bool; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::I32: type = ValueType::I32; break;
 					case wi::gameplay::ActorScriptComponent::VariableType::F32: type = ValueType::F32; break;
+					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
 					default: return false;
 					}
 					if (id.member == ScriptVariableReadBindingMemberId(variable.id, type))

@@ -34,6 +34,8 @@ namespace bitforge::scripting
 	{
 		if (type == "i32")
 			return ValueType::I32;
+		if (type == "u32")
+			return ValueType::U32;
 		if (type == "bool")
 			return ValueType::Bool;
 		if (type == "f32")
@@ -45,6 +47,14 @@ namespace bitforge::scripting
 	{
 		if (type == ValueType::I32)
 			return ParseInteger(text, value);
+		if (type == ValueType::U32)
+		{
+			std::uint32_t parsed;
+			if (!ParseInteger(text, parsed))
+				return false;
+			value = EncodeU32(parsed);
+			return true;
+		}
 		if (type == ValueType::F32)
 		{
 			if (text.empty())
@@ -70,6 +80,7 @@ namespace bitforge::scripting
 			switch (type)
 			{
 			case ValueType::I32: return "i32";
+			case ValueType::U32: return "u32";
 			case ValueType::Bool: return "bool";
 			case ValueType::Void: return "void";
 			case ValueType::F32: return "f32";
@@ -95,7 +106,10 @@ namespace bitforge::scripting
 		{
 			if (type != ValueType::F32)
 			{
-				output << value;
+				if (type == ValueType::U32)
+					output << DecodeU32(value);
+				else
+					output << value;
 				return;
 			}
 			char text[64];
@@ -446,10 +460,10 @@ namespace bitforge::scripting
 					const auto right = ports.Take(PinKind::DataIn, "right");
 					const auto result = ports.Take(PinKind::DataOut, "value");
 					if (!left.pin || !right.pin || !result.pin ||
-						(left.type != ValueType::I32 && left.type != ValueType::F32) ||
+						(left.type != ValueType::I32 && left.type != ValueType::F32 && left.type != ValueType::U32) ||
 						right.type != left.type ||
 						result.type != (*binary == Binary::Equal || *binary == Binary::Less ? ValueType::Bool : left.type))
-						return Fail("binary node requires matching i32 or f32 inputs and a compatible output", id);
+						return Fail("binary node requires matching i32, u32 or f32 inputs and a compatible output", id);
 					for (const auto pin : {left, right})
 					{
 						if (!fn.links.contains(pin.id))
@@ -588,6 +602,15 @@ namespace bitforge::scripting
 						case Binary::Equal: folded = a == b; break;
 						case Binary::Less: folded = a < b; break;
 						default: valid = FloatArithmetic(step.binary, *left, *right, folded); break;
+						}
+					}
+					else if (type == ValueType::U32)
+					{
+						switch (step.binary)
+						{
+						case Binary::Equal: folded = *left == *right; break;
+						case Binary::Less: folded = DecodeU32(*left) < DecodeU32(*right); break;
+						default: valid = UnsignedArithmetic(step.binary, *left, *right, folded); break;
 						}
 					}
 					else

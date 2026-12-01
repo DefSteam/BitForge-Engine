@@ -831,6 +831,48 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckUnsignedDebug(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		const auto values = Read(samples / "Unsigned" / "Values.bf");
+		const auto counter = Read(samples / "Unsigned" / "Counter.bf");
+		const Source* input[]{&values, &counter};
+		DebugSession session(toolchain, {});
+		Require(session.ManualCompile(input), "compile unsigned Debug fixture");
+		constexpr FunctionId call{700, 840};
+		const std::array arguments{EncodeU32(4294967294u), EncodeU32(1)};
+		const auto check = [&](TargetKind backend) {
+			const auto result = session.RunLifecycle(call, arguments, {});
+			Require(session.Target(call) == backend && result.fault == Fault::None &&
+				DecodeU32(result.value) == 4294967295u, "Debug dispatch preserves unsigned payloads");
+		};
+		check(TargetKind::Bytecode);
+		WaitForPatch(session);
+		check(TargetKind::Native);
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Unsigned actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create unsigned actor");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = 900;
+		attachment.update = 901;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "initialize the compiled unsigned property");
+		const auto condition = ParseBreakpointCondition("local0:u32=0");
+		Require(condition && condition->type == ValueType::U32, "parse an unsigned breakpoint condition");
+		session.SetBreakpoint({900, 901}, 907, true, condition);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "arm an unsigned condition on the update");
+		Require(session.UpdateWorld(world, 0, DebugResume::StepNode) && session.Paused(), "step through unsigned member read");
+		const auto watch = session.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 0}});
+		Require(watch && watch->type == ValueType::U32 && DecodeU32(watch->value) == 4294967295u,
+			"watch reads the full unsigned value");
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "complete unsigned member update");
+		uint64_t persisted = 0;
+		Require(attachment.ReadVariable(950, ActorScriptComponent::VariableType::U32, persisted) &&
+			persisted == 4294967295u, "unsigned member access preserves all 32 bits");
+	}
+
 	void CheckScalarConversions(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -839,34 +881,44 @@ namespace
 		const auto bits = [](auto value) { return std::bit_cast<uint32_t>(value); };
 		struct Conversion
 		{
-			Type source;
+			Type source, destination;
 			uint32_t input;
 			uint32_t expected;
 			bool accepted;
 		};
 		const Conversion cases[]{
-			{Type::I32, bits(int32_t(-16777216)), bits(-16777216.0f), true},
-			{Type::I32, bits(std::numeric_limits<int32_t>::min()), bits(-2147483648.0f), true},
-			{Type::I32, bits(int32_t(16777217)), 0, false},
-			{Type::I32, bits(std::numeric_limits<int32_t>::max()), 0, false},
-			{Type::F32, bits(2147483520.0f), bits(int32_t(2147483520)), true},
-			{Type::F32, bits(-2147483648.0f), bits(std::numeric_limits<int32_t>::min()), true},
-			{Type::F32, bits(0.0f), 0, true},
-			{Type::F32, bits(-0.0f), 0, false},
-			{Type::F32, bits(0.5f), 0, false},
-			{Type::F32, bits(2147483648.0f), 0, false},
-			{Type::F32, bits(-2147483904.0f), 0, false},
-			{Type::F32, bits(std::numeric_limits<float>::infinity()), 0, false},
-			{Type::F32, bits(std::numeric_limits<float>::quiet_NaN()), 0, false},
+			{Type::I32, Type::F32, bits(int32_t(-16777216)), bits(-16777216.0f), true},
+			{Type::I32, Type::F32, bits(std::numeric_limits<int32_t>::min()), bits(-2147483648.0f), true},
+			{Type::I32, Type::F32, bits(int32_t(16777217)), 0, false},
+			{Type::I32, Type::F32, bits(std::numeric_limits<int32_t>::max()), 0, false},
+			{Type::F32, Type::I32, bits(2147483520.0f), bits(int32_t(2147483520)), true},
+			{Type::F32, Type::I32, bits(-2147483648.0f), bits(std::numeric_limits<int32_t>::min()), true},
+			{Type::F32, Type::I32, bits(0.0f), 0, true},
+			{Type::F32, Type::I32, bits(-0.0f), 0, false},
+			{Type::F32, Type::I32, bits(0.5f), 0, false},
+			{Type::F32, Type::I32, bits(2147483648.0f), 0, false},
+			{Type::F32, Type::I32, bits(-2147483904.0f), 0, false},
+			{Type::F32, Type::I32, bits(std::numeric_limits<float>::infinity()), 0, false},
+			{Type::F32, Type::I32, bits(std::numeric_limits<float>::quiet_NaN()), 0, false},
+			{Type::I32, Type::U32, bits(int32_t(2147483647)), 2147483647u, true},
+			{Type::I32, Type::U32, bits(int32_t(-1)), 0, false},
+			{Type::U32, Type::I32, 2147483647u, bits(int32_t(2147483647)), true},
+			{Type::U32, Type::I32, 2147483648u, 0, false},
+			{Type::U32, Type::F32, 2147483648u, bits(2147483648.0f), true},
+			{Type::U32, Type::F32, 4294967295u, 0, false},
+			{Type::F32, Type::U32, bits(4294967040.0f), 4294967040u, true},
+			{Type::F32, Type::U32, bits(4294967296.0f), 0, false},
+			{Type::F32, Type::U32, bits(-0.0f), 0, false},
 		};
 		for (const auto& example : cases)
 		{
-			const bool from_integer = example.source == Type::I32;
-			const auto safe = from_integer ? bits(int32_t(-5)) : bits(-5.0f);
-			const auto destination = from_integer ? Type::F32 : Type::I32;
+			const auto name = [](Type type) {
+				return type == Type::I32 ? "i32" : type == Type::U32 ? "u32" : "f32";
+			};
+			const auto safe = example.source == Type::F32 ? bits(5.0f) : 5u;
 			auto source = Read(samples / "Actor" / "Boost.bf");
 			source.members.emplace(member, Member{MemberKind::Variable, "value",
-				from_integer ? "i32" : "f32", "0", {}});
+				name(example.source), "0", {}});
 			const Source* input[]{&source};
 			DebugSession session(toolchain, bindings, DebugMode::Interpreted);
 			Require(session.ManualCompile(input), "compile scalar conversion fixture");
@@ -883,14 +935,14 @@ namespace
 			}
 			ScriptWorld world(scene, registry);
 			Require(world.Start(session.Lifecycle()), "start scalar conversion fixture");
-			source.members.at(member).type = from_integer ? "f32" : "i32";
+			source.members.at(member).type = name(example.destination);
 			source.members.at(member).default_value = "42";
 			const bool accepted = session.ManualCompile(input, &world);
 			Require(accepted == example.accepted, "scalar conversion decision differs");
 			uint64_t payload = 0;
 			if (accepted)
 			{
-				Require(scene.actor_scripts[1].ReadVariable(member, destination, payload) && payload == example.expected,
+				Require(scene.actor_scripts[1].ReadVariable(member, example.destination, payload) && payload == example.expected,
 					"conversion preserves the numeric value instead of using the new default");
 			}
 			else
@@ -1115,6 +1167,7 @@ int main(int argc, char** argv)
 		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
+		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckScalarConversions(samples, toolchain, registry, bindings);
 		CheckNativeOnlyMigration(samples, toolchain, registry, bindings);
 		CheckInFlight(samples, toolchain, bindings);

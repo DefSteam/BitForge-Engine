@@ -333,6 +333,68 @@ namespace
 			"version-one actor script components load without instance variables");
 	}
 
+	void CheckUnsigned(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "Unsigned" / "Values.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile unsigned graph source");
+		std::ostringstream output;
+		WriteIR(output, ir);
+		Require(output.view().find("const u32 4294967295") != std::string_view::npos, "IR keeps unsigned constants readable");
+		auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify unsigned bytecode");
+		const auto compare = [](RunResult vm, RunResult native) {
+			Require(vm.fault == native.fault && vm.value == native.value && vm.location == native.location,
+				"unsigned VM and native results differ");
+		};
+		using Number = std::uint32_t;
+		const Number maximum = std::numeric_limits<Number>::max();
+		const auto binary = [&](Id graph, auto native, Number a, Number b, Fault fault, Number expected = 0)
+		{
+			const std::array args{EncodeU32(a), EncodeU32(b)};
+			const auto vm = Execute(*verified, {700, graph}, args);
+			compare(vm, native({}, a, b, 0, 0));
+			Require(vm.fault == fault && (fault != Fault::None || DecodeU32(vm.value) == expected), "unsigned result");
+		};
+		binary(701, generated::graph_700_701, maximum - 1, 1, Fault::None, maximum);
+		binary(701, generated::graph_700_701, maximum, 1, Fault::Arithmetic);
+		binary(720, generated::graph_700_720, 0, 1, Fault::Arithmetic);
+		binary(720, generated::graph_700_720, maximum, 1, Fault::None, maximum - 1);
+		binary(740, generated::graph_700_740, maximum, maximum, Fault::Arithmetic);
+		binary(740, generated::graph_700_740, 65535, 65535, Fault::None, 4294836225u);
+		binary(760, generated::graph_700_760, maximum, 0, Fault::Arithmetic);
+		binary(760, generated::graph_700_760, maximum, 2, Fault::None, maximum / 2);
+		binary(780, generated::graph_700_780, 0x7fffffffu, 0x80000000u, Fault::None, 1);
+		binary(780, generated::graph_700_780, maximum, 0, Fault::None, 0);
+		binary(800, generated::graph_700_800, maximum, maximum, Fault::None, 1);
+		binary(840, generated::graph_700_840, maximum - 2, 2, Fault::None, maximum);
+		binary(840, generated::graph_700_840, maximum, 1, Fault::Arithmetic);
+		compare(Execute(*verified, {700, 820}), generated::graph_700_820({}));
+
+		std::mt19937 random(0x553332);
+		for (int i = 0; i < 100; ++i)
+		{
+			const auto a = Number(random()), b = Number(random());
+			const std::array args{EncodeU32(a), EncodeU32(b)};
+			compare(Execute(*verified, {700, 701}, args), generated::graph_700_701({}, a, b));
+			compare(Execute(*verified, {700, 720}, args), generated::graph_700_720({}, a, b));
+			compare(Execute(*verified, {700, 740}, args), generated::graph_700_740({}, a, b));
+			compare(Execute(*verified, {700, 760}, args), generated::graph_700_760({}, a, b));
+		}
+		for (auto& op : encoded.at({700, 701}).code)
+			if (op.opcode == Opcode::U32Add)
+				op.opcode = Opcode::I32Add;
+		Require(!VerifiedBytecode::Verify(std::move(encoded), {}, error), "verifier rejects using signed opcodes for unsigned registers");
+		for (const char* invalid : {"-1", "4294967296", "1.0"})
+		{
+			source.graphs.at(820).nodes.at(825).pins.at(826).default_value = invalid;
+			Require(!Compile(inputs, {}, ir, error) && error.location.pin == 826, "reject out-of-domain u32 literals");
+		}
+	}
+
 	void CheckEngineBinding(const std::filesystem::path& samples)
 	{
 		using namespace wi::gameplay;
@@ -450,6 +512,7 @@ int main(int argc, char** argv)
 		CheckExecution(samples);
 		CheckResumableExecution(samples);
 		CheckFloatingPoint(samples);
+		CheckUnsigned(samples);
 		CheckLegacyScriptInstanceFormat();
 		CheckEngineBinding(samples);
 	}

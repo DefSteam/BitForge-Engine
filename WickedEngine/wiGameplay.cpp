@@ -13,7 +13,7 @@ namespace wi::gameplay
 	{
 		bool ValidScriptVariableValue(ActorScriptComponent::VariableType type, uint64_t value)
 		{
-			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::F32))
+			if (static_cast<uint8_t>(type) > static_cast<uint8_t>(ActorScriptComponent::VariableType::U32))
 				return false;
 			if (type == ActorScriptComponent::VariableType::Bool)
 				return value <= 1;
@@ -50,7 +50,7 @@ namespace wi::gameplay
 
 	bool ActorScriptComponent::ReadVariable(uint64_t id, VariableType type, uint64_t& value) const
 	{
-		if (id == 0 || static_cast<uint8_t>(type) > static_cast<uint8_t>(VariableType::F32))
+		if (id == 0 || static_cast<uint8_t>(type) > static_cast<uint8_t>(VariableType::U32))
 			return false;
 		const auto it = std::lower_bound(variables.begin(), variables.end(), id,
 			[](const Variable& variable, uint64_t key) { return variable.id < key; });
