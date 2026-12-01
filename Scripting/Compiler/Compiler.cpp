@@ -73,21 +73,21 @@ namespace bitforge::scripting
 		return true;
 	}
 
+	std::string_view ScalarTypeName(ValueType type)
+	{
+		switch (type)
+		{
+		case ValueType::I32: return "i32";
+		case ValueType::U32: return "u32";
+		case ValueType::Bool: return "bool";
+		case ValueType::Void: return "void";
+		case ValueType::F32: return "f32";
+		}
+		return "?";
+	}
+
 	namespace
 	{
-		std::string_view TypeName(ValueType type)
-		{
-			switch (type)
-			{
-			case ValueType::I32: return "i32";
-			case ValueType::U32: return "u32";
-			case ValueType::Bool: return "bool";
-			case ValueType::Void: return "void";
-			case ValueType::F32: return "f32";
-			}
-			return "?";
-		}
-
 		std::string_view BinaryName(Binary op)
 		{
 			switch (op)
@@ -175,6 +175,7 @@ namespace bitforge::scripting
 			explicit Compiler(const BindingSignatures& bindings, CompileError& error)
 				: bindings(bindings), error(error) {}
 			bool Build(std::span<const Source* const> assets, ProgramIR& output);
+			bool Describe(const Source& asset, Id graph, Signature& signature);
 
 		private:
 			bool Fail(std::string message, Id node = 0, Id pin = 0)
@@ -352,7 +353,7 @@ namespace bitforge::scripting
 				{
 					auto pin = ports.Take(PinKind::DataIn, name);
 					if ((!pin.pin && !fallback) || (pin.pin && pin.type != type))
-						return Fail("expected " + std::string(TypeName(type)) + " input " + std::string(name), id, pin.id);
+						return Fail("expected " + std::string(ScalarTypeName(type)) + " input " + std::string(name), id, pin.id);
 					if (fallback && (!pin.pin || (!fn.links.contains(pin.id) && pin.pin->default_value.empty())))
 					{
 						pin.type = type;
@@ -759,6 +760,20 @@ namespace bitforge::scripting
 			return reachable_return || Fail("no reachable return");
 		}
 
+		bool Compiler::Describe(const Source& asset, Id graph, Signature& signature)
+		{
+			current = {asset.id, graph};
+			const auto found = asset.graphs.find(graph);
+			if (found == asset.graphs.end() || found->second.kind != GraphKind::Function)
+				return Fail("select a function graph");
+			Function function;
+			function.graph = &found->second;
+			if (!Index(function))
+				return false;
+			signature = std::move(function.signature);
+			return true;
+		}
+
 		bool Compiler::Build(std::span<const Source* const> assets, ProgramIR& output)
 		{
 			std::set<Id> asset_ids;
@@ -828,6 +843,13 @@ namespace bitforge::scripting
 		return Compiler(bindings, error).Build(assets, output);
 	}
 
+	bool DescribeFunction(const Source& asset, Id graph, Signature& signature, CompileError& error)
+	{
+		const BindingSignatures bindings;
+		error = {};
+		return Compiler(bindings, error).Describe(asset, graph, signature);
+	}
+
 	void WriteIR(std::ostream& output, const ProgramIR& program)
 	{
 		for (const auto& [asset, variables] : program.class_variables)
@@ -835,7 +857,7 @@ namespace bitforge::scripting
 			output << "class " << asset << '\n';
 			for (const auto& variable : variables)
 			{
-				output << "  variable " << variable.member << ' ' << TypeName(variable.type) << " = ";
+				output << "  variable " << variable.member << ' ' << ScalarTypeName(variable.type) << " = ";
 				WriteValue(output, variable.type, variable.initial);
 				output << '\n';
 			}
@@ -844,11 +866,11 @@ namespace bitforge::scripting
 		{
 			output << (fn.kind == GraphKind::Event ? "event " : "function ") << id.asset << '/' << id.graph << '(';
 			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
-				output << (i == 0 ? "" : ", ") << TypeName(fn.signature.parameters[i]);
-			output << ") -> " << TypeName(fn.signature.result) << '\n';
+				output << (i == 0 ? "" : ", ") << ScalarTypeName(fn.signature.parameters[i]);
+			output << ") -> " << ScalarTypeName(fn.signature.result) << '\n';
 			for (std::size_t i = 0; i < fn.locals.size(); ++i)
 			{
-				output << "  local " << i << ' ' << TypeName(fn.locals[i].type) << " = ";
+				output << "  local " << i << ' ' << ScalarTypeName(fn.locals[i].type) << " = ";
 				WriteValue(output, fn.locals[i].type, fn.locals[i].initial);
 				output << '\n';
 			}
@@ -862,7 +884,7 @@ namespace bitforge::scripting
 					switch (step.kind)
 					{
 					case Instruction::Kind::Constant:
-						output << '%' << step.destination << " = const " << TypeName(fn.registers[step.destination]) << ' ';
+						output << '%' << step.destination << " = const " << ScalarTypeName(fn.registers[step.destination]) << ' ';
 						WriteValue(output, fn.registers[step.destination], step.constant);
 						break;
 					case Instruction::Kind::LoadLocal:
@@ -875,8 +897,8 @@ namespace bitforge::scripting
 						output << '%' << step.destination << " = " << BinaryName(step.binary) << " %" << step.a << " %" << step.b;
 						break;
 					case Instruction::Kind::Convert:
-						output << '%' << step.destination << " = convert " << TypeName(fn.registers[step.a]) << " %"
-							<< step.a << " to " << TypeName(fn.registers[step.destination]);
+						output << '%' << step.destination << " = convert " << ScalarTypeName(fn.registers[step.a]) << " %"
+							<< step.a << " to " << ScalarTypeName(fn.registers[step.destination]);
 						break;
 					case Instruction::Kind::Call:
 					case Instruction::Kind::Native:

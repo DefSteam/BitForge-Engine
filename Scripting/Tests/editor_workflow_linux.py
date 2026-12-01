@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "parameter-default"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "parameter-default", "function-authoring"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "parameter-default")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "parameter-default", "function-authoring")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -207,6 +207,12 @@ elif args.mode == "unsigned":
     fixture = samples / "Unsigned" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
+elif args.mode == "function-authoring":
+    fixture = samples / "Source" / "Answer.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
+    entry = work / "Authoring.bfproj"
+    entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
 elif args.mode == "search":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -228,6 +234,8 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
+if args.mode == "function-authoring":
+    graph.write_text(graph.read_text().replace('"i32" "42"', '"u32" "42"'))
 if args.mode == "batch-defaults":
     original = fixture.read_text()
     extra_graph = re.sub(r"\b(10[1-6])\b", lambda match: str(int(match[0]) + 100),
@@ -239,7 +247,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","parameter-default"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","parameter-default","function-authoring"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -496,6 +504,38 @@ with log.open("w") as output:
             edited = graph.read_text()
             assert 'pin 106 data-in "value" "i32" "7"' in edited
             assert 'pin 206 data-in "value" "i32" "9"' in edited
+        elif args.mode=="function-authoring":
+            click(1130,225)
+            see("Add a parameter with")
+            click(136,69)
+            keyboard("a",True)
+            type_text("seed:u32=22")
+            click(369,69)
+            see("Parameter added")
+            click(610,69)
+            keyboard("Down")
+            keyboard("Return")
+            click(1073,69)
+            see("Call added")
+            click(1218,69)
+            capture("authored-call.png")
+            for number, (start, finish) in enumerate((
+                ((245,152),(269,152)), ((245,152),(508,150)), ((714,150),(269,152)),
+                ((245,172),(508,170)), ((938,150),(269,172)),
+            ), 1):
+                drag(start,finish)
+                wait_for(lambda: text().count("Wire updated") >= number)
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            assert 'data-out "seed" "u32" ""\n      meta "default" "22"' in saved
+            assert 'meta "asset" "1300"\n    meta "graph" "1301"' in saved
+            assert 'data-in "arg2" "u32" ""' in saved
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"100","101","34","22"],check=True)
+            capture("wired-call.png")
         elif args.mode=="parameter-default":
             click(236,173)
             click(1100,369)

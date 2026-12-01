@@ -299,7 +299,7 @@ endif()
 
 add_library(BitForgeGraphDocument STATIC EXCLUDE_FROM_ALL GraphEditor/GraphDocument.cpp)
 target_include_directories(BitForgeGraphDocument PUBLIC GraphEditor)
-target_link_libraries(BitForgeGraphDocument PUBLIC BitForgeScriptSource)
+target_link_libraries(BitForgeGraphDocument PUBLIC BitForgeScriptSource PRIVATE BitForgeScriptCompiler)
 bitforge_enable_exceptions(BitForgeGraphDocument)
 
 if(WICKED_TESTS)

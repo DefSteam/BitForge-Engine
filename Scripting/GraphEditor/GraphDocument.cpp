@@ -1,10 +1,13 @@
 #include "GraphDocument.h"
+#include "Compiler.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <charconv>
 #include <fstream>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <utility>
 
@@ -295,6 +298,105 @@ namespace bitforge::scripting
 		for (const auto& [id, name] : names)
 			revision.logic.graphs.at(id).name = name;
 		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	std::optional<GraphPinAddress> GraphDocument::AddParameter(Id graph, std::string name, std::string type,
+		std::string default_value, Diagnostic& diagnostic)
+	{
+		const auto fail = [&](std::string message) -> std::optional<GraphPinAddress> {
+			Fail(diagnostic, std::move(message));
+			return std::nullopt;
+		};
+		const auto scalar_type = ParseScalarType(type);
+		Scalar parsed;
+		if (name.empty() || !scalar_type || (!default_value.empty() &&
+			!ParseScalarLiteral(*scalar_type, default_value, parsed)))
+			return fail("Choose a name, a scalar type and a valid optional default.");
+		auto revision = Current();
+		const auto function = revision.logic.graphs.find(graph);
+		if (function == revision.logic.graphs.end() || function->second.kind != GraphKind::Function)
+			return fail("Select a function graph to add a parameter.");
+		auto& nodes = function->second.nodes;
+		const auto entry = std::ranges::find_if(nodes, [](const auto& item) { return item.second.operation == "entry"; });
+		if (entry == nodes.end() || std::ranges::any_of(std::ranges::subrange(std::next(entry), nodes.end()),
+			[](const auto& item) { return item.second.operation == "entry"; }))
+			return fail("Add exactly one entry node before adding parameters.");
+
+		std::set<std::size_t> indices;
+		for (const auto& [id, pin] : entry->second.pins)
+		{
+			if (pin.kind != PinKind::DataOut)
+				continue;
+			if (pin.name == name)
+				return fail("A parameter already uses that name.");
+			if (default_value.empty() && pin.metadata.contains(ParameterDefaultKey))
+				return fail("Add a default after parameters that already have defaults.");
+			const auto index = pin.metadata.find("index");
+			if (index == pin.metadata.end())
+				return fail("Existing parameters need contiguous indices.");
+			std::size_t value;
+			const auto end = index->second.data() + index->second.size();
+			const auto read = std::from_chars(index->second.data(), end, value);
+			if (read.ec != std::errc{} || read.ptr != end || !indices.insert(value).second)
+				return fail("Existing parameters need unique contiguous indices.");
+		}
+		if (!indices.empty() && *indices.rbegin() != indices.size() - 1)
+			return fail("Existing parameters need contiguous indices.");
+		const Id pin_id = NewId();
+		Pin pin{PinKind::DataOut, std::move(name), std::move(type), {}, {{"index", std::to_string(indices.size())}}};
+		if (!default_value.empty())
+			pin.metadata.emplace(ParameterDefaultKey, std::move(default_value));
+		entry->second.pins.emplace(pin_id, std::move(pin));
+		const GraphPinAddress address{graph, entry->first, pin_id};
+		if (!GraphEdit(std::move(revision), diagnostic))
+			return std::nullopt;
+		return address;
+	}
+
+	std::optional<Id> GraphDocument::AddCall(Id graph, const Source& asset, Id function,
+		NodePosition location, NodePosition result_position, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto parent = revision.logic.graphs.find(graph);
+		if (parent == revision.logic.graphs.end())
+		{
+			Fail(diagnostic, "Select a graph to place the call.");
+			return std::nullopt;
+		}
+		Signature signature;
+		CompileError error;
+		const bool local = asset.id == revision.logic.id;
+		if (!DescribeFunction(local ? revision.logic : asset, function, signature, error))
+		{
+			Fail(diagnostic, "Call target: " + error.message);
+			return std::nullopt;
+		}
+		const Id call_id = NewId();
+		Node call{"call", {}, {{"graph", std::to_string(function)}}};
+		if (!local)
+			call.metadata.emplace("asset", std::to_string(asset.id));
+		call.pins.emplace(NewId(), Pin{PinKind::ExecIn, "in", {}, {}, {}});
+		call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "then", {}, {}, {}});
+		for (std::size_t index = 0; index < signature.parameters.size(); ++index)
+			call.pins.emplace(NewId(), Pin{PinKind::DataIn, "arg" + std::to_string(index),
+				std::string(ScalarTypeName(signature.parameters[index])), {}, {}});
+		if (signature.result != ValueType::Void)
+		{
+			const Id result_id = NewId();
+			const std::string type(ScalarTypeName(signature.result));
+			Node result{"local", {}, {}};
+			result.pins.emplace(NewId(), Pin{PinKind::DataIn, "initial", type,
+				signature.result == ValueType::Bool ? "false" : "0", {}});
+			result.pins.emplace(NewId(), Pin{PinKind::DataOut, "value", type, {}, {}});
+			call.metadata.emplace("result", std::to_string(result_id));
+			parent->second.nodes.emplace(result_id, std::move(result));
+			revision.layout.nodes[graph][result_id] = result_position;
+		}
+		parent->second.nodes.emplace(call_id, std::move(call));
+		revision.layout.nodes[graph][call_id] = location;
+		if (!GraphEdit(std::move(revision), diagnostic))
+			return std::nullopt;
+		return call_id;
 	}
 
 	bool GraphDocument::AddNode(Id graph, Id id, Node node, NodePosition location, Diagnostic& diagnostic)

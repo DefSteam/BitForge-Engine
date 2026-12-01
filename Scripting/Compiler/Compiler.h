@@ -14,6 +14,7 @@ namespace bitforge::scripting
 	// Shared scalar syntax for authored values and Debug conditions.
 	std::optional<ValueType> ParseScalarType(std::string_view name);
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value);
+	std::string_view ScalarTypeName(ValueType type);
 
 	struct CompileError
 	{
@@ -102,5 +103,7 @@ namespace bitforge::scripting
 	// therefore checks referenced pins and types independently of the reader.
 	bool Compile(std::span<const Source* const> assets, const BindingSignatures& bindings,
 		ProgramIR& output, CompileError& error);
+	// Read a function's typed interface without resolving its body or calls.
+	bool DescribeFunction(const Source& asset, Id graph, Signature& signature, CompileError& error);
 	void WriteIR(std::ostream& output, const ProgramIR& program);
 }

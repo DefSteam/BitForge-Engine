@@ -160,6 +160,62 @@ namespace
 			!reopened->Current().logic.graphs.at(540).nodes.at(541).pins.at(543).metadata.contains(ParameterDefaultKey),
 			"clearing a parameter default resets it to required");
 	}
+
+	void CheckFunctionAuthoring(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto sample = GraphDocument::Open(path, diagnostic);
+		auto library = GraphDocument::Open(path.parent_path().parent_path() / "ControlFlow" / "Defaults.bf", diagnostic);
+		Require(sample && library, "open function authoring samples");
+		auto source = sample->Current().logic;
+		source.graphs.at(101).nodes.at(104).pins.at(106).type = "u32";
+		auto draft = GraphDocument::Create(std::move(source), diagnostic);
+		Require(draft.has_value(), "create the caller document");
+		auto& document = *draft;
+		const auto parameter = document.AddParameter(101, "seed", "u32", "30", diagnostic);
+		Require(parameter && parameter->node == 102, "append a typed parameter on entry");
+		const auto before_call = document.Snapshot();
+		Require(!document.AddParameter(101, "other", "bool", "", diagnostic) &&
+			!document.AddParameter(101, "seed", "u32", "1", diagnostic) &&
+			!document.AddParameter(101, "bad", "u32", "-1", diagnostic) &&
+			document.Snapshot() == before_call, "parameter validation rejects edits atomically");
+		const auto& callee_asset = library->Current().logic;
+		Require(!document.AddCall(101, callee_asset, 1, {}, {}, diagnostic) &&
+			document.Snapshot() == before_call, "invalid target leaves document untouched");
+		const auto call = document.AddCall(101, callee_asset, 1301, {100, 200}, {300, 400}, diagnostic);
+		Require(call.has_value(), "create a call and result local");
+		const auto authored = document.Snapshot();
+		const auto& nodes = authored->logic.graphs.at(101).nodes;
+		const auto result = ReadNodeReference(nodes.at(*call), "result");
+		Require(result && nodes.at(result).operation == "local" && authored->layout.nodes.at(101).contains(result),
+			"call owns a reference to a placed, typed result local");
+		Require(document.Undo() && document.Snapshot() == before_call && document.Redo() &&
+			document.Snapshot() == authored, "call and result local are one transaction");
+		const auto find_pin = [](const Node& node, std::string_view name) {
+			for (const auto& [id, pin] : node.pins)
+				if (pin.name == name)
+					return id;
+			return Id{};
+		};
+		Require(document.Disconnect(101, {103, 105}, diagnostic) &&
+			document.Connect(101, 103, find_pin(nodes.at(*call), "in"), diagnostic) &&
+			document.Connect(101, find_pin(nodes.at(*call), "then"), 105, diagnostic) &&
+			document.Connect(101, parameter->pin, find_pin(nodes.at(*call), "arg0"), diagnostic) &&
+			document.Connect(101, find_pin(nodes.at(result), "value"), 106, diagnostic),
+			"wire the authored call, required argument and returned local");
+		TemporaryProject saved;
+		const auto file = saved.path / "Caller.bf";
+		Require(document.Save(file, diagnostic), "save function authoring edits");
+		const auto reopened = GraphDocument::Open(file, diagnostic);
+		Require(reopened && FindGraphReferences(reopened->Current().logic, {GraphSymbolKind::Graph, 1300, 1301}).size() == 1,
+			"the authored call keeps its cross-asset identity after reopening");
+		const Source* inputs[]{&reopened->Current().logic, &callee_asset};
+		ProgramIR program;
+		CompileError error;
+		Require(Compile(inputs, {}, program, error) &&
+			program.functions.at({100, 101}).signature == Signature{{ValueType::U32}, ValueType::U32},
+			"authored graph uses the new signature and callee");
+	}
 }
 
 int main(int argc, char** argv)
@@ -170,6 +226,7 @@ int main(int argc, char** argv)
 		CheckMergeTransaction(argv[1]);
 		CheckRenameTransaction(argv[1]);
 		CheckDefaultBatch(argv[1]);
+		CheckFunctionAuthoring(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");

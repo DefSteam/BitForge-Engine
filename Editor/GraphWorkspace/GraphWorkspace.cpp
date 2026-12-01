@@ -193,11 +193,16 @@ namespace bitforge::editor
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
-			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults };
+			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
+			ToggleFunctions, CloseFunctions, AddParameter, AddCall };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, numeric_type_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
+		veyra::WidgetHandle parameter_spec, call_target_list;
+		std::array<veyra::WidgetHandle, 5> function_controls;
+		std::vector<FunctionId> call_targets;
+		bool functions_open = false;
 		std::vector<GraphHit> search_hits;
 		bool search_open = false;
 		veyra::WidgetHandle diff_list;
@@ -433,12 +438,20 @@ namespace bitforge::editor
 				row_button("Cancel",Action::CancelDefaults)};
 			for (const auto control : default_batch_controls)
 				(void)ui.set_visible(control,false);
+			parameter_spec = ui.create_editable_text(controls,"value:i32").value();
+			call_target_list = ui.create_dropdown(controls,{"Call target"}).value();
+			function_controls = {parameter_spec,row_button("Add parameter",Action::AddParameter),call_target_list,
+				row_button("Add call",Action::AddCall),row_button("Close",Action::CloseFunctions)};
+			for (const auto control : function_controls)
+				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
 				10,99,rail-20,29,true);
 			Button("Add event",Action::AddGraph,10,134,112,true);
 			Button("Add function",Action::AddFunction,128,134,116,true);
+			Place(ui.create_button(controls,"Parameters and calls",[this] { action = Action::ToggleFunctions; }),
+				10,165,rail-20,20,true);
 			std::vector<std::string> node_names(palette.begin(),palette.end());
 			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
 			numeric_type_list = Place(ui.create_dropdown(controls,
@@ -564,11 +577,12 @@ namespace bitforge::editor
 		}
 
 		bool ParseVariableSpec(std::string_view text, std::string& name, std::string& type,
-			std::string& default_value) const
+			std::string& default_value, bool optional_default = false) const
 		{
 			const auto colon = text.find(':');
 			const auto equals = colon == std::string_view::npos ? std::string_view::npos : text.find('=',colon+1);
-			if (colon == 0 || equals == std::string_view::npos || equals == colon+1)
+			if (colon == 0 || colon == std::string_view::npos ||
+				(!optional_default && equals == std::string_view::npos) || equals == colon+1)
 				return false;
 			for (std::size_t i = 0; i < colon; ++i)
 			{
@@ -577,8 +591,9 @@ namespace bitforge::editor
 					return false;
 			}
 			name.assign(text.substr(0,colon));
-			type.assign(text.substr(colon+1,equals-colon-1));
-			default_value.assign(text.substr(equals+1));
+			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
+			type.assign(text.substr(colon+1,value_end-colon-1));
+			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
 			return ParseScalarType(type).has_value();
 		}
 
@@ -595,6 +610,127 @@ namespace bitforge::editor
 			SetSelection({});
 			SyncCanvas();
 			RefreshRename();
+			if (functions_open)
+				RefreshFunctionTargets();
+		}
+
+		void RefreshFunctionTargets()
+		{
+			const auto index = ui.selected_index(call_target_list);
+			const auto prior = index && index.value() < call_targets.size() ? call_targets[index.value()] : FunctionId{};
+			call_targets.clear();
+			std::vector<std::string> labels;
+			std::size_t selected_target = 0;
+			const auto append = [&](const Source& source) {
+				for (const auto& [id,candidate] : source.graphs)
+				{
+					if (candidate.kind != GraphKind::Function)
+						continue;
+					const FunctionId target{source.id,id};
+					if (target == prior)
+						selected_target = labels.size();
+					call_targets.push_back(target);
+					labels.push_back(source.name + " / " + candidate.name + " #" + std::to_string(id));
+				}
+			};
+			if (document)
+			{
+				append(document->Current().logic);
+				for (const auto& [id,asset] : project_assets.Assets())
+					if (id != document->Current().logic.id)
+						append(asset.source);
+			}
+			if (labels.empty())
+				labels.emplace_back("No callable function");
+			(void)ui.set_options(call_target_list,std::move(labels),selected_target);
+			(void)ui.set_enabled(function_controls[3],!call_targets.empty() && GraphSource());
+			(void)ui.set_enabled(function_controls[1],GraphSource() && GraphSource()->kind == GraphKind::Function);
+		}
+
+		void ShowFunctions(bool visible)
+		{
+			if (functions_open == visible)
+				return;
+			if (visible)
+			{
+				if (!GraphSource())
+				{
+					Status("Open a graph to add parameters or calls.");
+					return;
+				}
+				ShowSearch(false);
+				ShowDiff(false);
+				ShowMerge(false);
+				ShowRename(false);
+				ShowDefaultBatch(false);
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				CloseCondition();
+				ShowWatches(false);
+#endif
+			}
+			functions_open = visible;
+			layout_width = -1;
+			for (const auto control : function_controls)
+				(void)ui.set_visible(control,visible);
+			if (visible)
+			{
+				RefreshFunctionTargets();
+				Status("Add a parameter with name:type or name:type=default, or choose a call target.");
+			}
+		}
+
+		void AddFunctionParameter()
+		{
+			if (!document)
+				return;
+			const auto spec = ui.text(parameter_spec);
+			std::string name,type,default_value;
+			if (!spec || !ParseVariableSpec(spec.value(),name,type,default_value,true))
+			{
+				Status("Use name:type or name:type=default.");
+				return;
+			}
+			Diagnostic diagnostic;
+			const auto pin = document->AddParameter(graph,std::move(name),std::move(type),std::move(default_value),diagnostic);
+			if (!pin)
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			SetSelection({pin->node,pin->pin});
+			Status("Parameter added");
+		}
+
+		void AddFunctionCall()
+		{
+			const auto* current = GraphSource();
+			const auto index = ui.selected_index(call_target_list);
+			if (!current || !index || index.value() >= call_targets.size())
+				return;
+			const auto target = call_targets[index.value()];
+			const auto* project_asset = project_assets.Find(target.asset);
+			const auto* source = target.asset == document->Current().logic.id ? &document->Current().logic :
+				project_asset ? &project_asset->source : nullptr;
+			if (!source)
+			{
+				Status("The selected call target is unavailable.");
+				return;
+			}
+			const float x = 60 + float(current->nodes.size()%4)*224;
+			const float y = 150 + float(current->nodes.size()/4)*140;
+			const auto at = [&](float offset) {
+				const auto point = canvas.ToGraph({x+offset,y});
+				return NodePosition{std::llround(point.x*1024),std::llround(point.y*1024)};
+			};
+			Diagnostic diagnostic;
+			const auto call = document->AddCall(graph,*source,target.graph,at(0),at(224),diagnostic);
+			if (!call)
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			SetSelection({*call,0});
+			Status("Call added");
 		}
 
 		void CaptureRename()
@@ -643,6 +779,7 @@ namespace bitforge::editor
 					ShowSearch(false);
 					ShowDiff(false);
 					ShowMerge(false);
+					ShowFunctions(false);
 					ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 					CloseCondition();
@@ -764,6 +901,7 @@ namespace bitforge::editor
 					Status("Open a graph before staging defaults.");
 					return;
 				}
+				ShowFunctions(false);
 				ShowSearch(false);
 				ShowDiff(false);
 				ShowMerge(false);
@@ -964,6 +1102,7 @@ namespace bitforge::editor
 				ShowDiff(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowFunctions(false);
 				ShowDefaultBatch(false);
 			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
@@ -1086,6 +1225,7 @@ namespace bitforge::editor
 				ShowSearch(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowFunctions(false);
 				ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ShowWatches(false);
@@ -1180,6 +1320,7 @@ namespace bitforge::editor
 				ShowSearch(false);
 				ShowDiff(false);
 				ShowRename(false);
+				ShowFunctions(false);
 				ShowDefaultBatch(false);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				CloseCondition();
@@ -1795,6 +1936,7 @@ namespace bitforge::editor
 			ShowDiff(false);
 			ShowMerge(false);
 			ShowRename(false);
+			ShowFunctions(false);
 			ShowDefaultBatch(false);
 			ShowWatches(false);
 			editing_breakpoint = *key;
@@ -1930,6 +2072,7 @@ namespace bitforge::editor
 				ShowDiff(false);
 				ShowMerge(false);
 				ShowRename(false);
+				ShowFunctions(false);
 				ShowDefaultBatch(false);
 			}
 			watches_open = visible;
@@ -2509,6 +2652,10 @@ namespace bitforge::editor
 			case Action::RemoveDefaultDraft: SelectDefaultDraft(true); break;
 			case Action::ApplyDefaults: ApplyDefaultBatch(); break;
 			case Action::CancelDefaults: ShowDefaultBatch(false); break;
+			case Action::ToggleFunctions: ShowFunctions(!functions_open); break;
+			case Action::CloseFunctions: ShowFunctions(false); break;
+			case Action::AddParameter: AddFunctionParameter(); break;
+			case Action::AddCall: AddFunctionCall(); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -2745,6 +2892,8 @@ namespace bitforge::editor
 							ShowRename(false);
 						else if (default_batch_open)
 							ShowDefaultBatch(false);
+						else if (functions_open)
+							ShowFunctions(false);
 						else
 							action = Action::Close;
 					}
@@ -2781,7 +2930,7 @@ namespace bitforge::editor
 			const float panel = std::min(rail,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
-			bool show_extra_row = search_open || diff_open || rename_open || default_batch_open;
+			bool show_extra_row = search_open || diff_open || rename_open || default_batch_open || functions_open;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
@@ -2839,6 +2988,8 @@ namespace bitforge::editor
 				place_row(rename_controls,std::array{0.18f,0.56f,0.16f,0.10f});
 			if (default_batch_open)
 				place_row(default_batch_controls,std::array{0.53f,0.12f,0.10f,0.15f,0.10f});
+			if (functions_open)
+				place_row(function_controls,std::array{0.23f,0.13f,0.44f,0.12f,0.08f});
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});
