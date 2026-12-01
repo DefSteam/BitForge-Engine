@@ -98,6 +98,15 @@ namespace bitforge::scripting
 		return true;
 	}
 
+	bool CanConnectPinTypes(std::string_view from, std::string_view to)
+	{
+		if (from == to)
+			return true;
+		const auto source = ParseScalarType(from);
+		const auto destination = ParseScalarType(to);
+		return source && destination && CanWidenNumeric(*source, *destination);
+	}
+
 	std::string_view ScalarTypeName(ValueType type)
 	{
 		switch (type)
@@ -352,7 +361,7 @@ namespace bitforge::scripting
 					return Fail("invalid edge endpoints", to == fn.pins.end() ? 0 : to->second.node, edge.destination);
 				const auto& source = from->second;
 				const auto& destination = to->second;
-				if (source.type != destination.type)
+				if (source.type != destination.type && !CanWidenNumeric(source.type, destination.type))
 					return Fail("incompatible data edge types", destination.node, destination.id);
 				if (destination.type != ValueType::Void && fn.locals.contains(destination.node))
 					return Fail("a local initializer requires a literal", destination.node, destination.id);
@@ -595,6 +604,35 @@ namespace bitforge::scripting
 			using Kind = SemanticNode::Kind;
 			const auto edge = fn.links.find(input.id);
 			const auto origin = edge == fn.links.end() ? input : edge->second;
+			const auto emit = [&](Instruction step, Id cache)
+			{
+				if (output.registers.size() >= max_registers)
+					return Fail("register budget exceeded", step.source.node, step.source.pin);
+				value = static_cast<Slot>(output.registers.size());
+				step.destination = value;
+				output.registers.push_back(input.type);
+				if (cache)
+					reuse.emplace(cache, value);
+				block.instructions.push_back(std::move(step));
+				return true;
+			};
+			if (origin.type != input.type)
+			{
+				// Cache the widened result on the consumer pin. The producer's
+				// slot can also serve other consumers with different types.
+				if (const auto cached = reuse.find(input.id); cached != reuse.end())
+				{
+					value = cached->second;
+					return true;
+				}
+				auto source = input;
+				source.type = origin.type;
+				Instruction widen{};
+				widen.kind = Instruction::Kind::Widen;
+				widen.source = {current, input.node, input.id};
+				return Expression(fn, output, block, source, widen.a, reuse, active) &&
+					emit(std::move(widen), input.id);
+			}
 			if (const auto cached = reuse.find(origin.id); cached != reuse.end())
 			{
 				value = cached->second;
@@ -706,15 +744,7 @@ namespace bitforge::scripting
 					}
 				}
 			}
-			if (output.registers.size() >= max_registers)
-				return Fail("register budget exceeded", origin.node, origin.id);
-			value = static_cast<Slot>(output.registers.size());
-			step.destination = value;
-			output.registers.push_back(input.type);
-			if (origin.id)
-				reuse.emplace(origin.id, value);
-			block.instructions.push_back(std::move(step));
-			return true;
+			return emit(std::move(step), origin.id);
 		}
 
 		bool Compiler::Lower(const Function& fn, FunctionIR& output)
@@ -940,7 +970,10 @@ namespace bitforge::scripting
 						output << '%' << step.destination << " = " << BinaryName(step.binary) << " %" << step.a << " %" << step.b;
 						break;
 					case Instruction::Kind::Convert:
-						output << '%' << step.destination << " = convert " << ScalarTypeName(fn.registers[step.a]) << " %"
+					case Instruction::Kind::Widen:
+						output << '%' << step.destination << " = "
+							<< (step.kind == Instruction::Kind::Widen ? "widen " : "convert ")
+							<< ScalarTypeName(fn.registers[step.a]) << " %"
 							<< step.a << " to " << ScalarTypeName(fn.registers[step.destination]);
 						break;
 					case Instruction::Kind::Call:

@@ -453,6 +453,54 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 1707, "reject an out-of-range f64 literal");
 	}
 
+	void CheckWidening(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "WideInteger" / "Widen.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), "compile implicit widening graph");
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("widen f32 %0 to f64 @3105/3107") != std::string_view::npos,
+			"widening records the consumer pin");
+		auto encoded = Encode(ir);
+		const auto verified = VerifiedBytecode::Verify(encoded, {}, error);
+		Require(verified.has_value(), "verify typed widening bytecode");
+		const auto compare = [&](Id graph, Scalar input, RunResult native, Scalar expected) {
+			const auto vm = Execute(*verified, {3000, graph}, std::array{input});
+			Require(vm.fault == Fault::None && native.fault == Fault::None &&
+				vm.value == expected && native.value == expected, "implicit widening backend parity");
+		};
+		compare(3001, INT32_MIN, generated::graph_3000_3001({}, INT32_MIN), INT32_MIN);
+		compare(3021, INT32_MIN, generated::graph_3000_3021({}, INT32_MIN), EncodeF64(INT32_MIN));
+		const auto upper = EncodeU32(UINT32_MAX);
+		compare(3041, upper, generated::graph_3000_3041({}, UINT32_MAX), UINT32_MAX);
+		compare(3061, upper, generated::graph_3000_3061({}, UINT32_MAX), EncodeU64(UINT32_MAX));
+		compare(3081, upper, generated::graph_3000_3081({}, UINT32_MAX), EncodeF64(UINT32_MAX));
+		for (float value : {-0.0f, std::numeric_limits<float>::denorm_min(), std::numeric_limits<float>::infinity()})
+			compare(3101, EncodeF32(value), generated::graph_3000_3101({}, value), EncodeF64(value));
+		const auto nan = std::numeric_limits<float>::quiet_NaN();
+		const auto vm_nan = Execute(*verified, {3000, 3101}, std::array{EncodeF32(nan)});
+		const auto native_nan = generated::graph_3000_3101({}, nan);
+		Require(vm_nan.fault == Fault::None && native_nan.fault == Fault::None &&
+			std::isnan(DecodeF64(vm_nan.value)) && std::isnan(DecodeF64(native_nan.value)), "widen a NaN as a NaN");
+		const auto shared_vm = Execute(*verified, {3000, 3141});
+		const auto shared_native = generated::graph_3000_3141({});
+		Require(shared_vm.fault == Fault::None && shared_native.fault == Fault::None &&
+			shared_vm.value == UINT32_MAX && shared_native.value == UINT32_MAX,
+			"one producer widens separately for two argument types");
+
+		auto& bad = encoded.at({3000, 3081});
+		bad.signature.result = bad.registers.back() = ValueType::F32;
+		Require(!VerifiedBytecode::Verify(std::move(encoded), {}, error), "bytecode rejects implicit rounding");
+		source.graphs.at(3081).nodes.at(3085).pins.at(3087).type = "f32";
+		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 3087, "compiler rejects implicit rounding");
+		Require(!CanConnectPinTypes("i32", "u64") && !CanConnectPinTypes("u64", "f64") &&
+			!CanConnectPinTypes("f64", "f32") && !CanConnectPinTypes("bool", "i64"),
+			"editor rejects unsafe or nonnumeric implicit conversion");
+	}
+
 	void CheckWideIntegers(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "WideInteger" / "Values.bf");
@@ -758,6 +806,7 @@ int main(int argc, char** argv)
 		CheckUnsigned(samples);
 		CheckDouble(samples);
 		CheckWideIntegers(samples);
+		CheckWidening(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
 		CheckLegacyScriptInstanceFormat();

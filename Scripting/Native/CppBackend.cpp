@@ -131,6 +131,10 @@ namespace bitforge::scripting
 					FaultAt(output, "Arithmetic", step.source);
 				}
 				break;
+			case Kind::Widen:
+				output << "  r" << step.destination << " = static_cast<" << Typed(fn.registers[step.destination])
+					<< ">(r" << step.a << ");\n";
+				break;
 			case Kind::Convert:
 				output << "  { Scalar converted;\n    if (!ConvertNumeric(static_cast<ValueType>("
 					<< static_cast<unsigned>(fn.registers[step.a]) << "),static_cast<ValueType>("

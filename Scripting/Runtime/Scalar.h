@@ -54,6 +54,26 @@ namespace bitforge::scripting
 		return from != to && IsNumeric(from) && IsNumeric(to);
 	}
 
+	constexpr bool CanWidenNumeric(ValueType from, ValueType to) noexcept
+	{
+		switch (from)
+		{
+		case ValueType::I32: return to == ValueType::I64 || to == ValueType::F64;
+		case ValueType::U32: return to == ValueType::I64 || to == ValueType::U64 || to == ValueType::F64;
+		case ValueType::F32: return to == ValueType::F64;
+		default: return false;
+		}
+	}
+
+	// Callers validate the pair with CanWidenNumeric before evaluating.
+	constexpr Scalar WidenNumeric(ValueType from, ValueType to, Scalar value) noexcept
+	{
+		if (from == ValueType::F32)
+			return EncodeF64(DecodeF32(value));
+		const Scalar integer = from == ValueType::U32 ? Scalar(DecodeU32(value)) : value;
+		return to == ValueType::F64 ? EncodeF64(static_cast<double>(integer)) : integer;
+	}
+
 	enum class NumericConversion { Explicit, Exact };
 
 	namespace detail

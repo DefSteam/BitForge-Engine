@@ -240,8 +240,10 @@ namespace bitforge::scripting
 			case Opcode::U32Equal: case Opcode::U32Less:
 				return read(op.y, ValueType::U32) && read(op.z, ValueType::U32) && write(op.x, ValueType::Bool);
 			case Opcode::Convert:
+			case Opcode::Widen:
 				return op.y < fn.registers.size() && op.x < fn.registers.size() &&
-					CanConvertNumeric(fn.registers[op.y], fn.registers[op.x]) &&
+					(op.opcode == Opcode::Widen ? CanWidenNumeric(fn.registers[op.y], fn.registers[op.x]) :
+						CanConvertNumeric(fn.registers[op.y], fn.registers[op.x])) &&
 					read(op.y, fn.registers[op.y]) && write(op.x, fn.registers[op.x]);
 			case Opcode::Call:
 			{
@@ -302,6 +304,7 @@ namespace bitforge::scripting
 						op.opcode = EncodeBinary(step.binary, fn.registers[step.a]);
 						break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
+					case Instruction::Kind::Widen: op.opcode = Opcode::Widen; break;
 					case Instruction::Kind::Call:
 						op.opcode = Opcode::Call;
 						op.callee = step.callee;
@@ -543,6 +546,9 @@ namespace bitforge::scripting
 				case Opcode::U32Less: r[op.x] = DecodeU32(r[op.y]) < DecodeU32(r[op.z]); break;
 				case Opcode::Convert:
 					success = ConvertNumeric(frame.fn->registers[op.y], frame.fn->registers[op.x], r[op.y], r[op.x]);
+					break;
+				case Opcode::Widen:
+					r[op.x] = WidenNumeric(frame.fn->registers[op.y], frame.fn->registers[op.x], r[op.y]);
 					break;
 				case Opcode::Jump: frame.ip = op.x; break;
 				case Opcode::Branch: frame.ip = r[op.x] ? op.y : op.z; break;

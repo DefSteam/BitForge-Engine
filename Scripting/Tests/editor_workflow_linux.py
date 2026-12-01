@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -211,10 +211,11 @@ elif args.mode == "wide-integer":
     fixture = samples / "WideInteger" / "Counter.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode == "function-authoring":
+elif args.mode in ("function-authoring", "widening"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
-    shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
+    if args.mode == "function-authoring":
+        shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
 elif args.mode == "search":
@@ -238,8 +239,9 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
-if args.mode == "function-authoring":
-    graph.write_text(graph.read_text().replace('"i32" "42"', '"u32" "42"'))
+if args.mode in ("function-authoring", "widening"):
+    result_type = "u32" if args.mode == "function-authoring" else "i64"
+    graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "42"'))
 if args.mode == "batch-defaults":
     original = fixture.read_text()
     extra_graph = re.sub(r"\b(10[1-6])\b", lambda match: str(int(match[0]) + 100),
@@ -251,7 +253,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 log=work/"editor.log"
@@ -540,6 +542,28 @@ with log.open("w") as output:
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
             subprocess.run([str(cli),"test",str(entry),"100","101","34","22"],check=True)
             capture("wired-call.png")
+        elif args.mode == "widening":
+            click(1130,225)
+            see("Add a parameter with")
+            for index, parameter in enumerate(("seed:i32", "wide:u64"), 1):
+                click(136,69)
+                keyboard("a",True)
+                type_text(parameter)
+                click(369,69)
+                wait_for(lambda: text().count("Parameter added") >= index)
+            click(1218,69)
+            drag((245,192),(269,172))
+            see("Pins have incompatible types")
+            drag((245,172),(269,172))
+            see("Wire updated")
+            click(510,26)
+            see("Graph saved")
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"100","101","-2147483648",
+                            "-2147483648","18446744073709551615"],check=True)
+            capture("widening.png")
         elif args.mode=="parameter-default":
             click(236,173)
             click(1100,369)

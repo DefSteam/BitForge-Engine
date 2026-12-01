@@ -96,6 +96,12 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 2000/2461 returned -9223372036
     message(FATAL_ERROR "i64 minimum CLI result failed: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 3000 3141 4294967295
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 3000/3141 returned 4294967295")
+    message(FATAL_ERROR "wide call argument validation failed: ${output}${error}")
+endif()
+
 string(ASCII 9 tab)
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1300 1341 42
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)

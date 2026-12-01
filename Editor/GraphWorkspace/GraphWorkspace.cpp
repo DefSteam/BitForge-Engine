@@ -1856,7 +1856,7 @@ namespace bitforge::editor
 				std::swap(a,b);
 				std::swap(from,to);
 			}
-			if (from->type != to->type)
+			if (!CanConnectPinTypes(from->type,to->type))
 			{
 				Status("Pins have incompatible types.");
 				return;

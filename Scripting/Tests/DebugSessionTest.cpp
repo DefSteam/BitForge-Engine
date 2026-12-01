@@ -955,7 +955,8 @@ namespace
 	{
 		const auto values = Read(samples / "WideInteger" / "Values.bf");
 		const auto counter = Read(samples / "WideInteger" / "Counter.bf");
-		const Source* input[]{&values, &counter};
+		const auto widen = Read(samples / "WideInteger" / "Widen.bf");
+		const Source* input[]{&values, &counter, &widen};
 		DebugSession session(toolchain, {});
 		Require(session.ManualCompile(input), "compile wide integers for Debug");
 		constexpr FunctionId id{2000, 2321};
@@ -964,6 +965,10 @@ namespace
 			const auto result = session.RunLifecycle(id, arguments, {});
 			Require(session.Target(id) == target && result.fault == Fault::None &&
 				DecodeU64(result.value) == UINT64_MAX, "Debug retains all unsigned bits");
+			constexpr FunctionId widening{3000, 3141};
+			const auto converted = session.RunLifecycle(widening, {}, {});
+			Require(session.Target(widening) == target && converted.fault == Fault::None &&
+				converted.value == UINT32_MAX, "Debug preserves both widened call operands");
 		};
 		check(TargetKind::Bytecode);
 		WaitForPatch(session);

@@ -17,7 +17,8 @@ namespace bitforge::scripting
 		Convert,
 		F64Constant, F64Add, F64Subtract, F64Multiply, F64Divide, F64Equal, F64Less,
 		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide, I64Equal, I64Less,
-		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide, U64Equal, U64Less
+		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide, U64Equal, U64Less,
+		Widen
 	};
 
 	struct BytecodeOp

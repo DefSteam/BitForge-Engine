@@ -15,6 +15,7 @@ namespace bitforge::scripting
 	std::optional<ValueType> ParseScalarType(std::string_view name);
 	bool ParseScalarLiteral(ValueType type, std::string_view text, Scalar& value);
 	std::string_view ScalarTypeName(ValueType type);
+	bool CanConnectPinTypes(std::string_view from, std::string_view to);
 
 	struct CompileError
 	{
@@ -35,7 +36,7 @@ namespace bitforge::scripting
 
 	struct Instruction
 	{
-		enum class Kind { Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert } kind;
+		enum class Kind { Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen } kind;
 		SourceLocation source;
 		Slot destination = NoSlot;
 		Slot a = NoSlot;
