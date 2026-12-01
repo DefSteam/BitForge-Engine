@@ -46,6 +46,41 @@ namespace wi::gameplay
 				type == ActorScriptComponent::VariableType::I64 || type == ActorScriptComponent::VariableType::U64 ||
 				value <= std::numeric_limits<uint32_t>::max();
 		}
+		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields)
+		{
+			using Type = ActorScriptComponent::VariableType;
+			if (fields.empty() || fields.size() > ActorScriptComponent::MaxStructFields)
+				return false;
+			size_t remaining = ActorScriptComponent::MaxStringBytes;
+			uint64_t previous = 0;
+			for (const auto& field : fields)
+			{
+				if (field.id <= previous)
+					return false;
+				previous = field.id;
+				if (field.type == Type::String)
+				{
+					if (field.value != 0 || field.enum_type != 0 || field.text.size() > remaining)
+						return false;
+					remaining -= field.text.size();
+				}
+				else if (!field.text.empty() ||
+					(field.type == Type::Enum ? field.enum_type == 0 || field.value == 0 :
+						field.enum_type != 0 || !ValidScriptVariableValue(field.type, field.value)))
+					return false;
+			}
+			return true;
+		}
+
+		template<typename Variables, typename Iterator>
+		bool IsStructField(const Variables& variables, Iterator it, uint64_t id, uint64_t type)
+		{
+			using Type = ActorScriptComponent::VariableType;
+			return id != 0 && type != 0 && it != variables.end() && it->id == id &&
+				it->type == Type::Struct && it->struct_type == type && ValidStructFields(it->fields) &&
+				(it + 1 == variables.end() || (it + 1)->id != id);
+		}
+
 	}
 
 	void ActorComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
@@ -158,6 +193,35 @@ namespace wi::gameplay
 		return true;
 	}
 
+	bool ActorScriptComponent::InitializeStruct(uint64_t id, uint64_t type, std::vector<StructField> fields)
+	{
+		if (id == 0 || type == 0 || !ValidStructFields(fields))
+			return false;
+		const auto it = ScriptVariablePosition(variables, id);
+		if (it != variables.end() && it->id == id)
+			return IsStructField(variables, it, id, type);
+		variables.insert(it, {id, VariableType::Struct, 0, {}, 0, type, std::move(fields)});
+		return true;
+	}
+
+	bool ActorScriptComponent::ReadStruct(uint64_t id, uint64_t type, std::span<const StructField>& fields) const
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!IsStructField(variables, it, id, type))
+			return false;
+		fields = it->fields;
+		return true;
+	}
+
+	bool ActorScriptComponent::WriteStruct(uint64_t id, uint64_t type, std::vector<StructField> fields)
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!ValidStructFields(fields) || !IsStructField(variables, it, id, type))
+			return false;
+		it->fields = std::move(fields);
+		return true;
+	}
+
 	void ActorScriptComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer)
 	{
 		const auto version = serializer.GetVersion();
@@ -193,46 +257,88 @@ namespace wi::gameplay
 				fail();
 				return;
 			}
+			const auto read_record = [&](auto& field, uint64_t& payload) {
+				if (end - archive.GetPos() < field_header)
+					return false;
+				uint8_t tag;
+				archive >> field.id >> tag >> payload;
+				field.type = static_cast<VariableType>(tag);
+				return true;
+			};
+			const auto read_leaf = [&](auto& field, uint64_t payload, size_t& string_budget) {
+				if ((version < 3 && field.type == VariableType::String) ||
+					(version < 4 && field.type == VariableType::Enum) ||
+					(version < 5 && field.type == VariableType::Struct))
+					field.type = static_cast<VariableType>(UINT8_MAX);
+				if (field.type == VariableType::String)
+				{
+					if (payload > string_budget || payload > end - archive.GetPos())
+						return false;
+					field.text.assign(reinterpret_cast<const char*>(archive.GetData() + archive.GetPos()),
+						static_cast<size_t>(payload));
+					archive.Jump(archive.GetPos() + payload);
+					string_budget -= static_cast<size_t>(payload);
+				}
+				else
+				{
+					field.value = payload;
+					if (field.type == VariableType::Enum)
+					{
+						if (end - archive.GetPos() < sizeof(field.enum_type))
+							return false;
+						archive >> field.enum_type;
+					}
+				}
+				return true;
+			};
 			variables.resize(static_cast<size_t>(count));
 			for (auto& variable : variables)
 			{
-				uint8_t type = 0;
-				uint64_t payload = 0;
-				if (end - archive.GetPos() < field_header)
+				uint64_t payload;
+				if (!read_record(variable, payload))
 				{
 					fail();
 					return;
 				}
-				archive >> variable.id >> type >> payload;
-				variable.type = static_cast<VariableType>(type);
-				if ((version < 3 && variable.type == VariableType::String) ||
-					(version < 4 && variable.type == VariableType::Enum))
-					variable.type = static_cast<VariableType>(UINT8_MAX);
-				if (version >= 3 && variable.type == VariableType::String)
+				size_t string_budget = MaxStringBytes;
+				if (version >= 5 && variable.type == VariableType::Struct)
 				{
-					if (payload > MaxStringBytes || payload > end - archive.GetPos())
+					if (payload == 0 || end - archive.GetPos() < sizeof(uint64_t))
 					{
 						fail();
 						return;
 					}
-					variable.text.assign(reinterpret_cast<const char*>(archive.GetData() + archive.GetPos()),
-						static_cast<size_t>(payload));
-					archive.Jump(archive.GetPos() + payload);
-				}
-				else
-				{
-					variable.value = payload;
-					if (variable.type == VariableType::Enum)
+					uint64_t size;
+					archive >> size;
+					if (size == 0 || size > MaxStructFields || size > (end - archive.GetPos()) / field_header)
 					{
-						if (end - archive.GetPos() < sizeof(variable.enum_type))
+						fail();
+						return;
+					}
+					variable.struct_type = payload;
+					variable.fields.resize(static_cast<size_t>(size));
+					for (auto& field : variable.fields)
+					{
+						if (!read_record(field, payload) || field.type == VariableType::Struct ||
+							!read_leaf(field, payload, string_budget))
 						{
 							fail();
 							return;
 						}
-						archive >> variable.enum_type;
+					}
+					if (!ValidStructFields(variable.fields))
+					{
+						fail();
+						return;
 					}
 				}
+				else if (!read_leaf(variable, payload, string_budget))
+				{
+					fail();
+					return;
+				}
 			}
+
 			if (version >= 3 && archive.GetPos() != end)
 			{
 				fail();
@@ -249,26 +355,40 @@ namespace wi::gameplay
 				const auto end_offset = version >= 3 ? archive.WriteUnknownJumpPosition() : 0;
 				const auto supported = [&](const Variable& field) {
 					return (version >= 3 || field.type != VariableType::String) &&
-						(version >= 4 || field.type != VariableType::Enum);
+						(version >= 4 || field.type != VariableType::Enum) &&
+						(version >= 5 || field.type != VariableType::Struct);
 				};
-				const auto count = version >= 4 ? variables.size() : static_cast<size_t>(
+				const auto count = version >= 5 ? variables.size() : static_cast<size_t>(
 					std::count_if(variables.begin(), variables.end(), supported));
 				archive << count;
+				const auto write_leaf = [&](const auto& field) {
+					if (field.type == VariableType::String)
+						archive << field.text;
+					else
+					{
+						archive << field.value;
+						if (field.type == VariableType::Enum)
+							archive << field.enum_type;
+					}
+				};
 				for (const auto& variable : variables)
 				{
-					if (supported(variable))
+					if (!supported(variable))
+						continue;
+					archive << variable.id << static_cast<uint8_t>(variable.type);
+					if (variable.type == VariableType::Struct)
 					{
-						archive << variable.id << static_cast<uint8_t>(variable.type);
-						if (variable.type == VariableType::String)
-							archive << variable.text;
-						else
+						archive << variable.struct_type << static_cast<uint64_t>(variable.fields.size());
+						for (const auto& field : variable.fields)
 						{
-							archive << variable.value;
-							if (variable.type == VariableType::Enum)
-								archive << variable.enum_type;
+							archive << field.id << static_cast<uint8_t>(field.type);
+							write_leaf(field);
 						}
 					}
+					else
+						write_leaf(variable);
 				}
+
 				if (version >= 3)
 					archive.PatchUnknownJumpPosition(end_offset);
 			}

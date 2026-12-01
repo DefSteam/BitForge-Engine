@@ -580,6 +580,29 @@ namespace bitforge::scripting
 					const auto& variable = variables[i];
 					if (i != 0)
 						output << "\n      && ";
+					if (IsStructType(variable.type))
+					{
+						output << "defaults.initialize_struct && defaults.initialize_struct(defaults.context,"
+							<< variable.member << "ULL," << StructTypeId(variable.type)
+							<< "ULL,std::array<StructFieldInitializer," << variable.struct_fields.size() << ">{{";
+						for (const auto& field : variable.struct_fields)
+						{
+							output << "{{" << field.id << "ULL,";
+							WriteType(output, field.type);
+							output << ",EncodeU64(" << DecodeU64(field.value) << "ULL)}";
+							if (IsEnumType(field.type))
+							{
+								const auto& cases = variable.struct_cases.at(field.type);
+								output << ",std::array<Id," << cases.size() << ">{";
+								for (const auto id : cases)
+									output << id << "ULL,";
+								output << '}';
+							}
+							output << "},";
+						}
+						output << "}})";
+						continue;
+					}
 					if (IsEnumType(variable.type))
 					{
 						output << "defaults.initialize_enum && defaults.initialize_enum(defaults.context,"

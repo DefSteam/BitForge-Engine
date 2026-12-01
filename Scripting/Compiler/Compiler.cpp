@@ -1179,6 +1179,19 @@ namespace bitforge::scripting
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
 					const auto type = ParsePinType(member.type);
+					if (type && IsStructType(*type))
+					{
+						const auto schema = layouts.find(*type);
+						if (schema == layouts.end() || !member.default_value.empty())
+							return Fail("struct actor fields require a declared type and an empty initializer");
+						ScriptVariableDefinition field{member_id, *type, 0};
+						field.struct_fields = schema->second;
+						for (const auto& leaf : field.struct_fields)
+							if (IsEnumType(leaf.type))
+								field.struct_cases.try_emplace(leaf.type, declared.at(leaf.type));
+						class_members->push_back(std::move(field));
+						continue;
+					}
 					const auto initial = type ? ReadLiteral(*type, member.default_value, enums) : std::nullopt;
 					if (!initial)
 						return Fail("unsupported or invalid script variable type/default");
@@ -1244,7 +1257,10 @@ namespace bitforge::scripting
 			for (const auto& variable : variables)
 			{
 				output << "  variable " << variable.member << ' ' << TypeName(variable.type) << " = ";
-				WriteValue(output, variable.type, variable.initial);
+				if (IsStructType(variable.type))
+					output << "default";
+				else
+					WriteValue(output, variable.type, variable.initial);
 				output << '\n';
 			}
 		}

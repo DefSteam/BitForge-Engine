@@ -95,11 +95,11 @@ namespace bitforge::scripting
 		}
 		hash ^= access;
 		hash *= 1099511628211ull;
-		hash ^= IsEnumType(type) ? UINT8_MAX : static_cast<std::uint8_t>(type);
+		hash ^= IsEnumType(type) ? UINT8_MAX : IsStructType(type) ? UINT8_MAX - 1 : static_cast<std::uint8_t>(type);
 		hash *= 1099511628211ull;
-		if (IsEnumType(type))
+		if (IsEnumType(type) || IsStructType(type))
 		{
-			const auto id = EnumTypeId(type);
+			const auto id = IsEnumType(type) ? EnumTypeId(type) : StructTypeId(type);
 			for (unsigned shift = 0; shift < 64; shift += 8)
 			{
 				hash ^= static_cast<std::uint8_t>(id >> shift);
@@ -139,12 +139,19 @@ namespace bitforge::scripting
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.
+	struct StructFieldInitializer
+	{
+		StructField field;
+		std::span<const Id> cases{};
+	};
+
 	struct VariableInitializer
 	{
 		void* context = nullptr;
 		bool (*initialize)(void*, Id member, ValueType type, Scalar value) noexcept = nullptr;
 		bool (*initialize_string)(void*, Id member, std::string_view bytes) noexcept = nullptr;
 		bool (*initialize_enum)(void*, Id member, Id type, Id initial, std::span<const Id> cases) noexcept = nullptr;
+		bool (*initialize_struct)(void*, Id member, Id type, std::span<const StructFieldInitializer> fields) noexcept = nullptr;
 	};
 	// Internal bridge between engine actor lifecycle and the selected script
 	// backend. Only scene-bound event entries are passed to this bridge.

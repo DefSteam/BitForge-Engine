@@ -1,6 +1,7 @@
 #include "GraphWorkspace.h"
 
 #include "GraphCanvas.h"
+#include "../ActorScriptValues.h"
 #include "Compiler.h"
 #include "EngineBindingSignatures.h"
 #include "GraphAssetRegistry.h"
@@ -701,7 +702,7 @@ namespace bitforge::editor
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
 			const auto parsed = ParsePinType(type);
-			return parsed && (optional_default || !IsStructType(*parsed));
+			return parsed && (!IsStructType(*parsed) || default_value.empty());
 		}
 
 		void ChooseGraph()
@@ -2238,7 +2239,7 @@ namespace bitforge::editor
 		}
 
 		void WriteDebugValue(std::ostream& output, ValueType type, Scalar value,
-			const std::optional<std::string>& owned_text = {}) const
+			const std::optional<std::string>& owned_text = {}, std::span<const DebugStructField> owned_fields = {}) const
 		{
 			if (type == ValueType::Bool)
 				output << (value ? "true" : "false");
@@ -2259,6 +2260,29 @@ namespace bitforge::editor
 				else
 					output << "(unavailable)";
 			}
+			else if (IsStructType(type))
+			{
+				output << TypeName(type) << " {";
+				const auto field = [&](bool first, Id id, ValueType leaf_type, Scalar leaf_value,
+					const std::optional<std::string>& text = {}) {
+					output << (first ? "" : ", ") << '#' << id << ' ' << TypeName(leaf_type) << " = ";
+					WriteDebugValue(output, leaf_type, leaf_value, text);
+				};
+				if (!owned_fields.empty())
+				{
+					for (const auto& leaf : owned_fields)
+						field(&leaf == owned_fields.data(), leaf.id, leaf.type, leaf.value, leaf.text);
+				}
+				else
+				{
+					const auto borrowed = debug->ReadPausedStruct(type, value);
+					if (borrowed.empty())
+						output << "unavailable";
+					for (const auto& leaf : borrowed)
+						field(&leaf == borrowed.data(), leaf.id, leaf.type, leaf.value);
+				}
+				output << '}';
+			}
 			else
 				output << value;
 		}
@@ -2277,7 +2301,7 @@ namespace bitforge::editor
 				row << WatchName(watch) << " = ";
 				const auto value = paused ? debug->InspectWatch(watch,world.get()) : std::nullopt;
 				if (value)
-					WriteDebugValue(row,value->type,value->value,value->text);
+					WriteDebugValue(row,value->type,value->value,value->text,value->fields);
 				else
 					row << (paused ? "unavailable" : "pause to inspect");
 				rows.push_back(row.str());
@@ -2377,7 +2401,7 @@ namespace bitforge::editor
 					report << " (" << name << ')';
 				report << " = ";
 				if (property.value)
-					WriteDebugValue(report,property.value->type,property.value->value,property.value->text);
+					WriteDebugValue(report,property.value->type,property.value->value,property.value->text,property.value->fields);
 				else
 					report << "unavailable";
 			}
@@ -2551,41 +2575,7 @@ namespace bitforge::editor
 				{
 					const auto name = MemberName(instance.asset, variable.id);
 					actor_text << "\n    " << (name.empty() ? "member" : name) << " (#" << variable.id << ") ";
-					switch (variable.type)
-					{
-					case wi::gameplay::ActorScriptComponent::VariableType::Bool:
-						actor_text << "bool = " << (variable.value == 0 ? "false" : variable.value == 1 ? "true" : "<invalid>");
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::I32:
-						actor_text << "i32 = " << std::bit_cast<int32_t>(static_cast<uint32_t>(variable.value));
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::U32:
-						actor_text << "u32 = " << static_cast<uint32_t>(variable.value);
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::I64:
-						actor_text << "i64 = " << std::bit_cast<int64_t>(variable.value);
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::U64:
-						actor_text << "u64 = " << variable.value;
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::F32:
-						actor_text << "f32 = " << std::setprecision(7) <<
-							std::bit_cast<float>(static_cast<uint32_t>(variable.value));
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::F64:
-						actor_text << "f64 = " << std::setprecision(std::numeric_limits<double>::max_digits10) <<
-							std::bit_cast<double>(variable.value);
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::String:
-						actor_text << "string = " << std::quoted(variable.text);
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::Enum:
-						actor_text << "enum:" << variable.enum_type << " = " << variable.value;
-						break;
-					default:
-						actor_text << "unknown type";
-						break;
-					}
+					WriteActorScriptValue(actor_text, variable);
 				}
 				description += actor_text.str();
 			}
@@ -2854,7 +2844,7 @@ namespace bitforge::editor
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value with a built-in type or a declared enum.");
+						Status("Use name:type=value. Leave the value empty for a declared struct.");
 						break;
 					}
 					if (selected_member != 0)

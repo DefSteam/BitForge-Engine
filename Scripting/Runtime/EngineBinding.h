@@ -3,6 +3,7 @@
 #include "Execution.h"
 #include "wiGameplay.h"
 
+#include <array>
 #include <optional>
 
 namespace bitforge::scripting
@@ -24,6 +25,32 @@ namespace bitforge::scripting
 		}
 	}
 
+	inline std::optional<ValueType> ScriptType(wi::gameplay::ActorScriptComponent::VariableType type,
+		Id enum_type = 0, Id struct_type = 0) noexcept
+	{
+		using Stored = wi::gameplay::ActorScriptComponent::VariableType;
+		switch (type)
+		{
+		case Stored::Bool: return ValueType::Bool;
+		case Stored::I32: return ValueType::I32;
+		case Stored::F32: return ValueType::F32;
+		case Stored::U32: return ValueType::U32;
+		case Stored::F64: return ValueType::F64;
+		case Stored::I64: return ValueType::I64;
+		case Stored::U64: return ValueType::U64;
+		case Stored::String: return ValueType::String;
+		case Stored::Enum:
+			if (enum_type != 0 && enum_type < EnumTypeBit)
+				return EnumType(enum_type);
+			break;
+		case Stored::Struct:
+			if (struct_type != 0 && struct_type < StructTypeBit)
+				return StructType(struct_type);
+			break;
+		}
+		return std::nullopt;
+	}
+
 	inline Scalar FromStoredScriptValue(ValueType type, std::uint64_t payload) noexcept
 	{
 		return IsWideScalar(type) ? EncodeU64(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
@@ -32,6 +59,83 @@ namespace bitforge::scripting
 	inline std::uint64_t ToStoredScriptValue(ValueType type, Scalar value) noexcept
 	{
 		return IsWideScalar(type) ? DecodeU64(value) : DecodeU32(value);
+	}
+
+	inline bool StoreStructField(const StructField& field, StringAccess strings,
+		wi::gameplay::ActorScriptComponent::StructField& stored)
+	{
+		using Stored = wi::gameplay::ActorScriptComponent::VariableType;
+		stored.id = field.id;
+		if (IsEnumType(field.type))
+		{
+			stored.type = Stored::Enum;
+			stored.enum_type = EnumTypeId(field.type);
+			stored.value = DecodeU64(field.value);
+			return stored.enum_type != 0 && stored.value != 0;
+		}
+		const auto type = StoredScriptType(field.type);
+		if (!type)
+			return false;
+		stored.type = *type;
+		if (field.type == ValueType::String)
+		{
+			std::string_view text;
+			if (!strings.Read(field.value, text))
+				return false;
+			stored.text = text;
+			return true;
+		}
+		if (!ValidScalar(field.type, field.value))
+			return false;
+		stored.value = ToStoredScriptValue(field.type, field.value);
+		return true;
+	}
+
+	inline bool LoadActorStruct(const wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type,
+		StringAccess strings, StructAccess structs, Scalar& result) noexcept
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		static_assert(Component::MaxStructFields == MaxStructFields);
+		std::span<const Component::StructField> stored;
+		if (!actor.ReadStruct(member, StructTypeId(type), stored))
+			return false;
+		std::array<StructField, MaxStructFields> fields;
+		for (std::size_t i = 0; i < stored.size(); ++i)
+		{
+			const auto& leaf = stored[i];
+			const auto leaf_type = ScriptType(leaf.type, leaf.enum_type);
+			if (!leaf_type)
+				return false;
+			auto value = IsEnumType(*leaf_type) ? EncodeU64(leaf.value) : FromStoredScriptValue(*leaf_type, leaf.value);
+			if (*leaf_type == ValueType::String && !strings.Intern(leaf.text, value))
+				return false;
+			fields[i] = {leaf.id, *leaf_type, value};
+		}
+		return structs.Create(type, {fields.data(), stored.size()}, result);
+	}
+
+	inline bool StoreActorStruct(wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type, Scalar value,
+		StringAccess strings, StructAccess structs) noexcept
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		std::span<const Component::StructField> prior;
+		std::span<const StructField> fields;
+		if (!actor.ReadStruct(member, StructTypeId(type), prior) || !structs.Read(type, value, fields) ||
+			fields.size() != prior.size())
+			return false;
+		try
+		{
+			std::vector<Component::StructField> next(fields.size());
+			for (std::size_t i = 0; i < fields.size(); ++i)
+				if (fields[i].id != prior[i].id || fields[i].type != ScriptType(prior[i].type, prior[i].enum_type) ||
+					!StoreStructField(fields[i], strings, next[i]))
+					return false;
+			return actor.WriteStruct(member, StructTypeId(type), std::move(next));
+		}
+		catch (...)
+		{
+			return false;
+		}
 	}
 
 	// Registered gameplay callbacks and reflected properties use the owner's
@@ -63,26 +167,15 @@ namespace bitforge::scripting
 					return false;
 				for (const auto& variable : binding.script_instance->variables)
 				{
-					ValueType type;
-					switch (variable.type)
-					{
-					case wi::gameplay::ActorScriptComponent::VariableType::Bool: type = ValueType::Bool; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::I32: type = ValueType::I32; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::F32: type = ValueType::F32; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::F64: type = ValueType::F64; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::I64: type = ValueType::I64; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::U64: type = ValueType::U64; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::String: type = ValueType::String; break;
-					case wi::gameplay::ActorScriptComponent::VariableType::Enum:
-						if (variable.enum_type == 0 || variable.enum_type >= EnumTypeBit)
-							return false;
-						type = EnumType(variable.enum_type);
-						break;
-					case wi::gameplay::ActorScriptComponent::VariableType::U32: type = ValueType::U32; break;
-					default: return false;
-					}
+					const auto stored_type = ScriptType(variable.type, variable.enum_type, variable.struct_type);
+					if (!stored_type)
+						return false;
+					const auto type = *stored_type;
 					if (id.member == ScriptVariableReadBindingMemberId(variable.id, type))
 					{
+						if (IsStructType(type))
+							return arguments.empty() && LoadActorStruct(*binding.script_instance, variable.id, type,
+								binding.strings, binding.structs, result);
 						if (type == ValueType::String)
 						{
 							std::string_view text;
@@ -106,6 +199,9 @@ namespace bitforge::scripting
 					{
 						if (arguments.size() != 1)
 							return false;
+						if (IsStructType(type))
+							return StoreActorStruct(*binding.script_instance, variable.id, type, arguments.front(),
+								binding.strings, binding.structs);
 						if (IsEnumType(type))
 							return binding.script_instance->WriteEnum(variable.id, EnumTypeId(type), DecodeU64(arguments.front()));
 						if (type == ValueType::String)

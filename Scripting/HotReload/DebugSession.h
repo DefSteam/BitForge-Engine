@@ -61,11 +61,20 @@ namespace bitforge::scripting
 		bool operator==(const DebugSlot&) const = default;
 	};
 
+	struct DebugStructField
+	{
+		Id id;
+		ValueType type;
+		Scalar value;
+		std::optional<std::string> text{};
+	};
+
 	struct DebugValue
 	{
 		ValueType type;
 		Scalar value;
 		std::optional<std::string> text{};
+		std::vector<DebugStructField> fields{};
 	};
 
 	struct DebugFrameWatch
@@ -143,6 +152,7 @@ namespace bitforge::scripting
 		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
 	// The view expires when the paused update completes or is discarded.
 	std::optional<std::string_view> ReadPausedString(Scalar value) const noexcept;
+		std::span<const StructField> ReadPausedStruct(ValueType type, Scalar value) const noexcept;
 		// Object watches require the current live world. These APIs return copies
 		// and never expose scene component addresses to the debugger UI.
 		std::optional<DebugValue> InspectWatch(DebugWatch watch, const ScriptWorld* world = nullptr) const;

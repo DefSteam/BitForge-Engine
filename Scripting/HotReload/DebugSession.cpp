@@ -22,6 +22,18 @@ namespace bitforge::scripting
 	{
 		bool InitializeField(VariableInitializer initializer, const ScriptVariableDefinition& field) noexcept
 		{
+			if (IsStructType(field.type))
+			{
+				std::array<StructFieldInitializer, MaxStructFields> fields;
+				for (std::size_t i = 0; i < field.struct_fields.size(); ++i)
+				{
+					const auto& leaf = field.struct_fields[i];
+					fields[i] = {leaf, IsEnumType(leaf.type) ? std::span<const Id>(field.struct_cases.at(leaf.type)) :
+						std::span<const Id>{}};
+				}
+				return initializer.initialize_struct && initializer.initialize_struct(initializer.context, field.member,
+					StructTypeId(field.type), {fields.data(), field.struct_fields.size()});
+			}
 			if (IsEnumType(field.type))
 				return initializer.initialize_enum && initializer.initialize_enum(initializer.context, field.member,
 					EnumTypeId(field.type), DecodeU64(field.initial), field.cases);
@@ -814,7 +826,8 @@ namespace bitforge::scripting
 				}
 			}
 			const VariableInitializer initializer{&next, ScriptWorld::InitializeActorScriptVariable,
-				ScriptWorld::InitializeActorScriptString, ScriptWorld::InitializeActorScriptEnum};
+				ScriptWorld::InitializeActorScriptString, ScriptWorld::InitializeActorScriptEnum,
+				ScriptWorld::InitializeActorScriptStruct};
 			for (const auto& field : new_fields)
 			{
 				if (!InitializeField(initializer, field))
@@ -1034,6 +1047,33 @@ namespace bitforge::scripting
 				return std::nullopt;
 			return DebugValue{ValueType::String, 0, std::string(text)};
 		}
+		if (IsStructType(field->type))
+		{
+			std::span<const wi::gameplay::ActorScriptComponent::StructField> stored;
+			if (!script->ReadStruct(field->member, StructTypeId(field->type), stored) ||
+				stored.size() != field->struct_fields.size())
+				return std::nullopt;
+			DebugValue result{field->type, 0};
+			result.fields.reserve(stored.size());
+			for (std::size_t i = 0; i < stored.size(); ++i)
+			{
+				const auto& leaf = stored[i];
+				const auto& expected = field->struct_fields[i];
+				const auto type = ScriptType(leaf.type, leaf.enum_type);
+				if (leaf.id != expected.id || type != expected.type)
+					return std::nullopt;
+				Scalar value = FromStoredScriptValue(*type, leaf.value);
+				if (IsEnumType(*type))
+				{
+					if (!std::ranges::binary_search(field->struct_cases.at(*type), leaf.value))
+						return std::nullopt;
+					value = EncodeU64(leaf.value);
+				}
+				result.fields.push_back({leaf.id, *type, value,
+					*type == ValueType::String ? std::optional{leaf.text} : std::nullopt});
+			}
+			return result;
+		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
 		const auto host = binding.Host();
 		const BindingId id{ScriptVariableBindingTypeId(script->asset), ScriptVariableReadBindingMemberId(field->member, field->type)};
@@ -1049,6 +1089,14 @@ namespace bitforge::scripting
 	{
 		std::string_view text;
 		return Paused() && state->paused_strings.Access().Read(value, text) ? std::optional{text} : std::nullopt;
+	}
+
+	std::span<const StructField> DebugSession::ReadPausedStruct(ValueType type, Scalar value) const noexcept
+	{
+		std::span<const StructField> fields;
+		if (Paused())
+			state->paused_structs.Access().Read(type, value, fields);
+		return fields;
 	}
 
 	std::optional<DebugValue> DebugSession::InspectWatch(DebugWatch watch, const ScriptWorld* world) const

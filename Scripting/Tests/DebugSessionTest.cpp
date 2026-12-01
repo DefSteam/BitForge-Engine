@@ -1013,6 +1013,75 @@ namespace
 			"live reload rejects layout edits and stops the affected session");
 	}
 
+	void CheckStructFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry)
+	{
+		auto schema = Read(samples / "ControlFlow" / "Enums.bf");
+		schema.members.at(4890).metadata["456"] = "Paused";
+		const auto values = Read(samples / "ControlFlow" / "Structs.bf");
+		auto actor = Read(samples / "Actor" / "StructFields.bf");
+		const Source* sources[]{&schema, &values, &actor};
+		constexpr FunctionId event{5400, 5401};
+		constexpr Id member = 5490, type = 5290;
+		using Component = wi::gameplay::ActorScriptComponent;
+		using Stored = Component::VariableType;
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		for (int i = 0; i < 2; ++i)
+		{
+			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Persistent item"));
+			Require(entity != wi::ecs::INVALID_ENTITY, "create scene actor");
+			auto& component = scene.actor_scripts.Create(entity);
+			component.asset = event.asset;
+			component.update = event.graph;
+			if (i == 1)
+				Require(component.InitializeStruct(member, type, {{2, Stored::I32, 7},
+					{10, Stored::String, 0, std::string("x\0y", 3)}, {27, Stored::Enum, 456, {}, 4890}}),
+					"configure an owned scene override");
+		}
+		const auto check = [&](std::size_t actor, Id count, std::string_view text, Id expected_case) {
+			std::span<const Component::StructField> fields;
+			return scene.actor_scripts[actor].ReadStruct(member, type, fields) && fields.size() == 3 &&
+				fields[0].value == count && fields[1].text == text && fields[2].value == expected_case;
+		};
+		const std::string_view embedded("x\0y", 3);
+		DebugSession session(toolchain, {});
+		ScriptWorld world(scene, registry);
+		Require(session.ManualCompile(sources) && world.Start(session.Lifecycle()) &&
+			check(0, 0, "", 123) && check(1, 7, embedded, 456), "initialize missing fields and preserve scene overrides");
+		Require(session.Target(event) == TargetKind::Bytecode && world.Update(0) && check(0, 42, "Café", UINT64_MAX) &&
+			check(1, 7, embedded, 456), "VM reads and writes scene-owned structs");
+		WaitForPatch(session, &world);
+		Require(session.Target(event) == TargetKind::Native && world.Update(0) && check(0, 42, "Café", UINT64_MAX) &&
+			check(1, 7, embedded, 456), "native patch reads existing values after invocation storage teardown");
+
+		session.SetBreakpoint(event, 5417, true);
+		Require(session.UpdateWorld(world, 0) && session.Paused(), "pause after loading a scene-owned struct into a local");
+		const auto watched = session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, member}, &world);
+		const auto frame = session.InspectPaused();
+		Require(watched && watched->type == StructType(type) && watched->fields.size() == 3 &&
+			watched->fields[1].text == "Café" && frame && !frame->locals.empty() &&
+			session.ReadPausedStruct(StructType(type), frame->locals[0]).size() == 3,
+			"actor watches own the struct bytes and paused frames expose borrowed struct values");
+		const auto token = frame->locals[0];
+		session.SetBreakpoint(event, 5417, false);
+		Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused() &&
+			session.ReadPausedStruct(StructType(type), token).empty() && watched->fields[1].text == "Café",
+			"frame values expire on resume and the actor watch retains its owned copy");
+
+		actor.members[5491] = {MemberKind::Variable, "extra", "struct:5290", "", {}};
+		Require(session.ManualCompile(sources, &world), "add an instance struct field during play");
+		std::span<const Component::StructField> added;
+		Require(scene.actor_scripts[0].ReadStruct(5491, type, added) && added.front().value == 0 &&
+			check(0, 42, "Café", UINT64_MAX), "live defaults initialize only new fields");
+		actor.members.erase(5491);
+		schema.members.at(4890).metadata.erase("456");
+		Require(!session.ManualCompile(sources, &world) && !session.Running() &&
+			scene.actor_scripts[0].ReadStruct(5491, type, added) && check(1, 7, embedded, 456),
+			"removed live struct enum case rejects migration without committing another actor's changes");
+	}
+
 	void CheckEnumFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry)
 	{
@@ -1610,6 +1679,7 @@ int main(int argc, char** argv)
 		CheckStringFields(samples, toolchain, registry);
 		CheckEnums(samples, toolchain);
 		CheckStructs(samples, toolchain);
+		CheckStructFields(samples, toolchain, registry);
 		CheckEnumFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);

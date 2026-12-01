@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -214,6 +214,12 @@ elif args.mode == "enum-field":
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
     entry = work / "EnumFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Enum field smoke"\nsource-root "."\n')
+elif args.mode == "struct-field":
+    fixture = samples / "Actor" / "StructFields.bf"
+    shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
+    shutil.copy2(samples / "ControlFlow" / "Structs.bf", work / "Structs.bf")
+    entry = work / "StructFields.bfproj"
+    entry.write_text('bitforge-project 1\nname "Struct field smoke"\nsource-root "."\n')
 elif args.mode == "string-field":
     fixture = samples / "Actor" / "StringFields.bf"
 elif args.mode == "parameter-default":
@@ -293,9 +299,23 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
+if args.mode == "struct-field":
+    # Choose an isolated destination for the editor’s normal Save Scene action.
+    scene_path = work / "StructFields.wiscene"
+    dialogs = work / "dialogs"
+    dialogs.mkdir()
+    choose_file = dialogs / "zenity"
+    choose_file.write_text(
+        '#!/bin/sh\nfor arg do\n    if [ "$arg" = "--save" ]; then\n'
+        '        printf "%s\\n" "$BITFORGE_SMOKE_SCENE"\n        exit 0\n    fi\ndone\nexit 1\n'
+    )
+    choose_file.chmod(0o755)
+    env["PATH"] = str(dialogs) + os.pathsep + env.get("PATH", os.defpath)
+    env["XDG_SESSION_DESKTOP"] = "gnome"
+    env["BITFORGE_SMOKE_SCENE"] = str(scene_path)
 log=work/"editor.log"
 command=[str(args.editor),"vulkan","alwaysactive",str(entry)]
 if os.environ.get("BITFORGE_EDITOR_GDB"):
@@ -823,19 +843,21 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active")
             capture("parameter-default.png")
-        elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field"):
-            if args.mode == "enum-field":
+        elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field", "struct-field"):
+            if args.mode in ("enum-field", "struct-field"):
                 click(1100,76)
-                keyboard("Down")
+                for _ in range(1 if args.mode == "enum-field" else 2):
+                    keyboard("Down")
                 keyboard("Return")
                 click(1100,111)
-                see("Opened Persistent enum state")
+                see("Opened Persistent enum state" if args.mode == "enum-field" else "Opened Persistent item")
             scalar_type, value, type_steps = {
                 "unsigned": ("u32", "4294967295", 1),
                 "double": ("f64", "1.0000000000000002", 3),
                 "wide-integer": ("u64", "18446744073709551615", 5),
                 "string-field": ("string", "ready for play", 7),
                 "enum-field": ("enum:4890", "123", 8),
+                "struct-field": ("struct:5290", "", 10),
             }[args.mode]
             click(1110,611)
             keyboard("Up")
@@ -870,6 +892,17 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active")
             capture(f"{args.mode}-graph.png")
+            if args.mode == "struct-field":
+                click(1100,538)
+                see("Event assigned to scene actor")
+                click(657,26)
+                see("Playing isolated scene")
+                capture("struct-field-play.png")
+                click(724,26)
+                see("Play stopped")
+                click(785,26)
+                keyboard("s", control=True)
+                wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

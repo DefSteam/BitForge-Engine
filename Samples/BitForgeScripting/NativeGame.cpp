@@ -5,6 +5,7 @@
 #include "StructStorage.h"
 #include "wiScene.h"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <iostream>
@@ -124,6 +125,53 @@ namespace
 		ScriptWorld invalid(loaded, registry);
 		return !invalid.Start(generated::ActorLifecycle()) && persisted.ReadEnum(member, type, value) && value == 124;
 	}
+	bool CheckStructField(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		using Component = ActorScriptComponent;
+		constexpr Id member = 5490, type = 5290;
+		wi::scene::Scene source;
+		ObjectRuntime setup(source, registry);
+		const auto actor = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Struct field actor"));
+		if (actor == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto& component = source.actor_scripts.Create(actor);
+		component.asset = 5400;
+		component.update = 5401;
+		ScriptWorld original(source, registry);
+		std::span<const Component::StructField> fields;
+		if (!original.Start(generated::ActorLifecycle()) || !component.ReadStruct(member, type, fields) ||
+			fields.size() != 3 || fields[0].value != 0 || !fields[1].text.empty() || fields[2].value != 123 ||
+			!original.Update(0) || !component.ReadStruct(member, type, fields) ||
+			fields[0].value != 42 || fields[1].text != "Café" || fields[2].value != UINT64_MAX)
+			return false;
+		original.Stop();
+
+		auto override = std::vector(fields.begin(), fields.end());
+		override[1].text = std::string("saved\0item", 10);
+		if (!component.WriteStruct(member, type, override))
+			return false;
+		wi::Archive archive;
+		source.Serialize(archive);
+		archive.SetReadModeAndResetPos(true);
+		wi::scene::Scene loaded;
+		loaded.Serialize(archive);
+		if (loaded.actor_scripts.GetCount() != 1)
+			return false;
+		auto& restored = loaded.actor_scripts[0];
+		ScriptWorld play(loaded, registry);
+		if (!play.Start(generated::ActorLifecycle()) || !play.Update(0) || !restored.ReadStruct(member, type, fields) ||
+			!std::ranges::equal(fields, override))
+			return false;
+
+		override[2].value = 99;
+		if (!restored.WriteStruct(member, type, override) || play.Update(0) || play.FaultResult().fault != Fault::Native)
+			return false;
+		ScriptWorld invalid(loaded, registry);
+		return !invalid.Start(generated::ActorLifecycle());
+	}
+
 }
 
 int main()
@@ -252,6 +300,7 @@ int main()
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||
+		!CheckStructField(registry) ||
 		!CheckActorField(registry, {900, 901}, 950, FieldType::U32, std::numeric_limits<uint32_t>::max(), uint32_t{1} << 31) ||
 		!CheckActorField(registry, {1800, 1801}, 1850, FieldType::F64, std::bit_cast<uint64_t>(1.0000000000000002),
 			std::bit_cast<uint64_t>(-0.0)) ||

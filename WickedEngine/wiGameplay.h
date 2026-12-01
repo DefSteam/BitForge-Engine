@@ -3,6 +3,7 @@
 #include "wiECS.h"
 
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -60,8 +61,18 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct };
 		static constexpr size_t MaxStringBytes = 4 * 1024 * 1024;
+		static constexpr size_t MaxStructFields = 256;
+		struct StructField
+		{
+			uint64_t id = 0;
+			VariableType type = VariableType::I32;
+			uint64_t value = 0;
+			std::string text{};
+			uint64_t enum_type = 0;
+			bool operator==(const StructField&) const = default;
+		};
 		struct Variable
 		{
 			uint64_t id = 0;
@@ -69,6 +80,8 @@ namespace wi::gameplay
 			uint64_t value = 0; // canonical bool or the type's 32-bit or 64-bit payload
 			std::string text{}; // owned scene bytes for String fields
 			uint64_t enum_type = 0; // nominal type ID for an Enum field, whose value is a case ID
+			uint64_t struct_type = 0;
+			std::vector<StructField> fields{};
 		};
 		wi::vector<Variable> variables;
 
@@ -83,6 +96,10 @@ namespace wi::gameplay
 		bool InitializeEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
 		bool ReadEnum(uint64_t id, uint64_t enum_type, uint64_t& case_id) const;
 		bool WriteEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
+		bool InitializeStruct(uint64_t id, uint64_t struct_type, std::vector<StructField> fields);
+		// The view borrows scene storage until mutation of the component.
+		bool ReadStruct(uint64_t id, uint64_t struct_type, std::span<const StructField>& fields) const;
+		bool WriteStruct(uint64_t id, uint64_t struct_type, std::vector<StructField> fields);
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
 	};
