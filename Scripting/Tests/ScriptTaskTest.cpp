@@ -162,6 +162,17 @@ namespace
 				"group cancellation reaches queued and running child tasks before join");
 		}
 
+		{
+			ScriptTaskGroup abandoned_group;
+			for (int index = 0; index < 8; ++index)
+				Require(abandoned_group.Spawn(program, {200, 201}, {1'000'000'000}, limits, error), error);
+		}
+		auto after_group_scope = ScriptTask::Start(program, {200, 201}, {10}, {}, error);
+		Require(after_group_scope.has_value(), error);
+		after_group_scope->Wait();
+		Require(after_group_scope->Result()->fault == Fault::None && after_group_scope->Result()->value == 10,
+			"group destruction cancels and joins unfinished child tasks");
+
 		auto after_cancel = ScriptTask::Start(program, {200, 201}, {10}, {}, error);
 		Require(after_cancel.has_value(), error);
 		after_cancel->Wait();
