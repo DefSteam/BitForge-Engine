@@ -419,6 +419,30 @@ namespace
 		Require(migrated.ReadStruct(20, 5290, stored) && std::ranges::equal(stored, fields) &&
 			!migrated.ReadStruct(20, 5291, stored), "version-five struct round trip preserves shape and bytes");
 
+		const std::vector<Component::StructField> nested{{1, FieldType::Struct, 0, {}, 0, 5290, fields}};
+		Require(legacy.InitializeStruct(21, 5292, nested), "store a nested structure");
+		serializer.version = 6;
+		wi::Archive v6;
+		legacy.Serialize(v6, serializer);
+		v6.SetReadModeAndResetPos(true);
+		migrated.Serialize(v6, serializer);
+		Require(migrated.ReadStruct(21, 5292, stored) && std::ranges::equal(stored, nested),
+			"version-six preserves nested nominal types, enum cases and string bytes");
+
+		wi::Archive too_deep;
+		too_deep << legacy.asset << legacy.start << legacy.update << legacy.stop;
+		const auto deep_end = too_deep.WriteUnknownJumpPosition();
+		too_deep << uint64_t{1};
+		for (size_t i = 0; i <= Component::MaxStructDepth; ++i)
+			too_deep << uint64_t{1} << static_cast<uint8_t>(FieldType::Struct) << uint64_t{5292} << uint64_t{1};
+		too_deep << uint64_t{1} << static_cast<uint8_t>(FieldType::I32) << uint64_t{5};
+		too_deep.PatchUnknownJumpPosition(deep_end);
+		too_deep << uint64_t{93};
+		too_deep.SetReadModeAndResetPos(true);
+		migrated.Serialize(too_deep, serializer);
+		too_deep >> payload;
+		Require(migrated.variables.empty() && payload == 93, "nested archive depth guard preserves the following record");
+
 		const Id first = 4890, other_type_with_same_low_bits = first + 256;
 		Require(ScriptVariableReadBindingMemberId(5090, EnumType(first)) !=
 			ScriptVariableReadBindingMemberId(5090, EnumType(other_type_with_same_low_bits)),
@@ -937,6 +961,24 @@ namespace
 		Require(Execute(*vm, read, std::array{malformed}, host).fault == Fault::InvalidArguments &&
 			generated::graph_5200_5501(host, malformed).fault == Fault::InvalidArguments,
 			"both backends inspect the child's complete layout at the call boundary");
+
+		using Component = wi::gameplay::ActorScriptComponent;
+		using Stored = Component::VariableType;
+		const auto pair = StructType(5293);
+		Component stored;
+		const std::vector<Component::StructField> initial_child{{1, Stored::String, 0, "original"}};
+		Require(stored.InitializeStruct(1, 5293, {{1, Stored::Struct, 0, {}, 0, 5290, initial_child},
+			{2, Stored::Struct, 0, {}, 0, 5290, initial_child}}), "initialize a pair of owned strings");
+		StringStorage strings;
+		Scalar large, repeated;
+		Require(strings.Access().Intern(std::string(Component::MaxStringBytes / 2 + 1, 'x'), large) &&
+			host.structs.Create(item, std::array{StructField{1, ValueType::String, large}}, child) &&
+			host.structs.Create(pair, std::array{StructField{1, item, child}, StructField{2, item, child}}, repeated),
+			"create a nested value that shares one large invocation string");
+		std::span<const Component::StructField> persisted;
+		Require(!StoreActorStruct(stored, 1, pair, repeated, strings.Access(), host.structs) &&
+			stored.ReadStruct(1, 5293, persisted) && persisted[0].fields[0].text == "original" &&
+			persisted[1].fields[0].text == "original", "the owned byte budget covers all descendants and preserves the previous value");
 
 		auto broken = bytecode;
 		broken.at(read).struct_layouts.erase(item);

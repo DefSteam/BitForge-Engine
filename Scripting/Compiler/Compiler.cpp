@@ -1224,13 +1224,19 @@ namespace bitforge::scripting
 						const auto schema = layouts.find(*type);
 						if (schema == layouts.end() || !member.default_value.empty())
 							return Fail("struct actor fields require a declared type and an empty initializer");
-						if (std::ranges::any_of(schema->second, [](const StructField& field) { return IsStructType(field.type); }))
-							return Fail("nested structs are not yet supported as actor variables");
 						ScriptVariableDefinition field{member_id, *type, 0};
-						field.struct_fields = schema->second;
-						for (const auto& leaf : field.struct_fields)
-							if (IsEnumType(leaf.type))
-								field.struct_cases.try_emplace(leaf.type, declared.at(leaf.type));
+						const auto collect = [&](auto&& self, ValueType value_type) -> void {
+							if (IsEnumType(value_type))
+								field.struct_cases.try_emplace(value_type, declared.at(value_type));
+							else if (IsStructType(value_type))
+							{
+								const auto& layout = layouts.at(value_type);
+								if (field.struct_layouts.try_emplace(value_type, layout).second)
+									for (const auto& child : layout)
+										self(self, child.type);
+							}
+						};
+						collect(collect, *type);
 						class_members->push_back(std::move(field));
 						continue;
 					}

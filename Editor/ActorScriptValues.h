@@ -49,11 +49,17 @@ namespace bitforge::editor
 		}
 	}
 
-	inline void WriteActorScriptValue(std::ostream& text, const wi::gameplay::ActorScriptComponent::Variable& variable)
+	template<typename Field>
+	inline void WriteActorScriptValue(std::ostream& text, const Field& variable, size_t depth = 1)
 	{
 		if (variable.type != wi::gameplay::ActorScriptComponent::VariableType::Struct)
 		{
 			WriteActorScriptLeaf(text, variable);
+			return;
+		}
+		if (depth > wi::gameplay::ActorScriptComponent::MaxStructDepth)
+		{
+			text << "<invalid struct depth>";
 			return;
 		}
 		text << "struct:" << variable.struct_type << " = {";
@@ -61,7 +67,7 @@ namespace bitforge::editor
 		{
 			const auto& field = variable.fields[i];
 			text << (i == 0 ? "" : ", ") << '#' << field.id << ' ';
-			WriteActorScriptLeaf(text, field);
+			WriteActorScriptValue(text, field, depth + 1);
 		}
 		text << '}';
 	}

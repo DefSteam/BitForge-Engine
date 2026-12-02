@@ -20,20 +20,24 @@ namespace bitforge::scripting
 {
 	namespace
 	{
+		StructSchema MakeStructSchema(const ScriptVariableDefinition& field) noexcept
+		{
+			return {&field,
+				[](const void* context, ValueType type) noexcept {
+					return FindStructLayout(static_cast<const ScriptVariableDefinition*>(context)->struct_layouts, type);
+				},
+				[](const void* context, ValueType type, Id value) noexcept {
+					const auto& cases = static_cast<const ScriptVariableDefinition*>(context)->struct_cases;
+					const auto found = cases.find(type);
+					return found != cases.end() && std::ranges::binary_search(found->second, value);
+				}};
+		}
+
 		bool InitializeField(VariableInitializer initializer, const ScriptVariableDefinition& field) noexcept
 		{
 			if (IsStructType(field.type))
-			{
-				std::array<StructFieldInitializer, MaxStructFields> fields;
-				for (std::size_t i = 0; i < field.struct_fields.size(); ++i)
-				{
-					const auto& leaf = field.struct_fields[i];
-					fields[i] = {leaf, IsEnumType(leaf.type) ? std::span<const Id>(field.struct_cases.at(leaf.type)) :
-						std::span<const Id>{}};
-				}
 				return initializer.initialize_struct && initializer.initialize_struct(initializer.context, field.member,
-					StructTypeId(field.type), {fields.data(), field.struct_fields.size()});
-			}
+					StructTypeId(field.type), MakeStructSchema(field));
 			if (IsEnumType(field.type))
 				return initializer.initialize_enum && initializer.initialize_enum(initializer.context, field.member,
 					EnumTypeId(field.type), DecodeU64(field.initial), field.cases);
@@ -67,63 +71,82 @@ namespace bitforge::scripting
 			return true;
 		}
 
-		bool MigrateStructField(wi::gameplay::ActorScriptComponent& component, const ScriptVariableDefinition& before,
-			const ScriptVariableDefinition& after, Id& invalid_leaf)
+		bool MigrateStructFields(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
+			ValueType type, StructSchema schema, std::vector<wi::gameplay::ActorScriptComponent::StructField>& next,
+			Id& invalid_field, std::size_t& budget, std::size_t depth)
 		{
 			using Component = wi::gameplay::ActorScriptComponent;
-			const auto type = StructTypeId(before.type);
-			std::span<const Component::StructField> stored;
-			if (!component.ReadStruct(before.member, type, stored) || stored.size() != before.struct_fields.size())
-				return false;
-			for (std::size_t i = 0; i < stored.size(); ++i)
-			{
-				const auto& leaf = stored[i];
-				const auto& expected = before.struct_fields[i];
-				if (leaf.id != expected.id || ScriptType(leaf.type, leaf.enum_type) != expected.type ||
-					(IsEnumType(expected.type) &&
-						!std::ranges::binary_search(before.struct_cases.at(expected.type), leaf.value)))
-				{
-					invalid_leaf = expected.id;
-					return false;
-				}
-			}
-
-			std::vector<Component::StructField> next;
-			next.reserve(after.struct_fields.size());
+			const auto layout = schema.layout(schema.context, type);
+			next.reserve(layout.size());
 			auto prior = stored.begin();
-			for (const auto& field : after.struct_fields)
+			for (const auto& field : layout)
 			{
+				invalid_field = field.id;
 				while (prior != stored.end() && prior->id < field.id)
 					++prior;
 				if (prior == stored.end() || prior->id != field.id)
 				{
-					if (!StoreStructField(field, {}, next.emplace_back()))
+					if (!StoreStructDefault(field, schema, next.emplace_back(), budget, depth))
 						return false;
 					continue;
 				}
 
-				const auto source = *ScriptType(prior->type, prior->enum_type);
+				const auto source = *ScriptType(prior->type, prior->enum_type, prior->struct_type);
 				if (source == field.type)
 				{
-					if (IsEnumType(source) &&
-						!std::ranges::binary_search(after.struct_cases.at(source), prior->value))
-					{
-						invalid_leaf = field.id;
+					if (IsEnumType(source) && !schema.valid_case(schema.context, source, prior->value))
 						return false;
+					if (IsStructType(source))
+					{
+						auto& child = next.emplace_back();
+						child.id = field.id;
+						child.type = Component::VariableType::Struct;
+						child.struct_type = prior->struct_type;
+						if (!MigrateStructFields(prior->fields, source, schema, child.fields, invalid_field, budget, depth + 1))
+							return false;
 					}
-					next.push_back(*prior);
+					else
+						next.push_back(*prior);
 					continue;
 				}
 
 				Scalar converted;
 				if (!ConvertNumeric(source, field.type, FromStoredScriptValue(source, prior->value), converted,
 					NumericConversion::Exact) || !StoreStructField({field.id, field.type, converted}, {}, next.emplace_back()))
-				{
-					invalid_leaf = field.id;
 					return false;
-				}
 			}
-			return component.WriteStruct(after.member, type, std::move(next));
+			return true;
+		}
+
+		bool MigrateStructField(wi::gameplay::ActorScriptComponent& component, const ScriptVariableDefinition& before,
+			const ScriptVariableDefinition& after, Id& invalid_field)
+		{
+			using Component = wi::gameplay::ActorScriptComponent;
+			const auto type = StructTypeId(before.type);
+			std::span<const Component::StructField> stored;
+			if (!component.ReadStruct(before.member, type, stored) ||
+				!StoredStructMatches(stored, before.type, MakeStructSchema(before), invalid_field))
+				return false;
+			std::vector<Component::StructField> next;
+			auto budget = MaxExpandedStructFields;
+			return MigrateStructFields(stored, after.type, MakeStructSchema(after), next, invalid_field, budget, 1) &&
+				component.WriteStruct(after.member, type, std::move(next));
+		}
+
+		void ReadDebugStruct(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
+			std::vector<DebugStructField>& output)
+		{
+			output.reserve(stored.size());
+			for (const auto& field : stored)
+			{
+				const auto type = *ScriptType(field.type, field.enum_type, field.struct_type);
+				auto& value = output.emplace_back(DebugStructField{field.id, type,
+					IsEnumType(type) ? EncodeU64(field.value) : FromStoredScriptValue(type, field.value)});
+				if (type == ValueType::String)
+					value.text = field.text;
+				if (IsStructType(type))
+					ReadDebugStruct(field.fields, value.fields);
+			}
 		}
 
 		struct TargetEntry
@@ -892,7 +915,7 @@ namespace bitforge::scripting
 				{
 					return fail(entry.asset, old_field.member, "incompatible script field type change (no lossless conversion for stored value)");
 				}
-				else if (IsStructType(old_field.type) && replacement->struct_fields != old_field.struct_fields)
+				else if (IsStructType(old_field.type) && replacement->struct_layouts != old_field.struct_layouts)
 				{
 					Id leaf = 0;
 					if (!MigrateStructField(next, old_field, *replacement, leaf))
@@ -1157,28 +1180,12 @@ namespace bitforge::scripting
 		if (IsStructType(field->type))
 		{
 			std::span<const wi::gameplay::ActorScriptComponent::StructField> stored;
+			Id invalid_field = 0;
 			if (!script->ReadStruct(field->member, StructTypeId(field->type), stored) ||
-				stored.size() != field->struct_fields.size())
+				!StoredStructMatches(stored, field->type, MakeStructSchema(*field), invalid_field))
 				return std::nullopt;
 			DebugValue result{field->type, 0};
-			result.fields.reserve(stored.size());
-			for (std::size_t i = 0; i < stored.size(); ++i)
-			{
-				const auto& leaf = stored[i];
-				const auto& expected = field->struct_fields[i];
-				const auto type = ScriptType(leaf.type, leaf.enum_type);
-				if (leaf.id != expected.id || type != expected.type)
-					return std::nullopt;
-				Scalar value = FromStoredScriptValue(*type, leaf.value);
-				if (IsEnumType(*type))
-				{
-					if (!std::ranges::binary_search(field->struct_cases.at(*type), leaf.value))
-						return std::nullopt;
-					value = EncodeU64(leaf.value);
-				}
-				result.fields.push_back({leaf.id, *type, value,
-					*type == ValueType::String ? std::optional{leaf.text} : std::nullopt});
-			}
+			ReadDebugStruct(stored, result.fields);
 			return result;
 		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};

@@ -141,3 +141,5 @@ To reproduce live struct migration in the Linux Debug editor, run the smoke comm
 Use **Replace Item.Count** between a constructor and a field reader to update the count while preserving any existing copies. `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5381 57` checks the updated value.
 
 The `InventorySlot` example contains an `Item`. It creates defaults for both levels, replaces the nested count through typed field operations, and passes the updated slot to another graph. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5534 17`. The `nested-values` editor smoke opens the sample and compiles its Debug patch.
+
+`Actor/NestedStructFields.bf` stores an inventory slot with an owned item. The event replaces the nested item when its count is zero. The installed native sample serializes the scene, reopens it, and checks the nested count, enum case and string containing an embedded NUL. Use the `nested-field` editor smoke mode to author a slot variable, play the actor event, and save the scene.

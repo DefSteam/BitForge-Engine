@@ -1098,15 +1098,16 @@ namespace
 	}
 
 	void CheckStructLayoutMigration(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
-		const TypeRegistry& registry, DebugMode mode, const std::filesystem::path& reject_build = {})
+		const TypeRegistry& registry, DebugMode mode, const std::filesystem::path& reject_build = {}, bool nested = false)
 	{
 		auto enums = Read(samples / "ControlFlow" / "Enums.bf");
 		auto values = Read(samples / "ControlFlow" / "Structs.bf");
 		values.graphs.clear();
-		auto actor = Read(samples / "Actor" / "StructFields.bf");
+		auto actor = Read(samples / "Actor" / (nested ? "NestedStructFields.bf" : "StructFields.bf"));
 		const Source* sources[]{&enums, &values, &actor};
-		constexpr FunctionId event{5400, 5401};
-		constexpr Id member = 5490, type = 5290;
+		const Id offset = nested ? 200 : 0;
+		const FunctionId event{5400 + offset, 5401 + offset};
+		const Id member = 5490 + offset, type = nested ? 5292 : 5290;
 		using Component = wi::gameplay::ActorScriptComponent;
 		using Stored = Component::VariableType;
 		const bool asynchronous = mode != DebugMode::Interpreted;
@@ -1121,8 +1122,14 @@ namespace
 			auto& component = scene.actor_scripts.Create(entity);
 			component.asset = event.asset;
 			component.update = event.graph;
-			Require(component.InitializeStruct(member, type, {{2, Stored::I32, count},
-				{10, Stored::String, 0, embedded}, {27, Stored::Enum, UINT64_MAX, {}, 4890}}),
+			std::vector<Component::StructField> leaves{{2, Stored::I32, count},
+				{10, Stored::String, 0, embedded}, {27, Stored::Enum, UINT64_MAX, {}, 4890}};
+			if (nested)
+			{
+				auto child = std::move(leaves);
+				leaves.push_back({1, Stored::Struct, 0, {}, 0, 5290, std::move(child)});
+			}
+			Require(component.InitializeStruct(member, type, std::move(leaves)),
 				"initialize struct data that must survive until activation");
 		}
 		DebugSession session(toolchain, {}, mode);
@@ -1137,20 +1144,27 @@ namespace
 			Require(scene.actor_scripts[index].ReadStruct(member, type, result), "read persisted struct layout");
 			return std::vector(result.begin(), result.end());
 		};
+		const auto unwrap = [&](std::span<const Component::StructField> fields) -> std::span<const Component::StructField> {
+			if (!nested)
+				return fields;
+			if (fields.size() == 1 && fields[0].id == 1 && fields[0].type == Stored::Struct && fields[0].struct_type == 5290)
+				return fields[0].fields;
+			return {};
+		};
 		const auto before_first = read(0);
 		const auto before_second = read(1);
-		auto& declaration = values.members.at(type).metadata;
+		auto& declaration = values.members.at(5290).metadata;
 		declaration.at("2") = "Renamed count:f64";
 		declaration.emplace("9", "Active:bool");
 		declaration.erase("27");
 		auto& graph = actor.graphs.at(event.graph);
-		auto& make = graph.nodes.at(5422);
-		make.pins.erase(5425);
-		make.pins.emplace(5425, Pin{PinKind::DataIn, "field_9", "bool", "false", {}});
+		auto& make = graph.nodes.at(5422 + offset);
+		make.pins.erase(5425 + offset);
+		make.pins.emplace(5425 + offset, Pin{PinKind::DataIn, "field_9", "bool", "false", {}});
 		const auto number_pins = {std::pair{Id{5410}, Id{5412}}, std::pair{Id{5413}, Id{5414}},
 			std::pair{Id{5413}, Id{5415}}, std::pair{Id{5422}, Id{5423}}};
 		for (const auto& [node, pin] : number_pins)
-			graph.nodes.at(node).pins.at(pin).type = "f64";
+			graph.nodes.at(node + offset).pins.at(pin + offset).type = "f64";
 		if (!reject_build.empty())
 		{
 			std::ofstream marker(reject_build);
@@ -1174,7 +1188,7 @@ namespace
 
 			if (mode == DebugMode::Hybrid)
 			{
-				session.SetBreakpoint(event, 5417, true);
+				session.SetBreakpoint(event, 5417 + offset, true);
 				Require(session.UpdateWorld(world, 0) && session.Paused(), "suspend a frame on the old layout");
 				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
 				while (!session.NativeBuildReady() && std::chrono::steady_clock::now() < deadline)
@@ -1186,10 +1200,10 @@ namespace
 				session.Publish(&world);
 				Require(session.WaitingForStructuralReload() && read(1) == before_second,
 					"pending migration cannot publish while a frame borrows the old layout");
-				session.SetBreakpoint(event, 5417, false);
+				session.SetBreakpoint(event, 5417 + offset, false);
 				Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "release the old frame");
 			}
-			actor.members.emplace(5491, Member{MemberKind::Variable, "extra", "struct:5290", "", {}});
+			actor.members.emplace(member + 1, Member{MemberKind::Variable, "extra", TypeName(StructType(type)), "", {}});
 			Require(session.ManualCompile(sources, &world) && session.WaitingForStructuralReload() &&
 				scene.actor_scripts[0].variables.size() == 1, "retain a newer schema-only edit without exposing it early");
 			WaitForPatch(session, &world);
@@ -1201,33 +1215,42 @@ namespace
 				fields[1] == Component::StructField{9, Stored::Bool, 0} &&
 				fields[2] == Component::StructField{10, Stored::String, 0, embedded};
 		};
-		Require(check(first, 42) && check(second, 16777217) && world.Update(0),
+		Require(check(unwrap(first), 42) && check(unwrap(second), 16777217) && world.Update(0),
 			"new code reads renamed, converted and added leaves after old leaves are removed");
 
 		if (asynchronous)
 		{
 			std::span<const Component::StructField> added;
-			Require(scene.actor_scripts[0].ReadStruct(5491, type, added) && added.size() == 3 &&
-				added[0].type == Stored::F64 && added[0].value == 0 && added[1].id == 9,
+			Require(scene.actor_scripts[0].ReadStruct(member + 1, type, added), "read schema-only addition");
+			added = unwrap(added);
+			Require(added.size() == 3 && added[0].type == Stored::F64 && added[0].value == 0 && added[1].id == 9,
 				"activate the latest schema-only edit alongside the compiled layout");
 		}
 
 		if (mode == DebugMode::Hybrid)
 		{
-			session.SetBreakpoint(event, 5417, true);
+			session.SetBreakpoint(event, 5417 + offset, true);
 			Require(session.UpdateWorld(world, 0) && session.Paused(), "pause the replacement bytecode on the new layout");
 			const auto frame = session.InspectPaused();
-			const auto fields = frame && !frame->locals.empty() ?
+			auto fields = frame && !frame->locals.empty() ?
 				session.ReadPausedStruct(StructType(type), frame->locals[0]) : std::span<const StructField>{};
+			if (nested)
+			{
+				Require(fields.size() == 1 && fields[0].type == StructType(5290), "paused frame has the nested value");
+				fields = session.ReadPausedStruct(fields[0].type, fields[0].value);
+				const auto watched = session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, member}, &world);
+				Require(watched && watched->fields.size() == 1 && watched->fields[0].fields.size() == 3 &&
+					watched->fields[0].fields[2].text == embedded, "paused actor watches copy nested fields and strings");
+			}
 			Require(fields.size() == 3 && fields[0].type == ValueType::F64 && fields[1].id == 9,
 				"debugger routing switches to the published struct layout");
-			session.SetBreakpoint(event, 5417, false);
+			session.SetBreakpoint(event, 5417 + offset, false);
 			Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "resume the migrated actor");
 		}
 
 		declaration.at("2") = "Renamed count:f32";
 		for (const auto& [node, pin] : number_pins)
-			graph.nodes.at(node).pins.at(pin).type = "f32";
+			graph.nodes.at(node + offset).pins.at(pin + offset).type = "f32";
 		const bool accepted = session.ManualCompile(sources, &world);
 		if (asynchronous)
 		{
@@ -1241,7 +1264,7 @@ namespace
 		}
 		else
 			Require(!accepted, "reject an inexact leaf conversion during interpreted activation");
-		Require(!session.Running() && session.Diagnostic().message.find("field 2 (member 5490)") != std::string::npos &&
+		Require(!session.Running() && session.Diagnostic().message.find("field 2 (member " + std::to_string(member) + ")") != std::string::npos &&
 			read(0) == first && read(1) == second, "a rejected numeric conversion rolls back every actor");
 	}
 
@@ -1877,6 +1900,7 @@ int main(int argc, char** argv)
 		CheckStructFields(samples, toolchain, registry);
 		for (const auto mode : {DebugMode::Interpreted, DebugMode::Hybrid, DebugMode::NativeOnly})
 			CheckStructLayoutMigration(samples, toolchain, registry, mode);
+		CheckStructLayoutMigration(samples, toolchain, registry, DebugMode::Hybrid, {}, true);
 		CheckFailedStructBuild(samples, toolchain, registry);
 		CheckEnumFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);

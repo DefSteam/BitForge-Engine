@@ -89,6 +89,11 @@ namespace bitforge::scripting
 				if (!selected || selected->contains(id))
 					for (const auto& [type, cases] : fn.enum_cases)
 						types.try_emplace(type, &cases);
+			if (!selected)
+				for (const auto& [asset, variables] : program.class_variables)
+					for (const auto& variable : variables)
+						for (const auto& [type, cases] : variable.struct_cases)
+							types.try_emplace(type, &cases);
 			for (const auto& [type, cases] : types)
 			{
 				output << "enum class " << Typed(type) << " : std::uint64_t {\n";
@@ -114,6 +119,11 @@ namespace bitforge::scripting
 				if (!selected || selected->contains(id))
 					for (const auto& [type, fields] : fn.struct_layouts)
 						types.try_emplace(type, &fields);
+			if (!selected)
+				for (const auto& [asset, variables] : program.class_variables)
+					for (const auto& variable : variables)
+						for (const auto& [type, fields] : variable.struct_layouts)
+							types.try_emplace(type, &fields);
 			for (const auto& [type, fields] : types)
 			{
 				const auto id = StructTypeId(type);
@@ -135,19 +145,20 @@ namespace bitforge::scripting
 				output << "  case " << static_cast<std::uint64_t>(type) << "ULL: return Layout_" << StructTypeId(type) << ";\n";
 			}
 			output << "  default: return {};\n  }\n}\n"
-				<< "[[maybe_unused]] static bool IsStruct(StructAccess structs, StringAccess strings, ValueType type, Scalar value) noexcept {\n"
-				<< "  return structs.Matches(type,value,FindLayout,[&](const StructField& field) noexcept {\n"
-				<< "    switch (static_cast<std::uint64_t>(field.type)) {\n";
+				<< "[[maybe_unused]] static bool IsStructEnumCase(ValueType type, [[maybe_unused]] Id value) noexcept {\n"
+				<< "  switch (static_cast<std::uint64_t>(type)) {\n";
 			std::set<ValueType> enums;
 			for (const auto& [type, fields] : types)
 				for (const auto& field : *fields)
 					if (IsEnumType(field.type))
 						enums.insert(field.type);
 			for (const auto type : enums)
-			{
-				output << "    case " << static_cast<std::uint64_t>(type) << "ULL: return IsCase_" << EnumTypeId(type) << "(DecodeU64(field.value));\n";
-			}
-			output << "    default: return ValidValue(field.type,field.value,strings);\n    }\n  });\n}\n";
+				output << "  case " << static_cast<std::uint64_t>(type) << "ULL: return IsCase_" << EnumTypeId(type) << "(value);\n";
+			output << "  default: return false;\n  }\n}\n"
+				<< "[[maybe_unused]] static bool IsStruct(StructAccess structs, StringAccess strings, ValueType type, Scalar value) noexcept {\n"
+				<< "  return structs.Matches(type,value,FindLayout,[&](const StructField& field) noexcept {\n"
+				<< "    return IsEnumType(field.type) ? IsStructEnumCase(field.type,DecodeU64(field.value)) : "
+				<< "ValidValue(field.type,field.value,strings);\n  });\n}\n";
 		}
 
 		void CheckStruct(std::ostream& output, ValueType type, std::string_view value)
@@ -603,23 +614,8 @@ namespace bitforge::scripting
 					{
 						output << "defaults.initialize_struct && defaults.initialize_struct(defaults.context,"
 							<< variable.member << "ULL," << StructTypeId(variable.type)
-							<< "ULL,std::array<StructFieldInitializer," << variable.struct_fields.size() << ">{{";
-						for (const auto& field : variable.struct_fields)
-						{
-							output << "{{" << field.id << "ULL,";
-							WriteType(output, field.type);
-							output << ",EncodeU64(" << DecodeU64(field.value) << "ULL)}";
-							if (IsEnumType(field.type))
-							{
-								const auto& cases = variable.struct_cases.at(field.type);
-								output << ",std::array<Id," << cases.size() << ">{";
-								for (const auto id : cases)
-									output << id << "ULL,";
-								output << '}';
-							}
-							output << "},";
-						}
-						output << "}})";
+							<< "ULL,{nullptr,[](const void*, ValueType type) noexcept { return FindLayout(type); },"
+							<< "[](const void*, ValueType type, Id value) noexcept { return IsStructEnumCase(type,value); }})";
 						continue;
 					}
 					if (IsEnumType(variable.type))

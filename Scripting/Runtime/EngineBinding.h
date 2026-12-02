@@ -62,7 +62,7 @@ namespace bitforge::scripting
 	}
 
 	inline bool StoreStructField(const StructField& field, StringAccess strings,
-		wi::gameplay::ActorScriptComponent::StructField& stored)
+		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t* bytes_left = nullptr)
 	{
 		using Stored = wi::gameplay::ActorScriptComponent::VariableType;
 		stored.id = field.id;
@@ -80,8 +80,10 @@ namespace bitforge::scripting
 		if (field.type == ValueType::String)
 		{
 			std::string_view text;
-			if (!strings.Read(field.value, text))
+			if (!strings.Read(field.value, text) || (bytes_left && text.size() > *bytes_left))
 				return false;
+			if (bytes_left)
+				*bytes_left -= text.size();
 			stored.text = text;
 			return true;
 		}
@@ -91,27 +93,107 @@ namespace bitforge::scripting
 		return true;
 	}
 
+	inline bool StoredStructMatches(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
+		ValueType type, StructSchema schema, Id& invalid_field) noexcept
+	{
+		const auto layout = schema.layout(schema.context, type);
+		if (layout.empty() || layout.size() != stored.size())
+			return false;
+		for (std::size_t i = 0; i < stored.size(); ++i)
+		{
+			const auto& field = stored[i];
+			const auto expected = layout[i];
+			invalid_field = expected.id;
+			if (field.id != expected.id || ScriptType(field.type, field.enum_type, field.struct_type) != expected.type)
+				return false;
+			if (IsEnumType(expected.type) && (!schema.valid_case || !schema.valid_case(schema.context, expected.type, field.value)))
+				return false;
+			if (IsStructType(expected.type) && !StoredStructMatches(field.fields, expected.type, schema, invalid_field))
+				return false;
+		}
+		return true;
+	}
+
+	inline bool StoreStructDefault(const StructField& field, StructSchema schema,
+		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t& budget, std::size_t depth)
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		if (!IsStructType(field.type))
+			return (!IsEnumType(field.type) ||
+				(schema.valid_case && schema.valid_case(schema.context, field.type, DecodeU64(field.value)))) &&
+				StoreStructField(field, {}, stored);
+
+		const auto layout = schema.layout(schema.context, field.type);
+		if (depth >= MaxStructDepth || layout.empty() || layout.size() > MaxStructFields || layout.size() > budget)
+			return false;
+		budget -= layout.size();
+		stored.id = field.id;
+		stored.type = Component::VariableType::Struct;
+		stored.struct_type = StructTypeId(field.type);
+		stored.fields.resize(layout.size());
+		for (std::size_t i = 0; i < layout.size(); ++i)
+			if (!StoreStructDefault(layout[i], schema, stored.fields[i], budget, depth + 1))
+				return false;
+		return true;
+	}
+
+	inline bool LoadActorStructFields(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
+		ValueType type, StringAccess strings, StructAccess structs, Scalar& result) noexcept
+	{
+		std::array<StructField, MaxStructFields> fields;
+		for (std::size_t i = 0; i < stored.size(); ++i)
+		{
+			const auto& field = stored[i];
+			const auto field_type = ScriptType(field.type, field.enum_type, field.struct_type);
+			if (!field_type)
+				return false;
+			auto value = IsEnumType(*field_type) ? EncodeU64(field.value) : FromStoredScriptValue(*field_type, field.value);
+			if (*field_type == ValueType::String && !strings.Intern(field.text, value))
+				return false;
+			if (IsStructType(*field_type) && !LoadActorStructFields(field.fields, *field_type, strings, structs, value))
+				return false;
+			fields[i] = {field.id, *field_type, value};
+		}
+		return structs.Create(type, {fields.data(), stored.size()}, result);
+	}
+
 	inline bool LoadActorStruct(const wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type,
 		StringAccess strings, StructAccess structs, Scalar& result) noexcept
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
-		static_assert(Component::MaxStructFields == MaxStructFields);
+		static_assert(Component::MaxStructFields == MaxStructFields && Component::MaxStructDepth == MaxStructDepth &&
+			Component::MaxExpandedStructFields == MaxExpandedStructFields);
 		std::span<const Component::StructField> stored;
-		if (!actor.ReadStruct(member, StructTypeId(type), stored))
+		return actor.ReadStruct(member, StructTypeId(type), stored) &&
+			LoadActorStructFields(stored, type, strings, structs, result);
+	}
+
+	inline bool StoreActorStructFields(std::span<const wi::gameplay::ActorScriptComponent::StructField> prior,
+		ValueType type, Scalar value, StringAccess strings, StructAccess structs,
+		std::vector<wi::gameplay::ActorScriptComponent::StructField>& next, std::size_t& bytes_left)
+	{
+		using Component = wi::gameplay::ActorScriptComponent;
+		std::span<const StructField> fields;
+		if (!structs.Read(type, value, fields) || fields.size() != prior.size())
 			return false;
-		std::array<StructField, MaxStructFields> fields;
-		for (std::size_t i = 0; i < stored.size(); ++i)
+		next.resize(prior.size());
+		for (std::size_t i = 0; i < fields.size(); ++i)
 		{
-			const auto& leaf = stored[i];
-			const auto leaf_type = ScriptType(leaf.type, leaf.enum_type);
-			if (!leaf_type)
+			const auto& field = fields[i];
+			if (field.id != prior[i].id || field.type != ScriptType(prior[i].type, prior[i].enum_type, prior[i].struct_type))
 				return false;
-			auto value = IsEnumType(*leaf_type) ? EncodeU64(leaf.value) : FromStoredScriptValue(*leaf_type, leaf.value);
-			if (*leaf_type == ValueType::String && !strings.Intern(leaf.text, value))
+			if (IsStructType(field.type))
+			{
+				next[i].id = field.id;
+				next[i].type = Component::VariableType::Struct;
+				next[i].struct_type = StructTypeId(field.type);
+				if (!StoreActorStructFields(prior[i].fields, field.type, field.value, strings, structs, next[i].fields, bytes_left))
+					return false;
+			}
+			else if (!StoreStructField(field, strings, next[i], &bytes_left))
 				return false;
-			fields[i] = {leaf.id, *leaf_type, value};
 		}
-		return structs.Create(type, {fields.data(), stored.size()}, result);
+		return true;
 	}
 
 	inline bool StoreActorStruct(wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type, Scalar value,
@@ -119,18 +201,14 @@ namespace bitforge::scripting
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		std::span<const Component::StructField> prior;
-		std::span<const StructField> fields;
-		if (!actor.ReadStruct(member, StructTypeId(type), prior) || !structs.Read(type, value, fields) ||
-			fields.size() != prior.size())
+		if (!actor.ReadStruct(member, StructTypeId(type), prior))
 			return false;
 		try
 		{
-			std::vector<Component::StructField> next(fields.size());
-			for (std::size_t i = 0; i < fields.size(); ++i)
-				if (fields[i].id != prior[i].id || fields[i].type != ScriptType(prior[i].type, prior[i].enum_type) ||
-					!StoreStructField(fields[i], strings, next[i]))
-					return false;
-			return actor.WriteStruct(member, StructTypeId(type), std::move(next));
+			std::vector<Component::StructField> next;
+			auto bytes_left = Component::MaxStringBytes;
+			return StoreActorStructFields(prior, type, value, strings, structs, next, bytes_left) &&
+				actor.WriteStruct(member, StructTypeId(type), std::move(next));
 		}
 		catch (...)
 		{

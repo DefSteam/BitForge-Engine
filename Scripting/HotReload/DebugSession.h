@@ -67,6 +67,7 @@ namespace bitforge::scripting
 		ValueType type;
 		Scalar value;
 		std::optional<std::string> text{};
+		std::vector<DebugStructField> fields{};
 	};
 
 	struct DebugValue

@@ -2279,14 +2279,14 @@ namespace bitforge::editor
 			{
 				output << TypeName(type) << " {";
 				const auto field = [&](bool first, Id id, ValueType leaf_type, Scalar leaf_value,
-					const std::optional<std::string>& text = {}) {
+					const std::optional<std::string>& text = {}, std::span<const DebugStructField> children = {}) {
 					output << (first ? "" : ", ") << '#' << id << ' ' << TypeName(leaf_type) << " = ";
-					WriteDebugValue(output, leaf_type, leaf_value, text);
+					WriteDebugValue(output, leaf_type, leaf_value, text, children);
 				};
 				if (!owned_fields.empty())
 				{
 					for (const auto& leaf : owned_fields)
-						field(&leaf == owned_fields.data(), leaf.id, leaf.type, leaf.value, leaf.text);
+						field(&leaf == owned_fields.data(), leaf.id, leaf.type, leaf.value, leaf.text, leaf.fields);
 				}
 				else
 				{

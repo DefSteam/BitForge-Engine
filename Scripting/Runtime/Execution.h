@@ -139,10 +139,11 @@ namespace bitforge::scripting
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.
-	struct StructFieldInitializer
+	struct StructSchema
 	{
-		StructField field;
-		std::span<const Id> cases{};
+		const void* context = nullptr;
+		std::span<const StructField> (*layout)(const void*, ValueType) noexcept = nullptr;
+		bool (*valid_case)(const void*, ValueType, Id) noexcept = nullptr;
 	};
 
 	struct VariableInitializer
@@ -151,7 +152,7 @@ namespace bitforge::scripting
 		bool (*initialize)(void*, Id member, ValueType type, Scalar value) noexcept = nullptr;
 		bool (*initialize_string)(void*, Id member, std::string_view bytes) noexcept = nullptr;
 		bool (*initialize_enum)(void*, Id member, Id type, Id initial, std::span<const Id> cases) noexcept = nullptr;
-		bool (*initialize_struct)(void*, Id member, Id type, std::span<const StructFieldInitializer> fields) noexcept = nullptr;
+		bool (*initialize_struct)(void*, Id member, Id type, StructSchema schema) noexcept = nullptr;
 	};
 	// Internal bridge between engine actor lifecycle and the selected script
 	// backend. Only scene-bound event entries are passed to this bridge.

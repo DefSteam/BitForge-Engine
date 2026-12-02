@@ -30,7 +30,7 @@ namespace bitforge::scripting
 		static bool InitializeActorScriptString(void* context, Id member, std::string_view value) noexcept;
 		static bool InitializeActorScriptEnum(void* context, Id member, Id type, Id initial, std::span<const Id> cases) noexcept;
 		static bool InitializeActorScriptStruct(void* context, Id member, Id type,
-			std::span<const StructFieldInitializer> fields) noexcept;
+			StructSchema schema) noexcept;
 		struct Entry
 		{
 			wi::gameplay::ObjectHandle actor;

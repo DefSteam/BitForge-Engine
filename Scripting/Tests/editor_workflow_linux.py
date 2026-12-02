@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -214,8 +214,8 @@ elif args.mode == "enum-field":
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
     entry = work / "EnumFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Enum field smoke"\nsource-root "."\n')
-elif args.mode in ("struct-field", "struct-reload"):
-    fixture = samples / "Actor" / "StructFields.bf"
+elif args.mode in ("struct-field", "struct-reload", "nested-field"):
+    fixture = samples / "Actor" / ("NestedStructFields.bf" if args.mode == "nested-field" else "StructFields.bf")
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
     structs_path = work / "Structs.bf"
     shutil.copy2(samples / "ControlFlow" / "Structs.bf", structs_path)
@@ -313,10 +313,10 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
-if args.mode in ("struct-field", "struct-reload"):
+if args.mode in ("struct-field", "struct-reload", "nested-field"):
     # Choose an isolated destination for the editor’s normal Save Scene action.
     scene_path = work / "StructFields.wiscene"
     dialogs = work / "dialogs"
@@ -875,14 +875,18 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active")
             capture("parameter-default.png")
-        elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field", "struct-field"):
-            if args.mode in ("enum-field", "struct-field"):
+        elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field", "struct-field", "nested-field"):
+            if args.mode in ("enum-field", "struct-field", "nested-field"):
                 click(1100,76)
                 for _ in range(1 if args.mode == "enum-field" else 2):
                     keyboard("Down")
                 keyboard("Return")
                 click(1100,111)
-                see("Opened Persistent enum state" if args.mode == "enum-field" else "Opened Persistent item")
+                see({
+                    "enum-field": "Opened Persistent enum state",
+                    "struct-field": "Opened Persistent item",
+                    "nested-field": "Opened Persistent inventory slot",
+                }[args.mode])
             scalar_type, value, type_steps = {
                 "unsigned": ("u32", "4294967295", 1),
                 "double": ("f64", "1.0000000000000002", 3),
@@ -890,6 +894,7 @@ with log.open("w") as output:
                 "string-field": ("string", "ready for play", 7),
                 "enum-field": ("enum:4890", "123", 8),
                 "struct-field": ("struct:5290", "", 10),
+                "nested-field": ("struct:5292", "", 11),
             }[args.mode]
             click(1110,611)
             keyboard("Up")
@@ -924,7 +929,7 @@ with log.open("w") as output:
             click(585,26)
             see("Native patch active")
             capture(f"{args.mode}-graph.png")
-            if args.mode == "struct-field":
+            if args.mode in ("struct-field", "nested-field"):
                 click(1100,538)
                 see("Event assigned to scene actor")
                 click(657,26)
@@ -933,7 +938,8 @@ with log.open("w") as output:
                 click(724,26)
                 see("Play stopped")
                 click(785,26)
-                keyboard("s", control=True)
+                time.sleep(1)
+                click(908,17)
                 wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode == "struct-reload":
             click(1100,76)

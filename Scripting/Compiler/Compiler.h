@@ -118,7 +118,7 @@ namespace bitforge::scripting
 		Scalar initial = 0;
 		std::string text{};
 		std::vector<Id> cases{};
-		std::vector<StructField> struct_fields{};
+		StructLayouts struct_layouts{};
 		EnumCases struct_cases{};
 		bool operator==(const ScriptVariableDefinition&) const = default;
 	};

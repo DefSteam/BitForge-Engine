@@ -64,6 +64,8 @@ namespace wi::gameplay
 		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct };
 		static constexpr size_t MaxStringBytes = 4 * 1024 * 1024;
 		static constexpr size_t MaxStructFields = 256;
+		static constexpr size_t MaxStructDepth = 16;
+		static constexpr size_t MaxExpandedStructFields = 4096;
 		struct StructField
 		{
 			uint64_t id = 0;
@@ -71,6 +73,8 @@ namespace wi::gameplay
 			uint64_t value = 0;
 			std::string text{};
 			uint64_t enum_type = 0;
+			uint64_t struct_type = 0;
+			std::vector<StructField> fields{};
 			bool operator==(const StructField&) const = default;
 		};
 		struct Variable

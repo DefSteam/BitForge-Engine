@@ -59,32 +59,22 @@ namespace bitforge::scripting
 		}
 	}
 
-	bool ScriptWorld::InitializeActorScriptStruct(void* context, Id member, Id type,
-		std::span<const StructFieldInitializer> fields) noexcept
+	bool ScriptWorld::InitializeActorScriptStruct(void* context, Id member, Id type, StructSchema schema) noexcept
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		auto* component = static_cast<Component*>(context);
-		if (!component || type == 0 || type >= StructTypeBit || fields.empty() || fields.size() > MaxStructFields)
+		if (!component || type == 0 || type >= StructTypeBit || !schema.layout)
 			return false;
 		try
 		{
-			std::vector<Component::StructField> defaults(fields.size());
-			for (std::size_t i = 0; i < fields.size(); ++i)
-				if (!StoreStructField(fields[i].field, {}, defaults[i]))
-					return false;
 			std::span<const Component::StructField> stored;
-			if (!component->InitializeStruct(member, type, std::move(defaults)) ||
-				!component->ReadStruct(member, type, stored) || stored.size() != fields.size())
-				return false;
-			for (std::size_t i = 0; i < stored.size(); ++i)
-			{
-				const auto& expected = fields[i];
-				const auto& leaf = stored[i];
-				if (leaf.id != expected.field.id || ScriptType(leaf.type, leaf.enum_type) != expected.field.type ||
-					(IsEnumType(expected.field.type) && !std::ranges::binary_search(expected.cases, leaf.value)))
-					return false;
-			}
-			return true;
+			Id invalid_field = 0;
+			if (component->ReadStruct(member, type, stored))
+				return StoredStructMatches(stored, StructType(type), schema, invalid_field);
+			auto budget = MaxExpandedStructFields;
+			Component::StructField root;
+			return StoreStructDefault({member, StructType(type), 0}, schema, root, budget, 0) &&
+				component->InitializeStruct(member, type, std::move(root.fields));
 		}
 		catch (...)
 		{

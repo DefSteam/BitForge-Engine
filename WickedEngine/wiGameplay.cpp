@@ -46,23 +46,34 @@ namespace wi::gameplay
 				type == ActorScriptComponent::VariableType::I64 || type == ActorScriptComponent::VariableType::U64 ||
 				value <= std::numeric_limits<uint32_t>::max();
 		}
-		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields)
+		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields,
+			size_t depth, size_t& field_budget, size_t& string_budget)
 		{
 			using Type = ActorScriptComponent::VariableType;
-			if (fields.empty() || fields.size() > ActorScriptComponent::MaxStructFields)
+			if (depth > ActorScriptComponent::MaxStructDepth || fields.empty() ||
+				fields.size() > ActorScriptComponent::MaxStructFields || fields.size() > field_budget)
 				return false;
-			size_t remaining = ActorScriptComponent::MaxStringBytes;
+			field_budget -= fields.size();
 			uint64_t previous = 0;
 			for (const auto& field : fields)
 			{
 				if (field.id <= previous)
 					return false;
 				previous = field.id;
+				if (field.type == Type::Struct)
+				{
+					if (field.struct_type == 0 || field.value != 0 || field.enum_type != 0 || !field.text.empty() ||
+						!ValidStructFields(field.fields, depth + 1, field_budget, string_budget))
+						return false;
+					continue;
+				}
+				if (field.struct_type != 0 || !field.fields.empty())
+					return false;
 				if (field.type == Type::String)
 				{
-					if (field.value != 0 || field.enum_type != 0 || field.text.size() > remaining)
+					if (field.value != 0 || field.enum_type != 0 || field.text.size() > string_budget)
 						return false;
-					remaining -= field.text.size();
+					string_budget -= field.text.size();
 				}
 				else if (!field.text.empty() ||
 					(field.type == Type::Enum ? field.enum_type == 0 || field.value == 0 :
@@ -70,6 +81,13 @@ namespace wi::gameplay
 					return false;
 			}
 			return true;
+		}
+
+		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields)
+		{
+			size_t field_budget = ActorScriptComponent::MaxExpandedStructFields;
+			size_t string_budget = ActorScriptComponent::MaxStringBytes;
+			return ValidStructFields(fields, 1, field_budget, string_budget);
 		}
 
 		template<typename Variables, typename Iterator>
@@ -291,6 +309,33 @@ namespace wi::gameplay
 				}
 				return true;
 			};
+			const auto read_struct = [&](auto&& self, auto& variable, uint64_t payload, size_t depth,
+				size_t& fields_left, size_t& strings_left) -> bool {
+				if (depth > MaxStructDepth || payload == 0 || end - archive.GetPos() < sizeof(uint64_t))
+					return false;
+				uint64_t size;
+				archive >> size;
+				if (size == 0 || size > MaxStructFields || size > fields_left ||
+					size > (end - archive.GetPos()) / field_header)
+					return false;
+				fields_left -= static_cast<size_t>(size);
+				variable.struct_type = payload;
+				variable.fields.resize(static_cast<size_t>(size));
+				for (auto& field : variable.fields)
+				{
+					uint64_t child_payload;
+					if (!read_record(field, child_payload))
+						return false;
+					if (field.type == VariableType::Struct)
+					{
+						if (version < 6 || !self(self, field, child_payload, depth + 1, fields_left, strings_left))
+							return false;
+					}
+					else if (!read_leaf(field, child_payload, strings_left))
+						return false;
+				}
+				return true;
+			};
 			variables.resize(static_cast<size_t>(count));
 			for (auto& variable : variables)
 			{
@@ -301,38 +346,12 @@ namespace wi::gameplay
 					return;
 				}
 				size_t string_budget = MaxStringBytes;
-				if (version >= 5 && variable.type == VariableType::Struct)
-				{
-					if (payload == 0 || end - archive.GetPos() < sizeof(uint64_t))
-					{
-						fail();
-						return;
-					}
-					uint64_t size;
-					archive >> size;
-					if (size == 0 || size > MaxStructFields || size > (end - archive.GetPos()) / field_header)
-					{
-						fail();
-						return;
-					}
-					variable.struct_type = payload;
-					variable.fields.resize(static_cast<size_t>(size));
-					for (auto& field : variable.fields)
-					{
-						if (!read_record(field, payload) || field.type == VariableType::Struct ||
-							!read_leaf(field, payload, string_budget))
-						{
-							fail();
-							return;
-						}
-					}
-					if (!ValidStructFields(variable.fields))
-					{
-						fail();
-						return;
-					}
-				}
-				else if (!read_leaf(variable, payload, string_budget))
+				size_t field_budget = MaxExpandedStructFields;
+				const bool valid = version >= 5 && variable.type == VariableType::Struct ?
+					read_struct(read_struct, variable, payload, 1, field_budget, string_budget) &&
+						ValidStructFields(variable.fields) :
+					read_leaf(variable, payload, string_budget);
+				if (!valid)
 				{
 					fail();
 					return;
@@ -356,10 +375,11 @@ namespace wi::gameplay
 				const auto supported = [&](const Variable& field) {
 					return (version >= 3 || field.type != VariableType::String) &&
 						(version >= 4 || field.type != VariableType::Enum) &&
-						(version >= 5 || field.type != VariableType::Struct);
+						(field.type != VariableType::Struct || (version >= 5 && ValidStructFields(field.fields) &&
+							(version >= 6 || std::none_of(field.fields.begin(), field.fields.end(),
+								[](const StructField& child) { return child.type == VariableType::Struct; }))));
 				};
-				const auto count = version >= 5 ? variables.size() : static_cast<size_t>(
-					std::count_if(variables.begin(), variables.end(), supported));
+				const auto count = static_cast<uint64_t>(std::count_if(variables.begin(), variables.end(), supported));
 				archive << count;
 				const auto write_leaf = [&](const auto& field) {
 					if (field.type == VariableType::String)
@@ -371,23 +391,20 @@ namespace wi::gameplay
 							archive << field.enum_type;
 					}
 				};
-				for (const auto& variable : variables)
-				{
-					if (!supported(variable))
-						continue;
-					archive << variable.id << static_cast<uint8_t>(variable.type);
-					if (variable.type == VariableType::Struct)
+				const auto write_field = [&](auto&& self, const auto& field) -> void {
+					archive << field.id << static_cast<uint8_t>(field.type);
+					if (field.type == VariableType::Struct)
 					{
-						archive << variable.struct_type << static_cast<uint64_t>(variable.fields.size());
-						for (const auto& field : variable.fields)
-						{
-							archive << field.id << static_cast<uint8_t>(field.type);
-							write_leaf(field);
-						}
+						archive << field.struct_type << static_cast<uint64_t>(field.fields.size());
+						for (const auto& child : field.fields)
+							self(self, child);
 					}
 					else
-						write_leaf(variable);
-				}
+						write_leaf(field);
+				};
+				for (const auto& variable : variables)
+					if (supported(variable))
+						write_field(write_field, variable);
 
 				if (version >= 3)
 					archive.PatchUnknownJumpPosition(end_offset);
