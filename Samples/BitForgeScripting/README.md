@@ -139,3 +139,5 @@ In the editor, open the project and choose **Make Item** and **Read Item.Count**
 To reproduce live struct migration in the Linux Debug editor, run the smoke command above with `struct-reload` as the mode. It runs a reader from the `StructFields.bf` actor, adds a Boolean leaf to the declaration in another asset, and manually compiles during play. The native patch activates without restarting play.
 
 Use **Replace Item.Count** between a constructor and a field reader to update the count while preserving any existing copies. `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5381 57` checks the updated value.
+
+The `InventorySlot` example contains an `Item`. It creates defaults for both levels, replaces the nested count through typed field operations, and passes the updated slot to another graph. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5534 17`. The `nested-values` editor smoke opens the sample and compiles its Debug patch.

@@ -5,6 +5,9 @@ member 5290 struct "Item" "" ""
   meta "2" "Count:i32"
   meta "27" "State:enum:4890"
 endmember
+member 5292 struct "InventorySlot" "" ""
+  meta "1" "Item:struct:5290"
+endmember
 graph 5201 function "Make item"
   node 5202 "entry"
     pin 5203 exec-out "then" "" ""
@@ -252,4 +255,148 @@ graph 5381 function "Read the replacement count"
   edge 5386 5388
   edge 5390 5392
   edge 5393 5396
+endgraph
+graph 5501 function "Read slot count"
+  node 5502 "entry"
+    pin 5503 exec-out "then" "" ""
+    endpin
+    pin 5504 data-out "slot" "struct:5292" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5505 "struct_get"
+    meta "field" "1"
+    pin 5506 data-in "input" "struct:5292" ""
+    endpin
+    pin 5507 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5508 "struct_get"
+    meta "field" "2"
+    pin 5509 data-in "input" "struct:5290" ""
+    endpin
+    pin 5510 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 5511 "return"
+    pin 5512 exec-in "in" "" ""
+    endpin
+    pin 5513 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 5503 5512
+  edge 5504 5506
+  edge 5507 5509
+  edge 5510 5513
+endgraph
+graph 5514 function "Replace item in default slot"
+  node 5515 "entry"
+    pin 5516 exec-out "then" "" ""
+    endpin
+  endnode
+  node 5517 "local"
+    pin 5518 data-in "initial" "struct:5292" ""
+    endpin
+    pin 5519 data-out "value" "struct:5292" ""
+    endpin
+  endnode
+  node 5520 "struct_get"
+    meta "field" "1"
+    pin 5521 data-in "input" "struct:5292" ""
+    endpin
+    pin 5522 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5523 "struct_with"
+    meta "field" "2"
+    pin 5524 data-in "input" "struct:5290" ""
+    endpin
+    pin 5525 data-in "replacement" "i32" "17"
+    endpin
+    pin 5526 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5527 "struct_with"
+    meta "field" "1"
+    pin 5528 data-in "input" "struct:5292" ""
+    endpin
+    pin 5529 data-in "replacement" "struct:5290" ""
+    endpin
+    pin 5530 data-out "value" "struct:5292" ""
+    endpin
+  endnode
+  node 5531 "return"
+    pin 5532 exec-in "in" "" ""
+    endpin
+    pin 5533 data-in "value" "struct:5292" ""
+    endpin
+  endnode
+  edge 5516 5532
+  edge 5519 5521
+  edge 5519 5528
+  edge 5522 5524
+  edge 5526 5529
+  edge 5530 5533
+endgraph
+graph 5534 function "Read updated slot"
+  node 5535 "entry"
+    pin 5536 exec-out "then" "" ""
+    endpin
+  endnode
+  node 5537 "local"
+    pin 5538 data-in "initial" "struct:5292" ""
+    endpin
+    pin 5539 data-out "value" "struct:5292" ""
+    endpin
+  endnode
+  node 5540 "local"
+    pin 5541 data-in "initial" "i32" "0"
+    endpin
+    pin 5542 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 5543 "call"
+    meta "graph" "5514"
+    meta "result" "5537"
+    pin 5544 exec-in "in" "" ""
+    endpin
+    pin 5545 exec-out "then" "" ""
+    endpin
+  endnode
+  node 5546 "call"
+    meta "graph" "5501"
+    meta "result" "5540"
+    pin 5547 exec-in "in" "" ""
+    endpin
+    pin 5548 exec-out "then" "" ""
+    endpin
+    pin 5549 data-in "arg0" "struct:5292" ""
+    endpin
+  endnode
+  node 5550 "return"
+    pin 5551 exec-in "in" "" ""
+    endpin
+    pin 5552 data-in "value" "i32" ""
+    endpin
+  endnode
+  node 5553 "struct_get"
+    meta "field" "1"
+    pin 5554 data-in "input" "struct:5292" ""
+    endpin
+    pin 5555 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5556 "make_struct"
+    pin 5557 data-in "field_1" "struct:5290" ""
+    endpin
+    pin 5558 data-out "value" "struct:5292" ""
+    endpin
+  endnode
+  edge 5536 5544
+  edge 5539 5554
+  edge 5542 5552
+  edge 5545 5547
+  edge 5548 5551
+  edge 5555 5557
+  edge 5558 5549
 endgraph

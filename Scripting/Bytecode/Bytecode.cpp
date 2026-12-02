@@ -107,15 +107,8 @@ namespace bitforge::scripting
 		{
 			if (!IsStructType(type))
 				return ValidLeaf(fn.enum_cases, type, value, strings);
-			const auto& layout = fn.struct_layouts.at(type);
-			std::span<const StructField> fields;
-			if (!structs.Read(type, value, fields) || fields.size() != layout.size())
-				return false;
-			for (std::size_t i = 0; i < fields.size(); ++i)
-				if (fields[i].id != layout[i].id || fields[i].type != layout[i].type ||
-					!ValidLeaf(fn.enum_cases, fields[i].type, fields[i].value, strings))
-					return false;
-			return true;
+			return structs.Matches(type, value, [&](ValueType nested) { return FindStructLayout(fn.struct_layouts, nested); },
+				[&](const StructField& leaf) { return ValidLeaf(fn.enum_cases, leaf.type, leaf.value, strings); });
 		}
 
 		bool CheckSignature(const Signature& signature)
@@ -174,8 +167,8 @@ namespace bitforge::scripting
 				Id previous = 0;
 				for (const auto& field : fields)
 				{
-					if (field.id <= previous || !IsValue(field.type) || IsStructType(field.type) ||
-						!ValidLeaf(fn.enum_cases, field.type, field.value, {}))
+					if (field.id <= previous || !IsValue(field.type) ||
+						(IsStructType(field.type) ? field.value != 0 : !ValidLeaf(fn.enum_cases, field.type, field.value, {})))
 						return fail("invalid bytecode struct field");
 					previous = field.id;
 				}
@@ -183,6 +176,8 @@ namespace bitforge::scripting
 				if (!inserted && *entry->second != fields)
 					return fail("inconsistent bytecode struct declaration");
 			}
+			if (!ValidStructLayouts(fn.struct_layouts))
+				return fail("invalid bytecode struct nesting");
 			const auto declared = [&](ValueType type) {
 				if (IsEnumType(type))
 					return fn.enum_cases.contains(type);
@@ -593,7 +588,8 @@ namespace bitforge::scripting
 					Scalar initial = local.initial;
 					if (local.type == ValueType::String && !strings.Intern(local.text, initial))
 						return Fault::Runtime;
-					if (IsStructType(local.type) && !structs.Create(local.type, fn.struct_layouts.at(local.type), initial))
+					if (IsStructType(local.type) && !structs.Default(local.type,
+						[&](ValueType type) { return FindStructLayout(fn.struct_layouts, type); }, initial))
 						return Fault::Runtime;
 					frame.locals.push_back(initial);
 				}

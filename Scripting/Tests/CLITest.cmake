@@ -32,6 +32,11 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 538
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5381 returned 57")
     message(FATAL_ERROR "struct replacement and field read failed: ${output}${error}")
 endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5534 17
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5534 returned 17")
+    message(FATAL_ERROR "nested struct defaults and replacement failed: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" validate "${project}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "1 graph\\(s\\) semantically validated")

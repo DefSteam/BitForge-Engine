@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -223,6 +223,11 @@ elif args.mode in ("struct-field", "struct-reload"):
         structs_path.write_text(structs_path.read_text().split("\ngraph ", 1)[0] + "\n")
     entry = work / "StructFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Struct field smoke"\nsource-root "."\n')
+elif args.mode == "nested-values":
+    fixture = samples / "ControlFlow" / "Structs.bf"
+    shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
+    entry = work / "NestedValues.bfproj"
+    entry.write_text('bitforge-project 1\nname "Nested struct smoke"\nsource-root "."\n')
 elif args.mode == "string-field":
     fixture = samples / "Actor" / "StringFields.bf"
 elif args.mode == "parameter-default":
@@ -308,7 +313,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload"):
@@ -790,6 +795,17 @@ with log.open("w") as output:
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
+        elif args.mode == "nested-values":
+            click(1100,76)
+            keyboard("Down")
+            keyboard("Return")
+            click(1100,111)
+            see("Opened Struct values")
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"5200","5534","17"],check=True)
+            capture("nested-values.png")
         elif args.mode == "struct-values":
             for index in (39, 40, 41):
                 click(1090,251)

@@ -993,6 +993,8 @@ namespace
 			Require(changed.fault == Fault::None && changed_label.fault == Fault::None && changed_label.value == new_label &&
 				session.RunLifecycle(read, std::array{item.value}, host).value == label.value,
 				"replacement crosses the Debug boundary and preserves the previous value");
+			const auto nested = session.RunLifecycle({5200, 5534}, {}, host);
+			Require(nested.fault == Fault::None && nested.value == 17, "nested struct values cross the Debug dispatch boundary");
 			return item.value;
 		};
 		Require(session.ManualCompile(assets), "compile structs in Debug");

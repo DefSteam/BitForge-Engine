@@ -92,6 +92,12 @@ namespace bitforge::scripting
 
 	using EnumCases = std::map<ValueType, std::vector<Id>>;
 	using StructLayouts = std::map<ValueType, std::vector<StructField>>;
+	bool ValidStructLayouts(const StructLayouts& layouts);
+	inline std::span<const StructField> FindStructLayout(const StructLayouts& layouts, ValueType type) noexcept
+	{
+		const auto found = layouts.find(type);
+		return found == layouts.end() ? std::span<const StructField>{} : std::span<const StructField>(found->second);
+	}
 
 	struct FunctionIR
 	{

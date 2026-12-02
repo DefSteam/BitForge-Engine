@@ -38,7 +38,10 @@ namespace bitforge::scripting
 		Id previous = 0;
 		for (const auto& field : fields)
 		{
-			const bool valid = field.type == ValueType::String || IsEnumType(field.type) || ValidScalar(field.type, field.value);
+			const StructField* child = nullptr;
+			std::size_t child_count = 0;
+			const bool valid = IsStructType(field.type) ? Read(field.type, field.value, child, child_count) :
+				field.type == ValueType::String || IsEnumType(field.type) || ValidScalar(field.type, field.value);
 			if (field.id <= previous || !valid)
 				return false;
 			previous = field.id;

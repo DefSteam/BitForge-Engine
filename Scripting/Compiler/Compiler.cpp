@@ -121,6 +121,38 @@ namespace bitforge::scripting
 		return name == "string" ? std::optional{ValueType::String} : ParseScalarType(name);
 	}
 
+	bool ValidStructLayouts(const StructLayouts& layouts)
+	{
+		struct Extent { std::size_t depth = 0, fields = 0; };
+		std::map<ValueType, Extent> extents;
+		const auto visit = [&](auto&& self, ValueType type, std::size_t remaining) -> bool {
+			if (remaining == 0)
+				return false;
+			const auto [entry, inserted] = extents.try_emplace(type);
+			if (!inserted)
+				return entry->second.depth != 0 && entry->second.depth <= remaining;
+			const auto fields = FindStructLayout(layouts, type);
+			if (fields.empty())
+				return false;
+			Extent extent{1, fields.size()};
+			for (const auto& field : fields)
+			{
+				if (!IsStructType(field.type))
+					continue;
+				if (!self(self, field.type, remaining - 1))
+					return false;
+				const auto& child = extents.at(field.type);
+				extent.depth = std::max(extent.depth, 1 + child.depth);
+				extent.fields += child.fields;
+				if (extent.fields > MaxExpandedStructFields)
+					return false;
+			}
+			entry->second = extent;
+			return true;
+		};
+		return std::ranges::all_of(layouts, [&](const auto& entry) { return visit(visit, entry.first, MaxStructDepth); });
+	}
+
 	std::optional<StructFieldDeclaration> ParseStructField(std::string_view key, std::string_view spec)
 	{
 		Id id;
@@ -129,7 +161,7 @@ namespace bitforge::scripting
 			separator == 0 || separator == std::string_view::npos)
 			return std::nullopt;
 		const auto type = ParsePinType(spec.substr(separator + 1));
-		if (!type || *type == ValueType::Void || IsStructType(*type))
+		if (!type || *type == ValueType::Void)
 			return std::nullopt;
 		return StructFieldDeclaration{id, spec.substr(0, separator), *type};
 	}
@@ -1072,21 +1104,21 @@ namespace bitforge::scripting
 				if (IsEnumType(type))
 					output.enum_cases.try_emplace(type, enums->at(type));
 			};
-			const auto record_type = [&](ValueType type) {
+			const auto record_type = [&](auto&& self, ValueType type) -> void {
 				record_enum(type);
 				if (IsStructType(type))
 				{
 					const auto& layout = structs->at(type);
-					output.struct_layouts.try_emplace(type, layout);
-					for (const auto& field : layout)
-						record_enum(field.type);
+					if (output.struct_layouts.try_emplace(type, layout).second)
+						for (const auto& field : layout)
+							self(self, field.type);
 				}
 			};
 			for (const auto type : output.registers)
-				record_type(type);
+				record_type(record_type, type);
 			for (const auto& local : output.locals)
-				record_type(local.type);
-			record_type(output.signature.result);
+				record_type(record_type, local.type);
+			record_type(record_type, output.signature.result);
 			return reachable_return || Fail("no reachable return");
 		}
 
@@ -1166,6 +1198,11 @@ namespace bitforge::scripting
 					std::ranges::sort(it->second, {}, &StructField::id);
 				}
 			}
+			if (!ValidStructLayouts(layouts))
+			{
+				current = {};
+				return Fail("struct layouts must be acyclic, declared, and within depth and field limits");
+			}
 			for (const auto* asset : assets)
 			{
 				current = {asset->id, 0};
@@ -1187,6 +1224,8 @@ namespace bitforge::scripting
 						const auto schema = layouts.find(*type);
 						if (schema == layouts.end() || !member.default_value.empty())
 							return Fail("struct actor fields require a declared type and an empty initializer");
+						if (std::ranges::any_of(schema->second, [](const StructField& field) { return IsStructType(field.type); }))
+							return Fail("nested structs are not yet supported as actor variables");
 						ScriptVariableDefinition field{member_id, *type, 0};
 						field.struct_fields = schema->second;
 						for (const auto& leaf : field.struct_fields)

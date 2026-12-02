@@ -889,6 +889,81 @@ namespace
 			"reject duplicate project struct IDs");
 	}
 
+	void CheckNestedStructs(const std::filesystem::path& samples)
+	{
+		auto values = Load(samples / "ControlFlow" / "Structs.bf");
+		auto enums = Load(samples / "ControlFlow" / "Enums.bf");
+		// Resolve nested types across asset boundaries independently of source ordering.
+		enums.members.insert(values.members.extract(5292));
+		const Source* sources[]{&values, &enums};
+		constexpr auto item = StructType(5290);
+		constexpr auto slot = StructType(5292);
+		constexpr FunctionId read{5200, 5501}, replace{5200, 5514}, wrapper{5200, 5534};
+
+		ProgramIR ir;
+		CompileError error;
+		if (!Compile(sources, {}, ir, error))
+			throw std::runtime_error(error.message);
+		const auto bytecode = Encode(ir);
+		const auto vm = VerifiedBytecode::Verify(bytecode, {}, error);
+		Require(vm.has_value(), error.message);
+		Require(vm->Functions().at(read).struct_layouts.contains(item) &&
+			vm->Functions().at(read).enum_cases.contains(EnumType(4890)), "field access includes the transitive layout and enum cases");
+		StructStorage structs, foreign;
+		const NativeHost host{.structs = structs.Access()};
+		const auto interpreted = Execute(*vm, wrapper, {}, host);
+		const auto native = generated::graph_5200_5534(host);
+		Require(interpreted.fault == Fault::None && native.fault == Fault::None &&
+			interpreted.value == 17 && native.value == 17, "nested defaults, reads, and replacements agree across backends");
+
+		const auto original = [&](ValueType type) { return FindStructLayout(ir.struct_layouts, type); };
+		Scalar before, after, child, leaf;
+		Require(host.structs.Default(slot, original, before) &&
+			host.structs.Get(slot, before, 1, item, child) &&
+			host.structs.Get(item, child, 27, EnumType(4890), leaf) && leaf == EncodeU64(123),
+			"nested locals produce the child's enum default");
+		const auto replacement = generated::graph_5200_5514(host);
+		Require(replacement.fault == Fault::None, "native returns the nested struct");
+		after = replacement.value;
+		Require(Execute(*vm, read, std::array{before}, host).value == 0 &&
+			generated::graph_5200_5501(host, after).value == 17, "existing nested values retain their old fields");
+
+		Scalar foreign_child, malformed;
+		Require(foreign.Access().Default(item, original, foreign_child) &&
+			!host.structs.Create(slot, std::array{StructField{1, item, foreign_child}}, malformed),
+			"storage rejects nested handles from another invocation");
+		Require(host.structs.Create(item, std::array{StructField{2, ValueType::I32, 9}}, child) &&
+			host.structs.Create(slot, std::array{StructField{1, item, child}}, malformed), "model a native caller with a malformed child");
+		Require(Execute(*vm, read, std::array{malformed}, host).fault == Fault::InvalidArguments &&
+			generated::graph_5200_5501(host, malformed).fault == Fault::InvalidArguments,
+			"both backends inspect the child's complete layout at the call boundary");
+
+		auto broken = bytecode;
+		broken.at(read).struct_layouts.erase(item);
+		Require(!VerifiedBytecode::Verify(std::move(broken), {}, error), "bytecode rejects a missing child definition");
+		broken = {{replace, bytecode.at(replace)}};
+		broken.at(replace).struct_layouts.at(slot)[0].type = slot;
+		Require(!VerifiedBytecode::Verify(std::move(broken), {}, error) && error.message == "invalid bytecode struct nesting",
+			"bytecode rejects a recursive layout");
+		auto& field = enums.members.at(5292).metadata.at("1");
+		field = "Item:struct:5292";
+		Require(!Compile(sources, {}, ir, error), "source rejects recursive by-value structs");
+		field = "Item:struct:9999";
+		Require(!Compile(sources, {}, ir, error), "source rejects an undeclared child type");
+
+		StructLayouts excessive;
+		for (std::size_t i = 1; i <= MaxStructDepth; ++i)
+			excessive[StructType(i)] = {{1, StructType(i + 1), 0}};
+		excessive[StructType(MaxStructDepth + 1)] = {{1, ValueType::Bool, 0}};
+		Require(!ValidStructLayouts(excessive), "layout validation limits nesting depth");
+		excessive.clear();
+		excessive[StructType(4)] = {{1, ValueType::Bool, 0}};
+		for (Id i = 1; i <= 3; ++i)
+			for (Id child_id = 1; child_id <= 17; ++child_id)
+				excessive[StructType(i)].push_back({child_id, StructType(i + 1), 0});
+		Require(!ValidStructLayouts(excessive), "layout validation limits expanded size even when child types repeat");
+	}
+
 	void CheckStringOperations(const std::filesystem::path& samples)
 	{
 		const auto source = Load(samples / "ControlFlow" / "Strings.bf");
@@ -1547,6 +1622,7 @@ int main(int argc, char** argv)
 		CheckStringOperations(samples);
 		CheckEnums(samples);
 		CheckStructs(samples);
+		CheckNestedStructs(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);
