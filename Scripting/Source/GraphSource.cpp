@@ -17,7 +17,7 @@ using namespace std::string_view_literals;
 
 namespace bitforge::scripting
 {
-	Id StructPinReference(const Pin& pin, const char* key)
+	Id ReadPinReference(const Pin& pin, const char* key)
 	{
 		const auto found = pin.metadata.find(key);
 		if (found == pin.metadata.end())
@@ -32,7 +32,7 @@ namespace bitforge::scripting
 	bool HasExpandedStructPin(const Node& node, Id parent)
 	{
 		return parent && std::ranges::any_of(node.pins, [parent](const auto& entry) {
-			return StructPinReference(entry.second, StructParentKey) == parent;
+			return ReadPinReference(entry.second, StructParentKey) == parent;
 		});
 	}
 
@@ -40,7 +40,9 @@ namespace bitforge::scripting
 	{
 		if (pin.kind == PinKind::DataIn)
 			return pin.default_value;
-		if (!IsFunctionParameter(graph, node, pin))
+		const bool macro_input = graph == GraphKind::Macro && node.operation == "macro_entry" &&
+			pin.kind == PinKind::DataOut && !IsStructFieldPin(pin);
+		if (!IsFunctionParameter(graph, node, pin) && !macro_input)
 			return std::nullopt;
 		const auto found = pin.metadata.find(ParameterDefaultKey);
 		return found == pin.metadata.end() ? std::string_view{} : std::string_view(found->second);

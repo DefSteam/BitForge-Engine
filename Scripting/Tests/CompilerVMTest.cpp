@@ -913,6 +913,54 @@ namespace
 			"reject duplicate project struct IDs");
 	}
 
+	void CheckMacros(const std::filesystem::path& samples)
+	{
+		auto definitions = Load(samples / "ControlFlow" / "Macros.bf");
+		auto callers = Load(samples / "ControlFlow" / "MacroUse.bf");
+		const Source* sources[]{&callers, &definitions};
+		constexpr FunctionId choice{6200, 6201};
+		CompileError error;
+		ProgramIR ir;
+		if (!Compile(sources, {}, ir, error))
+			throw std::runtime_error(error.message);
+		Require(ir.functions.size() == 1 && ir.functions.contains(choice), "macros have no runtime entry points");
+		const auto vm = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(vm.has_value(), error.message);
+		for (const auto [choose, accept, amount, expected] : {
+			std::array<Scalar, 4>{1, 1, 32, 42}, {1, 0, INT64_MAX, -1}, {0, 1, INT64_MAX, -1}})
+		{
+			const auto interpreted = Execute(*vm, choice, std::array{choose, accept, amount});
+			const auto native = generated::graph_6200_6201({}, choose, accept, amount);
+			Require(interpreted.fault == Fault::None && native.fault == Fault::None &&
+				interpreted.value == expected && native.value == expected,
+				"expanded execution inputs and outputs agree and evaluate values only on the chosen path");
+		}
+		const auto overflow = Execute(*vm, choice, std::array<Scalar, 3>{1, 1, INT64_MAX});
+		const auto native_fault = generated::graph_6200_6201({}, 1, 1, INT64_MAX);
+		Require(overflow.fault == Fault::Arithmetic && native_fault.fault == overflow.fault &&
+			overflow.location == SourceLocation{choice, 6212, 0} && native_fault.location == overflow.location,
+			"a fault in a nested macro maps back to the authored caller in both backends");
+
+		auto& call = callers.graphs.at(choice.graph).nodes.at(6212);
+		auto& port = call.pins.at(6216);
+		port.type = "i32";
+		Require(!Compile(sources, {}, ir, error) && error.location == SourceLocation{choice, 6212, 6216},
+			"macro call rejects a pin that disagrees with its declared type");
+		port.type = "i64";
+		callers.graphs.at(choice.graph).nodes.at(6202).pins.at(6206).type = "i32";
+		Require(Compile(sources, {}, ir, error), "macro boundary accepts ordinary safe numeric widening");
+		const auto widened = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(widened && Execute(*widened, choice, std::array<Scalar, 3>{1, 1, 32}).value == 42,
+			"widening is preserved at the expanded macro boundary");
+
+		auto recursive = call;
+		recursive.metadata.erase("asset");
+		definitions.graphs.at(6001).nodes.emplace(6212, std::move(recursive));
+		const Source* unused_macro[]{&definitions};
+		Require(!Compile(unused_macro, {}, ir, error) && error.message == "recursive macro expansion" &&
+			error.location == SourceLocation{{6000, 6020}, 6031, 0}, "reject mutually recursive macros even when unused");
+	}
+
 	void CheckNestedStructs(const std::filesystem::path& samples)
 	{
 		auto values = Load(samples / "ControlFlow" / "Structs.bf");
@@ -1705,6 +1753,7 @@ int main(int argc, char** argv)
 		CheckEnums(samples);
 		CheckStructs(samples);
 		CheckNestedStructs(samples);
+		CheckMacros(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

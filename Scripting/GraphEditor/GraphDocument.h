@@ -44,6 +44,8 @@ namespace bitforge::scripting
 		bool RenameGraphs(const std::map<Id, std::string>& names, Diagnostic& diagnostic);
 		std::optional<GraphPinAddress> AddParameter(Id graph, std::string name, std::string type,
 			std::string default_value, Diagnostic& diagnostic);
+		std::optional<GraphPinAddress> AddMacroPort(Id graph, Id boundary, std::string name, std::string type,
+			std::string default_value, Diagnostic& diagnostic);
 		std::optional<Id> AddCall(Id graph, const Source& asset, Id function,
 			NodePosition position, NodePosition result_position, Diagnostic& diagnostic);
 		bool AddNode(Id graph, Id id, Node node, NodePosition position, Diagnostic& diagnostic);

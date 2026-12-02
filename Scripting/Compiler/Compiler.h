@@ -139,5 +139,9 @@ namespace bitforge::scripting
 		ProgramIR& output, CompileError& error);
 	// Read a function's typed interface without resolving its body or calls.
 	bool DescribeFunction(const Source& asset, Id graph, Signature& signature, CompileError& error);
+	inline constexpr char MacroPortKey[] = "macro_port";
+	// The returned ports have caller-facing directions and are keyed by the
+	// stable IDs of the pins on the macro boundary.
+	bool DescribeMacro(const Source& asset, Id graph, std::map<Id, Pin>& ports, CompileError& error);
 	void WriteIR(std::ostream& output, const ProgramIR& program);
 }

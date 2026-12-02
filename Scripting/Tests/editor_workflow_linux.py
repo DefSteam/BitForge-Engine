@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -245,6 +245,11 @@ elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "re
         shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
+elif args.mode == "macro-authoring":
+    fixture = samples / "Source" / "Answer.bf"
+    shutil.copy2(fixture.with_suffix(".bflayout"), layout)
+    entry = work / "MacroAuthoring.bfproj"
+    entry.write_text('bitforge-project 1\nname "Macro authoring smoke"\nsource-root "."\n')
 elif args.mode == "struct-values":
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -324,7 +329,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -806,6 +811,42 @@ with log.open("w") as output:
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
+        elif args.mode == "macro-authoring":
+            click(1210,230)
+            see("Macro created")
+            click(1130,225)
+            see("Select a macro boundary")
+            for count, (x, spec) in enumerate(((100, "value:i32=57"), (490, "total:i32")), 1):
+                click(x,161)
+                click(136,69)
+                keyboard("a", True)
+                type_text(spec)
+                click(369,69)
+                wait_for(lambda: text().count("Macro port added") >= count)
+            click(1218,69)
+            drag((246,152),(394,152))
+            see("Wire updated")
+            click(1100,165)
+            keyboard("Return")
+            click(1130,225)
+            see("Add a parameter with")
+            click(610,69)
+            keyboard("Down")
+            keyboard("Return")
+            click(1073,69)
+            see("Call added")
+            click(1218,69)
+            drag((714,150),(269,172))
+            wait_for(lambda: text().count("Wire updated") >= 2)
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            assert 'macro "Macro 2"' in saved and saved.count('meta "macro_port"') == 2
+            click(585,26)
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
+            capture("macro-authoring.png")
         elif args.mode == "struct-pins":
             click(1100,76)
             keyboard("Down")

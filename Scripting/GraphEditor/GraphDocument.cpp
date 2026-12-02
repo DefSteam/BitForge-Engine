@@ -270,8 +270,22 @@ namespace bitforge::scripting
 	bool GraphDocument::AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic)
 	{
 		auto revision = Current();
-		if (!revision.logic.graphs.emplace(id, Graph{kind, std::move(name), {}, {}, {}}).second)
+		auto [graph, added] = revision.logic.graphs.emplace(id, Graph{kind, std::move(name), {}, {}, {}});
+		if (!added)
 			return Fail(diagnostic, "graph ID already exists");
+		if (kind == GraphKind::Macro)
+		{
+			if (next_id && id >= next_id)
+				next_id = id + 1;
+			const auto entry = NewId();
+			const auto exit = NewId();
+			if (!entry || !exit)
+				return Fail(diagnostic, "node ID space exhausted");
+			graph->second.nodes.emplace(entry, Node{"macro_entry"});
+			graph->second.nodes.emplace(exit, Node{"macro_exit"});
+			revision.layout.nodes[id][entry] = {10240, 20480};
+			revision.layout.nodes[id][exit] = {373760, 20480};
+		}
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
@@ -352,6 +366,45 @@ namespace bitforge::scripting
 		return address;
 	}
 
+	std::optional<GraphPinAddress> GraphDocument::AddMacroPort(Id graph, Id boundary, std::string name,
+		std::string type, std::string default_value, Diagnostic& diagnostic)
+	{
+		const auto fail = [&](std::string message) -> std::optional<GraphPinAddress> {
+			Fail(diagnostic, std::move(message));
+			return std::nullopt;
+		};
+		const bool execution = type == "exec";
+		const auto value_type = ParsePinType(type);
+		if (name.empty() || (!execution && !value_type) ||
+			(!default_value.empty() && (!value_type || !ValidPinLiteral(*value_type, default_value))))
+			return fail("Choose a port name, a value type or exec, and a compatible default.");
+		auto revision = Current();
+		const auto macro = revision.logic.graphs.find(graph);
+		if (macro == revision.logic.graphs.end() || macro->second.kind != GraphKind::Macro)
+			return fail("Select a macro graph.");
+		const auto node = macro->second.nodes.find(boundary);
+		if (node == macro->second.nodes.end() ||
+			(node->second.operation != "macro_entry" && node->second.operation != "macro_exit"))
+			return fail("Select the macro entry or exit node.");
+		const bool input = node->second.operation == "macro_entry";
+		const auto direction = execution ? (input ? PinKind::ExecOut : PinKind::ExecIn) :
+			(input ? PinKind::DataOut : PinKind::DataIn);
+		if (std::ranges::any_of(node->second.pins, [&](const auto& other) {
+			return other.second.kind == direction && other.second.name == name;
+		}))
+			return fail("The macro boundary already has a port with that name and direction.");
+		Pin pin{direction, std::move(name), execution ? std::string{} : std::move(type)};
+		if (input && !default_value.empty())
+			pin.metadata.emplace(ParameterDefaultKey, std::move(default_value));
+		else
+			pin.default_value = std::move(default_value);
+		const auto id = NewId();
+		node->second.pins.emplace(id, std::move(pin));
+		if (!GraphEdit(std::move(revision), diagnostic))
+			return std::nullopt;
+		return GraphPinAddress{graph, boundary, id};
+	}
+
 	std::optional<Id> GraphDocument::AddCall(Id graph, const Source& asset, Id function,
 		NodePosition location, NodePosition result_position, Diagnostic& diagnostic)
 	{
@@ -365,7 +418,34 @@ namespace bitforge::scripting
 		Signature signature;
 		CompileError error;
 		const bool local = asset.id == revision.logic.id;
-		if (!DescribeFunction(local ? revision.logic : asset, function, signature, error))
+		const auto& target_asset = local ? revision.logic : asset;
+		const auto target = target_asset.graphs.find(function);
+		const bool macro = target != target_asset.graphs.end() && target->second.kind == GraphKind::Macro;
+		if (macro)
+		{
+			std::map<Id, Pin> ports;
+			if (!DescribeMacro(target_asset, function, ports, error))
+			{
+				Fail(diagnostic, "Macro target: " + error.message);
+				return std::nullopt;
+			}
+			const auto node_id = NewId();
+			Node node{"macro", {}, {{"graph", std::to_string(function)}}};
+			if (!local)
+				node.metadata.emplace("asset", std::to_string(asset.id));
+			for (auto& [port, pin] : ports)
+			{
+				pin.default_value.clear();
+				pin.metadata.emplace(MacroPortKey, std::to_string(port));
+				node.pins.emplace(NewId(), std::move(pin));
+			}
+			parent->second.nodes.emplace(node_id, std::move(node));
+			revision.layout.nodes[graph][node_id] = location;
+			if (!GraphEdit(std::move(revision), diagnostic))
+				return std::nullopt;
+			return node_id;
+		}
+		if (!DescribeFunction(target_asset, function, signature, error))
 		{
 			Fail(diagnostic, "Call target: " + error.message);
 			return std::nullopt;
@@ -454,6 +534,8 @@ namespace bitforge::scripting
 		const auto pin = node->second.pins.find(address.pin);
 		if (pin == node->second.pins.end() || IsExecPin(pin->second.kind))
 			return Fail(diagnostic, "select a struct data pin");
+		if (node->second.operation == "macro_entry" || node->second.operation == "macro_exit")
+			return Fail(diagnostic, "expand the struct on a macro call or inside its body");
 		const auto type = ParsePinType(pin->second.type);
 		if (!type || !IsStructType(*type) || StructTypeId(*type) != type_id || declaration.kind != MemberKind::Struct ||
 			declaration.metadata.empty() || declaration.metadata.size() > MaxStructFields)
@@ -506,7 +588,7 @@ namespace bitforge::scripting
 			return Fail(diagnostic, "unknown pin");
 		std::multimap<Id, Id> children;
 		for (const auto& [id, pin] : node->second.pins)
-			if (const auto parent = StructPinReference(pin, StructParentKey))
+			if (const auto parent = ReadPinReference(pin, StructParentKey))
 				children.emplace(parent, id);
 		std::set<Id> removed;
 		std::vector<Id> pending{address.pin};

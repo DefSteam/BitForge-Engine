@@ -1,5 +1,6 @@
 #include "Compiler.h"
 #include "GraphSearch.h"
+#include "MacroExpansion.h"
 
 #include <algorithm>
 #include <charconv>
@@ -326,7 +327,8 @@ namespace bitforge::scripting
 			enum class Kind
 			{
 				Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert,
-				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField
+				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField,
+				Reroute, ExecReroute
 			} kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
@@ -340,7 +342,8 @@ namespace bitforge::scripting
 			{
 				return kind == Kind::Binary || kind == Kind::Convert ||
 					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate || kind == Kind::StringByteLength ||
-					kind == Kind::MakeStruct || kind == Kind::GetStructField || kind == Kind::WithStructField;
+					kind == Kind::MakeStruct || kind == Kind::GetStructField || kind == Kind::WithStructField ||
+					kind == Kind::Reroute;
 			}
 		};
 
@@ -397,8 +400,13 @@ namespace bitforge::scripting
 		{
 			const auto authored = [&](const auto& mappings, Id id) {
 				if (const auto graph = mappings.find(current); graph != mappings.end())
-					if (const auto found = graph->second.find(id); found != graph->second.end())
-						return found->second;
+					while (id)
+					{
+						const auto found = graph->second.find(id);
+						if (found == graph->second.end() || found->second == id)
+							break;
+						id = found->second;
+					}
 				return id;
 			};
 			return {current, authored(synthetic_nodes, node), authored(synthetic_pins, pin)};
@@ -415,6 +423,16 @@ namespace bitforge::scripting
 		bool Compiler::ExpandStructPins(Graph& graph)
 		{
 			std::set<Id> used;
+			const auto reserve_origins = [&](const auto& mappings) {
+				if (const auto origins = mappings.find(current); origins != mappings.end())
+					for (const auto& [id, authored] : origins->second)
+					{
+						used.insert(id);
+						used.insert(authored);
+					}
+			};
+			reserve_origins(synthetic_nodes);
+			reserve_origins(synthetic_pins);
 			std::set<Id> wired_inputs;
 			for (const auto& [node_id, node] : graph.nodes)
 			{
@@ -448,8 +466,8 @@ namespace bitforge::scripting
 				{
 					if (!IsStructFieldPin(pin))
 						continue;
-					const auto parent_id = StructPinReference(pin, StructParentKey);
-					const auto field_id = StructPinReference(pin, StructFieldKey);
+					const auto parent_id = ReadPinReference(pin, StructParentKey);
+					const auto field_id = ReadPinReference(pin, StructFieldKey);
 					const auto parent = node.pins.find(parent_id);
 					if (!parent_id || !field_id || parent == node.pins.end() || parent_id == pin_id ||
 						IsExecPin(pin.kind) || parent->second.kind != pin.kind)
@@ -755,6 +773,21 @@ namespace bitforge::scripting
 					if (!incoming() || !data("condition", ValueType::Bool) || !next("true") || !next("false"))
 						return false;
 				}
+				else if (op == "exec_reroute")
+				{
+					info.kind = Kind::ExecReroute;
+					if (!incoming() || !next("then"))
+						return false;
+				}
+				else if (op == "reroute")
+				{
+					info.kind = Kind::Reroute;
+					const auto input = ports.Take(PinKind::DataIn, "input");
+					if (!input.pin)
+						return Fail("reroute requires a typed input", id);
+					if (!output("value", input.type) || !read_input(input))
+						return false;
+				}
 				else if (op == "return")
 				{
 					info.kind = Kind::Return;
@@ -1027,6 +1060,14 @@ namespace bitforge::scripting
 				{
 					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
 						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
+					if (node.kind == Kind::Reroute)
+					{
+						if (!Expression(fn, output, block, node.inputs.front(), value, reuse, active))
+							return false;
+						active.erase(origin.id);
+						reuse.emplace(origin.id, value);
+						return true;
+					}
 					const bool has_rhs = node.kind == Kind::Binary || node.kind == Kind::WithStructField;
 					switch (node.kind)
 					{
@@ -1146,7 +1187,7 @@ namespace bitforge::scripting
 				const auto id = worklist[i];
 				const auto& node = fn.nodes.at(id);
 				BasicBlock block;
-				block.end.source = {current, id, 0};
+				block.end.source = Location(id, 0);
 				std::map<Id, Slot> reuse;
 				std::set<Id> active;
 				std::vector<Slot> values;
@@ -1170,7 +1211,7 @@ namespace bitforge::scripting
 				{
 					Instruction store{};
 					store.kind = Instruction::Kind::StoreLocal;
-					store.source = {current, id, node.inputs.front().id};
+					store.source = Location(id, node.inputs.front().id);
 					store.destination = node.local;
 					store.a = values.front();
 					block.instructions.push_back(std::move(store));
@@ -1179,7 +1220,7 @@ namespace bitforge::scripting
 				{
 					Instruction call{};
 					call.kind = node.kind == Kind::Call ? Instruction::Kind::Call : Instruction::Kind::Native;
-					call.source = {current, id, 0};
+					call.source = Location(id, 0);
 					call.destination = node.local; // Calls commit the result to a local on success.
 					call.callee = node.callee;
 					call.binding = node.binding;
@@ -1206,7 +1247,7 @@ namespace bitforge::scripting
 					block.end.destination_local = node.local;
 					block.end.first = successor(0);
 					block.end.second = successor(1);
-					block.end.source.pin = node.inputs.front().id;
+					block.end.source = Location(id, node.inputs.front().id);
 				}
 				else
 				{
@@ -1344,6 +1385,18 @@ namespace bitforge::scripting
 				current = {};
 				return Fail("struct layouts must be acyclic, declared, and within depth and field limits");
 			}
+			detail::MacroDefinitions macros;
+			if (!detail::LoadMacros(assets, macros, error))
+				return false;
+			for (const auto& [id, macro] : macros)
+			{
+				current = id;
+				for (const auto& [pin_id, pin] : macro.ports)
+					if (const auto type = ParsePinType(pin.type); type &&
+						((IsEnumType(*type) && !declared.contains(*type)) ||
+						(IsStructType(*type) && !layouts.contains(*type))))
+						return Fail("macro port requires a declared value type", 0, pin_id);
+			}
 			for (const auto* asset : assets)
 			{
 				current = {asset->id, 0};
@@ -1393,8 +1446,8 @@ namespace bitforge::scripting
 				{
 					current.graph = id;
 					if (id == 0 || !ids.insert(id).second ||
-						(graph.kind != GraphKind::Function && graph.kind != GraphKind::Event))
-						return Fail("expected a function or event graph with a unique ID");
+						(graph.kind != GraphKind::Function && graph.kind != GraphKind::Event && graph.kind != GraphKind::Macro))
+						return Fail("expected a function, event or macro graph with a unique ID");
 					for (const auto& [node_id, node] : graph.nodes)
 					{
 						if (node_id == 0 || !ids.insert(node_id).second)
@@ -1403,12 +1456,18 @@ namespace bitforge::scripting
 							if (pin_id == 0 || !ids.insert(pin_id).second)
 								return Fail("invalid or duplicate pin ID", node_id, pin_id);
 					}
+					if (graph.kind == GraphKind::Macro)
+						continue;
 					auto& fn = functions[current];
 					fn.graph = &graph;
-					if (HasStructFieldPins(graph))
+					const bool has_macros = detail::HasMacroCalls(graph);
+					if (has_macros || HasStructFieldPins(graph))
 					{
 						auto& expanded = expanded_graphs.emplace(current, graph).first->second;
-						if (!ExpandStructPins(expanded))
+						if (has_macros && !detail::ExpandMacroCalls(expanded, current, macros,
+							synthetic_nodes[current], synthetic_pins[current], error))
+							return false;
+						if (HasStructFieldPins(expanded) && !ExpandStructPins(expanded))
 							return false;
 						fn.graph = &expanded;
 					}

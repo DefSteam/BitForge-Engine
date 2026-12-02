@@ -9,7 +9,7 @@ target_include_directories(BitForgeScriptSource PUBLIC Source Runtime)
 target_compile_features(BitForgeScriptSource PUBLIC cxx_std_20)
 bitforge_enable_exceptions(BitForgeScriptSource)
 
-add_library(BitForgeScriptCompiler STATIC Compiler/Compiler.cpp)
+add_library(BitForgeScriptCompiler STATIC Compiler/Compiler.cpp Compiler/MacroExpansion.cpp)
 target_include_directories(BitForgeScriptCompiler PUBLIC Compiler Runtime)
 target_link_libraries(BitForgeScriptCompiler PUBLIC BitForgeScriptSource)
 bitforge_enable_exceptions(BitForgeScriptCompiler)

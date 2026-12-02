@@ -195,7 +195,7 @@ namespace bitforge::editor
 
 	struct GraphWorkspace::State
 	{
-		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddNode, DeleteNode,
+		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
@@ -466,7 +466,9 @@ namespace bitforge::editor
 			Button("Add event",Action::AddGraph,10,134,112,true);
 			Button("Add function",Action::AddFunction,128,134,116,true);
 			Place(ui.create_button(controls,"Parameters and calls",[this] { action = Action::ToggleFunctions; }),
-				10,165,rail-20,20,true);
+				10,165,142,20,true);
+			Place(ui.create_button(controls,"Add macro",[this] { action = Action::AddMacro; }),
+				158,165,86,20,true);
 			std::vector<std::string> node_names(palette.begin(),palette.end());
 			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
 			scalar_type_list = Place(ui.create_dropdown(controls,
@@ -691,7 +693,7 @@ namespace bitforge::editor
 		}
 
 		bool ParseVariableSpec(std::string_view text, std::string& name, std::string& type,
-			std::string& default_value, bool optional_default = false) const
+			std::string& default_value, bool optional_default = false, bool macro_port = false) const
 		{
 			const auto colon = text.find(':');
 			const auto equals = colon == std::string_view::npos ? std::string_view::npos : text.find('=',colon+1);
@@ -708,6 +710,8 @@ namespace bitforge::editor
 			const auto value_end = equals == std::string_view::npos ? text.size() : equals;
 			type.assign(text.substr(colon+1,value_end-colon-1));
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
+			if (macro_port && type == "exec")
+				return default_value.empty();
 			const auto parsed = ParsePinType(type);
 			return parsed && (!IsStructType(*parsed) || default_value.empty());
 		}
@@ -739,13 +743,14 @@ namespace bitforge::editor
 			const auto append = [&](const Source& source) {
 				for (const auto& [id,candidate] : source.graphs)
 				{
-					if (candidate.kind != GraphKind::Function)
+					if (candidate.kind != GraphKind::Function && candidate.kind != GraphKind::Macro)
 						continue;
 					const FunctionId target{source.id,id};
 					if (target == prior)
 						selected_target = labels.size();
 					call_targets.push_back(target);
-					labels.push_back(source.name + " / " + candidate.name + " #" + std::to_string(id));
+					labels.push_back(source.name + " / " + candidate.name + " #" + std::to_string(id) +
+						(candidate.kind == GraphKind::Macro ? " (macro)" : ""));
 				}
 			};
 			if (document)
@@ -756,10 +761,13 @@ namespace bitforge::editor
 						append(asset.source);
 			}
 			if (labels.empty())
-				labels.emplace_back("No callable function");
+				labels.emplace_back("No function or macro");
 			(void)ui.set_options(call_target_list,std::move(labels),selected_target);
 			(void)ui.set_enabled(function_controls[3],!call_targets.empty() && GraphSource());
-			(void)ui.set_enabled(function_controls[1],GraphSource() && GraphSource()->kind == GraphKind::Function);
+			const auto* current = GraphSource();
+			const bool macro = current && current->kind == GraphKind::Macro;
+			(void)ui.set_text(function_controls[1],macro ? "Add port" : "Add parameter");
+			(void)ui.set_enabled(function_controls[1],current && (macro || current->kind == GraphKind::Function));
 		}
 
 		void ShowFunctions(bool visible)
@@ -790,30 +798,37 @@ namespace bitforge::editor
 			if (visible)
 			{
 				RefreshFunctionTargets();
-				Status("Add a parameter with name:type or name:type=default, or choose a call target.");
+				const auto* current = GraphSource();
+				Status(current && current->kind == GraphKind::Macro ?
+					"Select a macro boundary and add a port with name:exec or name:type=default." :
+					"Add a parameter with name:type or name:type=default, or choose a call target.");
 			}
 		}
 
 		void AddFunctionParameter()
 		{
-			if (!document)
+			const auto* current = GraphSource();
+			if (!current)
 				return;
+			const bool macro = current->kind == GraphKind::Macro;
 			const auto spec = ui.text(parameter_spec);
 			std::string name,type,default_value;
-			if (!spec || !ParseVariableSpec(spec.value(),name,type,default_value,true))
+			if (!spec || !ParseVariableSpec(spec.value(),name,type,default_value,true,macro))
 			{
-				Status("Use name:type or name:type=default.");
+				Status(macro ? "Use name:exec, name:type or name:type=default." : "Use name:type or name:type=default.");
 				return;
 			}
 			Diagnostic diagnostic;
-			const auto pin = document->AddParameter(graph,std::move(name),std::move(type),std::move(default_value),diagnostic);
+			const auto pin = macro ? document->AddMacroPort(graph,selected.node,
+				std::move(name),std::move(type),std::move(default_value),diagnostic) :
+				document->AddParameter(graph,std::move(name),std::move(type),std::move(default_value),diagnostic);
 			if (!pin)
 			{
 				Status(diagnostic.message);
 				return;
 			}
 			SetSelection({pin->node,pin->pin});
-			Status("Parameter added");
+			Status(macro ? "Macro port added" : "Parameter added");
 		}
 
 		void AddFunctionCall()
@@ -989,7 +1004,8 @@ namespace bitforge::editor
 							return "Collapse struct pin";
 						const auto type = ParsePinType(pin->second.type);
 						if (type && IsStructType(*type) &&
-							!(node->second.operation == "local" && pin->second.name == "initial"))
+							!(node->second.operation == "local" && pin->second.name == "initial") &&
+							node->second.operation != "macro_entry" && node->second.operation != "macro_exit")
 							return "Expand struct pin";
 					}
 			return nullptr;
@@ -2862,17 +2878,22 @@ namespace bitforge::editor
 				break;
 			case Action::AddGraph:
 			case Action::AddFunction:
+			case Action::AddMacro:
 				if (document)
 				{
 					const Id id = document->NewId();
-					const bool event = cmd == Action::AddGraph;
-					const auto name = std::string(event ? "Event " : "Function ") + std::to_string(document->Current().logic.graphs.size()+1);
-					if (!document->AddGraph(id,event ? GraphKind::Event : GraphKind::Function,name,diag))
+					const auto kind = cmd == Action::AddGraph ? GraphKind::Event :
+						cmd == Action::AddMacro ? GraphKind::Macro : GraphKind::Function;
+					const auto label = kind == GraphKind::Event ? "Event " : kind == GraphKind::Macro ? "Macro " : "Function ";
+					const auto name = label + std::to_string(document->Current().logic.graphs.size()+1);
+					if (!document->AddGraph(id,kind,name,diag))
 						Status(diag.message);
 					else
 					{
 						graph = id;
 						canvas.Reset();
+						if (kind == GraphKind::Macro)
+							Status("Macro created. Select a boundary and open Parameters and calls to add ports.");
 					}
 					RefreshGraphs();
 				}

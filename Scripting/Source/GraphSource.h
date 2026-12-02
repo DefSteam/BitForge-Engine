@@ -63,7 +63,7 @@ namespace bitforge::scripting
 	{
 		return pin.metadata.contains(StructParentKey) || pin.metadata.contains(StructFieldKey);
 	}
-	Id StructPinReference(const Pin& pin, const char* key);
+	Id ReadPinReference(const Pin& pin, const char* key);
 	bool HasExpandedStructPin(const Node& node, Id parent);
 	inline bool IsFunctionParameter(GraphKind graph, const Node& node, const Pin& pin)
 	{

@@ -103,7 +103,7 @@ namespace bitforge::editor
 			std::vector<Id> pending;
 			for (const auto& [pin, spec] : node.pins)
 			{
-				const auto parent = scripting::StructPinReference(spec, scripting::StructParentKey);
+				const auto parent = scripting::ReadPinReference(spec, scripting::StructParentKey);
 				if (node.pins.contains(parent))
 					fields[parent].push_back(pin);
 				else

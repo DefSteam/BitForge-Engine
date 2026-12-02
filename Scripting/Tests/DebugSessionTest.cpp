@@ -965,6 +965,28 @@ namespace
 		Require(updated.fault == Fault::None && updated.value == 456, "updated patch accepts a new case");
 	}
 
+	void CheckMacros(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
+	{
+		auto macros = Read(samples / "ControlFlow" / "Macros.bf");
+		auto caller = Read(samples / "ControlFlow" / "MacroUse.bf");
+		auto unrelated = Read(samples / "Source" / "Answer.bf");
+		const Source* assets[]{&macros, &caller, &unrelated};
+		constexpr FunctionId entry{6200, 6201}, answer{100, 101};
+		const std::array<Scalar, 3> args{1, 1, 32};
+		DebugSession session(toolchain, {}, DebugMode::Hybrid);
+		Require(session.ManualCompile(assets), "compile a nested macro in Debug");
+		WaitForPatch(session);
+		Require(session.Target(entry) == TargetKind::Native && session.Target(answer) == TargetKind::Native &&
+			session.RunLifecycle(entry, args).value == 42, "native patch executes the inlined macro");
+		macros.graphs.at(6001).nodes.at(6002).pins.at(6004).metadata.at(ParameterDefaultKey) = "20";
+		Require(session.ManualCompile(assets) && session.Target(entry) == TargetKind::Bytecode &&
+			session.Target(answer) == TargetKind::Native && session.RunLifecycle(entry, args).value == 52,
+			"a nested macro change rebuilds its caller and keeps unrelated native code active");
+		WaitForPatch(session);
+		Require(session.Target(entry) == TargetKind::Native && session.RunLifecycle(entry, args).value == 52,
+			"the new expanded native patch matches the earlier interpreted result");
+	}
+
 	void CheckStructs(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
 	{
 		auto enums = Read(samples / "ControlFlow" / "Enums.bf");
@@ -1900,6 +1922,7 @@ int main(int argc, char** argv)
 		CheckStringFields(samples, toolchain, registry);
 		CheckEnums(samples, toolchain);
 		CheckStructs(samples, toolchain);
+		CheckMacros(samples, toolchain);
 		CheckStructFields(samples, toolchain, registry);
 		for (const auto mode : {DebugMode::Interpreted, DebugMode::Hybrid, DebugMode::NativeOnly})
 			CheckStructLayoutMigration(samples, toolchain, registry, mode);

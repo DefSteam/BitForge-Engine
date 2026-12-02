@@ -66,6 +66,15 @@ ctest --test-dir Build -R 'BitForge(Script|Native)' --output-on-failure
 
 The native sample returns 42, sums the integers from 0 to 9, computes 10 factorial, and increments a scene actor's registered move speed at start, update, and stop. It also reads and writes a class-local `f32` variable from generated native functions. The sample saves event bindings and that value in an engine scene archive, loads a separate play scene, and leaves the authored scene unchanged. Building the package compiles every graph in the sample project. The package contains the headless executable with generated C++ gameplay and license notices. It uses the system SDL runtime. Use the corresponding build tree and configuration directory for Release.
 
+The typed macro sample puts two definitions in `ControlFlow/Macros.bf`. **Choose a path** calls the pure **Add offset** macro and exposes two execution inputs and two execution outputs. **Choose an amount** in `ControlFlow/MacroUse.bf` returns the amount plus the inherited offset on the accepted path, or −1 on either declined path.
+
+```sh
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6201 42 true true 32
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6201 -1 false true 9223372036854775807
+```
+
+The `macro-authoring` Linux editor smoke creates a separate pure macro through the editor, wires it into a function, saves the graph and activates a native patch.
+
 ### Project-selected Development and Release packages
 
 The project can select its native game entry point with `game-source`. To configure, compile all project graphs automatically and install a Development package:

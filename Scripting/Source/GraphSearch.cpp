@@ -78,7 +78,8 @@ namespace bitforge::scripting
 			{
 				if (hits.size() == limit)
 					return hits;
-				const bool graph_reference = symbol.kind == GraphSymbolKind::Graph && node.operation == "call" &&
+				const bool graph_reference = symbol.kind == GraphSymbolKind::Graph &&
+					(node.operation == "call" || node.operation == "macro") &&
 					ReadGraphCall(node, source.id) == FunctionId{symbol.asset, symbol.id};
 				const bool member_reference = symbol.kind == GraphSymbolKind::Member &&
 					(node.operation == "member_get" || node.operation == "member_set") &&

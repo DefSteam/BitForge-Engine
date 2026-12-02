@@ -261,6 +261,48 @@ namespace
 			program.functions.at({100, 101}).signature == Signature{{ValueType::U32}, ValueType::U32},
 			"authored graph uses the new signature and callee");
 	}
+
+	void CheckMacroAuthoring(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path, diagnostic);
+		Require(loaded.has_value(), diagnostic.message);
+		auto& document = *loaded;
+		const auto macro = document.NewId();
+		Require(document.AddGraph(macro, GraphKind::Macro, "Forward a value", diagnostic), diagnostic.message);
+		const auto& boundaries = document.Current().logic.graphs.at(macro).nodes;
+		const auto entry = boundaries.begin()->first;
+		const auto exit = boundaries.rbegin()->first;
+		const auto input = document.AddMacroPort(macro, entry, "input", "i32", "57", diagnostic);
+		const auto output = document.AddMacroPort(macro, exit, "output", "i32", "", diagnostic);
+		Require(input && output && document.Connect(macro, input->pin, output->pin, diagnostic),
+			"author and wire a typed macro interface");
+		const auto before_call = document.Snapshot();
+		const auto call = document.AddCall(101, before_call->logic, macro, {100, 200}, {}, diagnostic);
+		Require(call.has_value(), diagnostic.message);
+		const auto authored = document.Snapshot();
+		const auto& node = authored->logic.graphs.at(101).nodes.at(*call);
+		Require(node.operation == "macro" && node.pins.size() == 2 &&
+			ReadPinReference(node.pins.begin()->second, MacroPortKey) == input->pin &&
+			node.pins.begin()->second.default_value.empty() &&
+			ReadPinReference(node.pins.rbegin()->second, MacroPortKey) == output->pin,
+			"macro call retains boundary port identities and leaves the default inherited");
+		Require(document.Undo() && document.Snapshot() == before_call && document.Redo() &&
+			document.Snapshot() == authored, "placing a macro call is one transaction");
+		Require(document.Connect(101, node.pins.rbegin()->first, 106, diagnostic), "wire the macro output to the return");
+		TemporaryProject project;
+		const auto file = project.path / "Macros.bf";
+		Require(document.Save(file, diagnostic), diagnostic.message);
+		const auto reopened = GraphDocument::Open(file, diagnostic);
+		Require(reopened && FindGraphReferences(reopened->Current().logic, {GraphSymbolKind::Graph, 100, macro}).size() == 1,
+			"saved macro references resolve by stable graph ID");
+		const Source* inputs[]{&reopened->Current().logic};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error) && ir.functions.size() == 1 &&
+			ir.functions.at({100, 101}).blocks.back().instructions.front().constant == 57,
+			"compile a macro authored through the document and resolve the inherited default");
+	}
 }
 
 int main(int argc, char** argv)
@@ -273,6 +315,7 @@ int main(int argc, char** argv)
 		CheckRenameTransaction(argv[1]);
 		CheckDefaultBatch(argv[1]);
 		CheckFunctionAuthoring(argv[1]);
+		CheckMacroAuthoring(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");
