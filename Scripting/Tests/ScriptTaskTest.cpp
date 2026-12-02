@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using namespace bitforge::scripting;
 
@@ -64,6 +65,27 @@ namespace
 		Require(a && a->fault == Fault::None && a->value == 6 &&
 			b && b->fault == Fault::None && b->value == 4950,
 			"independent script tasks execute on the shared engine job system");
+
+		// Keep many independent invocations in flight to exercise shared-pool
+		// publication and per-task result isolation under sanitizers.
+		std::vector<ScriptTask> stress;
+		stress.reserve(64);
+		for (Scalar value = 0; value < 64; ++value)
+		{
+			auto task = ScriptTask::Start(program, {200, 201}, {value}, {}, error);
+			Require(task.has_value(), error);
+			stress.push_back(std::move(*task));
+		}
+		for (const auto& task : stress)
+			task.Wait();
+		for (std::size_t index = 0; index < stress.size(); ++index)
+		{
+			const auto result = stress[index].Result();
+			const auto value = static_cast<Scalar>(index);
+			const auto expected = value ? value * (value - 1) / 2 : 0;
+			Require(result && result->fault == Fault::None && result->value == expected,
+				"parallel task stress keeps invocation results isolated");
+		}
 
 		const auto invalid = ScriptTask::Start(program, {200, 999}, {}, {}, error);
 		Require(!invalid && error == "script task entry does not exist", "reject a missing task entry");
