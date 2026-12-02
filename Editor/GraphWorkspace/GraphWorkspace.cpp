@@ -473,7 +473,7 @@ namespace bitforge::editor
 				std::vector<std::string>(scalar_types.begin(),scalar_types.end())),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
-			inspector = Place(ui.create_text_box(controls,"Select an input or parameter"),10,272,rail-20,26,true);
+			inspector = Place(ui.create_text_box(controls,"Select a pin"),10,272,rail-20,26,true);
 			default_field = Place(ui.create_editable_text(controls,""),10,304,rail-20,29,true);
 			default_button = Place(ui.create_button(controls,"Apply default",[this] { action = Action::ApplyDefault; }),
 				10,340,rail-20,32,true);
@@ -971,8 +971,60 @@ namespace bitforge::editor
 			if (const auto* source = GraphSource())
 				if (const auto node = source->nodes.find(hit.node); node != source->nodes.end())
 					if (const auto pin = node->second.pins.find(hit.pin); pin != node->second.pins.end())
-						return EditablePinDefault(source->kind,node->second,pin->second);
+					{
+						const auto type = ParsePinType(pin->second.type);
+						if (!type || !IsStructType(*type))
+							return EditablePinDefault(source->kind,node->second,pin->second);
+					}
 			return std::nullopt;
+		}
+
+		const char* StructPinAction(GraphCanvas::Hit hit) const
+		{
+			if (const auto* source = GraphSource())
+				if (const auto node = source->nodes.find(hit.node); node != source->nodes.end())
+					if (const auto pin = node->second.pins.find(hit.pin); pin != node->second.pins.end())
+					{
+						if (HasExpandedStructPin(node->second, hit.pin))
+							return "Collapse struct pin";
+						const auto type = ParsePinType(pin->second.type);
+						if (type && IsStructType(*type) &&
+							!(node->second.operation == "local" && pin->second.name == "initial"))
+							return "Expand struct pin";
+					}
+			return nullptr;
+		}
+
+		void ToggleStructPin()
+		{
+			const auto& node = GraphSource()->nodes.at(selected.node);
+			const GraphPinAddress address{graph, selected.node, selected.pin};
+			Diagnostic diagnostic;
+			if (HasExpandedStructPin(node, selected.pin))
+			{
+				Status(document->CollapseStructPin(address, diagnostic) ? "Struct pin collapsed" : diagnostic.message);
+				SetSelection(selected);
+				return;
+			}
+			const auto type = *ParsePinType(node.pins.at(selected.pin).type);
+			const auto id = StructTypeId(type);
+			const auto lookup = [id](const Source& source) -> const Member* {
+				const auto found = source.members.find(id);
+				return found != source.members.end() && found->second.kind == MemberKind::Struct ? &found->second : nullptr;
+			};
+			const auto* declaration = lookup(document->Current().logic);
+			for (const auto& [asset_id, asset] : project_assets.Assets())
+				if (!declaration && asset_id != document->Current().logic.id)
+					declaration = lookup(asset.source);
+			if (!declaration)
+			{
+				Status("The struct declaration is missing from this project.");
+				return;
+			}
+			const std::map<std::string, std::string> defaults(declared_pin_options.begin(), declared_pin_options.end());
+			Status(document->ExpandStructPin(address, id, *declaration, defaults, diagnostic) ?
+				"Struct pin expanded" : diagnostic.message);
+			SetSelection(selected);
 		}
 
 		void SetSelection(GraphCanvas::Hit hit)
@@ -983,12 +1035,15 @@ namespace bitforge::editor
 				return;
 			const auto* pin = FindPin(hit.pin);
 			const auto default_value = SelectedPinDefault(hit);
-			(void)ui.set_text(inspector,default_value ? pin->name + " · " + pin->type :
-				"Select an input or parameter");
+			(void)ui.set_text(inspector,pin ? pin->name + " · " + pin->type : "Select a pin");
 			const auto draft = default_drafts.find({graph,hit.node,hit.pin});
 			(void)ui.set_text(default_field,default_value ?
 				(draft != default_drafts.end() ? draft->second : std::string(*default_value)) : "");
 			(void)ui.set_enabled(default_field,default_value.has_value());
+			const auto struct_action = StructPinAction(hit);
+			(void)ui.set_text(default_button,struct_action ? struct_action :
+				default_batch_open ? "Stage default" : "Apply default");
+			(void)ui.set_enabled(default_button, struct_action || default_value.has_value());
 		}
 
 		void RefreshDefaultBatch()
@@ -1031,7 +1086,7 @@ namespace bitforge::editor
 			layout_width = -1;
 			for (const auto control : default_batch_controls)
 				(void)ui.set_visible(control,visible);
-			(void)ui.set_text(default_button,visible ? "Stage default" : "Apply default");
+			SetSelection(selected);
 			if (visible)
 			{
 				RefreshDefaultBatch();
@@ -2832,7 +2887,9 @@ namespace bitforge::editor
 				}
 				break;
 			case Action::ApplyDefault:
-			if (document && SelectedPinDefault(selected))
+			if (document && StructPinAction(selected))
+				ToggleStructPin();
+			else if (document && SelectedPinDefault(selected))
 				{
 					auto value = ui.text(default_field);
 					if (value)

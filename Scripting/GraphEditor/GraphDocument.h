@@ -48,6 +48,9 @@ namespace bitforge::scripting
 			NodePosition position, NodePosition result_position, Diagnostic& diagnostic);
 		bool AddNode(Id graph, Id id, Node node, NodePosition position, Diagnostic& diagnostic);
 		bool RemoveNode(Id graph, Id node, Diagnostic& diagnostic);
+		bool ExpandStructPin(GraphPinAddress address, Id type_id, const Member& declaration,
+			const std::map<std::string, std::string>& defaults, Diagnostic& diagnostic);
+		bool CollapseStructPin(GraphPinAddress address, Diagnostic& diagnostic);
 		bool Connect(Id graph, Id source_pin, Id destination_pin, Diagnostic& diagnostic);
 		bool Disconnect(Id graph, Edge edge, Diagnostic& diagnostic);
 		bool SetDefault(Id graph, Id node, Id pin, std::string value, Diagnostic& diagnostic);

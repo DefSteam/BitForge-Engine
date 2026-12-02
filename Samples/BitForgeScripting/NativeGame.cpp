@@ -292,6 +292,10 @@ int main()
 	const auto copied = generated::graph_5200_5301({.strings = access, .structs = structs.Access()}, 42);
 	const auto replaced = generated::graph_5200_5381({.strings = access, .structs = structs.Access()});
 	const auto nested = generated::graph_5200_5534({.strings = access, .structs = structs.Access()});
+	const NativeHost struct_host{.strings = access, .structs = structs.Access()};
+	const auto expanded_input = generated::graph_5200_5514(struct_host);
+	const auto expanded = generated::graph_5200_5570(struct_host, expanded_input.value);
+	const auto expanded_count = generated::graph_5200_5501(struct_host, expanded.value);
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -320,6 +324,8 @@ int main()
 		copied.fault != Fault::None || copied.value != 42 ||
 		replaced.fault != Fault::None || replaced.value != 57 ||
 		nested.fault != Fault::None || nested.value != 17 ||
+		expanded_input.fault != Fault::None || expanded.fault != Fault::None ||
+		expanded_count.fault != Fault::None || expanded_count.value != 17 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||

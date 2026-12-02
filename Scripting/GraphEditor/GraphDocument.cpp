@@ -324,7 +324,7 @@ namespace bitforge::scripting
 		std::set<std::size_t> indices;
 		for (const auto& [id, pin] : entry->second.pins)
 		{
-			if (pin.kind != PinKind::DataOut)
+			if (!IsFunctionParameter(function->second.kind, entry->second, pin))
 				continue;
 			if (pin.name == name)
 				return fail("A parameter already uses that name.");
@@ -434,7 +434,96 @@ namespace bitforge::scripting
 		const auto parent = revision.logic.graphs.find(graph);
 		if (parent == revision.logic.graphs.end())
 			return Fail(diagnostic, "unknown graph");
+		for (const auto& [node_id, node] : parent->second.nodes)
+			if (node.pins.contains(destination_pin) && HasExpandedStructPin(node, destination_pin))
+				return Fail(diagnostic, "collapse the struct input before connecting the whole value");
 		parent->second.edges.push_back({source_pin, destination_pin});
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::ExpandStructPin(GraphPinAddress address, Id type_id, const Member& declaration,
+		const std::map<std::string, std::string>& defaults, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto graph = revision.logic.graphs.find(address.graph);
+		if (graph == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		const auto node = graph->second.nodes.find(address.node);
+		if (node == graph->second.nodes.end())
+			return Fail(diagnostic, "unknown node");
+		const auto pin = node->second.pins.find(address.pin);
+		if (pin == node->second.pins.end() || IsExecPin(pin->second.kind))
+			return Fail(diagnostic, "select a struct data pin");
+		const auto type = ParsePinType(pin->second.type);
+		if (!type || !IsStructType(*type) || StructTypeId(*type) != type_id || declaration.kind != MemberKind::Struct ||
+			declaration.metadata.empty() || declaration.metadata.size() > MaxStructFields)
+			return Fail(diagnostic, "a valid struct declaration is required");
+		if (HasExpandedStructPin(node->second, address.pin))
+			return Fail(diagnostic, "this struct pin is already expanded");
+		const bool input = pin->second.kind == PinKind::DataIn;
+		if (input && ((node->second.operation == "local" && pin->second.name == "initial") ||
+			std::ranges::any_of(graph->second.edges, [&](Edge edge) { return edge.destination == address.pin; })))
+			return Fail(diagnostic, "cannot expand a wired input or local initializer");
+
+		std::map<Id, StructFieldDeclaration> fields;
+		for (const auto& [id, spec] : declaration.metadata)
+		{
+			const auto field = ParseStructField(id, spec);
+			if (!field || !fields.emplace(field->id, *field).second)
+				return Fail(diagnostic, "invalid or duplicate struct field declaration");
+		}
+		for (const auto& [id, field] : fields)
+		{
+			auto field_type = TypeName(field.type);
+			std::string initial;
+			if (input)
+			{
+				if (const auto value = defaults.find(field_type); value != defaults.end())
+					initial = value->second;
+				else if (IsNumeric(field.type))
+					initial = "0";
+				else if (field.type == ValueType::Bool)
+					initial = "false";
+			}
+			const auto child_id = NewId();
+			if (!child_id)
+				return Fail(diagnostic, "pin ID space exhausted");
+			node->second.pins.emplace(child_id, Pin{pin->second.kind,
+				std::string(field.name), std::move(field_type), std::move(initial),
+				{{StructParentKey, std::to_string(address.pin)}, {StructFieldKey, std::to_string(id)}}});
+		}
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
+	bool GraphDocument::CollapseStructPin(GraphPinAddress address, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto graph = revision.logic.graphs.find(address.graph);
+		if (graph == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		const auto node = graph->second.nodes.find(address.node);
+		if (node == graph->second.nodes.end() || !node->second.pins.contains(address.pin))
+			return Fail(diagnostic, "unknown pin");
+		std::multimap<Id, Id> children;
+		for (const auto& [id, pin] : node->second.pins)
+			if (const auto parent = StructPinReference(pin, StructParentKey))
+				children.emplace(parent, id);
+		std::set<Id> removed;
+		std::vector<Id> pending{address.pin};
+		for (std::size_t i = 0; i < pending.size(); ++i)
+		{
+			const auto [begin, end] = children.equal_range(pending[i]);
+			for (auto child = begin; child != end; ++child)
+				if (removed.insert(child->second).second)
+					pending.push_back(child->second);
+		}
+		if (removed.empty() || removed.contains(address.pin))
+			return Fail(diagnostic, "select an expanded struct pin");
+		for (const auto edge : graph->second.edges)
+			if (removed.contains(edge.source) || removed.contains(edge.destination))
+				return Fail(diagnostic, "disconnect expanded fields before collapsing the pin");
+		for (const auto id : removed)
+			node->second.pins.erase(id);
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 

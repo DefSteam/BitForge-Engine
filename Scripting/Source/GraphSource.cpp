@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <iomanip>
 #include <istream>
 #include <locale>
@@ -16,6 +17,25 @@ using namespace std::string_view_literals;
 
 namespace bitforge::scripting
 {
+	Id StructPinReference(const Pin& pin, const char* key)
+	{
+		const auto found = pin.metadata.find(key);
+		if (found == pin.metadata.end())
+			return 0;
+		const auto& value = found->second;
+		Id id = 0;
+		const auto end = value.data() + value.size();
+		const auto parsed = std::from_chars(value.data(), end, id);
+		return parsed.ec == std::errc{} && parsed.ptr == end ? id : 0;
+	}
+
+	bool HasExpandedStructPin(const Node& node, Id parent)
+	{
+		return parent && std::ranges::any_of(node.pins, [parent](const auto& entry) {
+			return StructPinReference(entry.second, StructParentKey) == parent;
+		});
+	}
+
 	std::optional<std::string_view> EditablePinDefault(GraphKind graph, const Node& node, const Pin& pin)
 	{
 		if (pin.kind == PinKind::DataIn)

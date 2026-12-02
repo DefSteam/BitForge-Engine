@@ -57,9 +57,18 @@ namespace bitforge::scripting
 	};
 
 	inline constexpr char ParameterDefaultKey[] = "default";
+	inline constexpr char StructParentKey[] = "struct_parent";
+	inline constexpr char StructFieldKey[] = "struct_field";
+	inline bool IsStructFieldPin(const Pin& pin)
+	{
+		return pin.metadata.contains(StructParentKey) || pin.metadata.contains(StructFieldKey);
+	}
+	Id StructPinReference(const Pin& pin, const char* key);
+	bool HasExpandedStructPin(const Node& node, Id parent);
 	inline bool IsFunctionParameter(GraphKind graph, const Node& node, const Pin& pin)
 	{
-		return graph == GraphKind::Function && node.operation == "entry" && pin.kind == PinKind::DataOut;
+		return graph == GraphKind::Function && node.operation == "entry" &&
+			pin.kind == PinKind::DataOut && !IsStructFieldPin(pin);
 	}
 
 	// A missing optional denotes a pin that cannot have an authored default.

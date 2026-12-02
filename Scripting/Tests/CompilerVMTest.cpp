@@ -922,7 +922,7 @@ namespace
 		const Source* sources[]{&values, &enums};
 		constexpr auto item = StructType(5290);
 		constexpr auto slot = StructType(5292);
-		constexpr FunctionId read{5200, 5501}, replace{5200, 5514}, wrapper{5200, 5534};
+		constexpr FunctionId read{5200, 5501}, replace{5200, 5514}, wrapper{5200, 5534}, expanded{5200, 5570};
 
 		ProgramIR ir;
 		CompileError error;
@@ -934,7 +934,8 @@ namespace
 		Require(vm->Functions().at(read).struct_layouts.contains(item) &&
 			vm->Functions().at(read).enum_cases.contains(EnumType(4890)), "field access includes the transitive layout and enum cases");
 		StructStorage structs, foreign;
-		const NativeHost host{.structs = structs.Access()};
+		StringStorage strings;
+		const NativeHost host{.strings = strings.Access(), .structs = structs.Access()};
 		const auto interpreted = Execute(*vm, wrapper, {}, host);
 		const auto native = generated::graph_5200_5534(host);
 		Require(interpreted.fault == Fault::None && native.fault == Fault::None &&
@@ -951,6 +952,26 @@ namespace
 		after = replacement.value;
 		Require(Execute(*vm, read, std::array{before}, host).value == 0 &&
 			generated::graph_5200_5501(host, after).value == 17, "existing nested values retain their old fields");
+
+		Signature signature;
+		Require(DescribeFunction(values, expanded.graph, signature, error) &&
+			signature == Signature{{slot}, slot}, "expanded children do not change the public signature");
+		Scalar label, original_slot;
+		Require(host.strings.Intern("Café", label) &&
+			host.structs.Create(item, std::array{StructField{2, ValueType::I32, 19},
+				StructField{10, ValueType::String, label}, StructField{27, EnumType(4890), EncodeU64(UINT64_MAX)}}, child) &&
+			host.structs.Create(slot, std::array{StructField{1, item, child}}, original_slot),
+			"create an input containing every expanded field type");
+		for (const auto result : {Execute(*vm, expanded, std::array{original_slot}, host),
+			generated::graph_5200_5570(host, original_slot)})
+		{
+			Scalar restored, field_value;
+			Require(result.fault == Fault::None && host.structs.Get(slot, result.value, 1, item, restored) &&
+				host.structs.Get(item, restored, 2, ValueType::I32, field_value) && field_value == 19 &&
+				host.structs.Get(item, restored, 10, ValueType::String, field_value) && field_value == label &&
+				host.structs.Get(item, restored, 27, EnumType(4890), field_value) && field_value == EncodeU64(UINT64_MAX),
+				"nested expansion round-trips numeric, string, and enum fields in both backends");
+		}
 
 		Scalar foreign_child, malformed;
 		Require(foreign.Access().Default(item, original, foreign_child) &&
@@ -969,7 +990,6 @@ namespace
 		const std::vector<Component::StructField> initial_child{{1, Stored::String, 0, "original"}};
 		Require(stored.InitializeStruct(1, 5293, {{1, Stored::Struct, 0, {}, 0, 5290, initial_child},
 			{2, Stored::Struct, 0, {}, 0, 5290, initial_child}}), "initialize a pair of owned strings");
-		StringStorage strings;
 		Scalar large, repeated;
 		Require(strings.Access().Intern(std::string(Component::MaxStringBytes / 2 + 1, 'x'), large) &&
 			host.structs.Create(item, std::array{StructField{1, ValueType::String, large}}, child) &&
@@ -987,6 +1007,26 @@ namespace
 		broken.at(replace).struct_layouts.at(slot)[0].type = slot;
 		Require(!VerifiedBytecode::Verify(std::move(broken), {}, error) && error.message == "invalid bytecode struct nesting",
 			"bytecode rejects a recursive layout");
+		auto& expanded_graph = values.graphs.at(expanded.graph);
+		expanded_graph.edges.push_back({5573, 5580});
+		Require(!Compile(sources, {}, ir, error) && error.location.pin == 5580,
+			"an expanded input rejects a second producer for its whole value");
+		expanded_graph.edges.pop_back();
+		auto& count = expanded_graph.nodes.at(5578).pins.at(5582);
+		count.type = "bool";
+		Require(!Compile(sources, {}, ir, error) && error.location.node == 5578 && error.location.pin == 5582,
+			"expanded fields must retain the declared type");
+		count.type = "i32";
+		auto& count_id = count.metadata.at(StructFieldKey);
+		count_id = "10";
+		Require(!Compile(sources, {}, ir, error) && error.message == "duplicate expanded struct field",
+			"expanded pins reject duplicate stable field IDs");
+		count_id = "2";
+		std::erase(expanded_graph.edges, Edge{5575, 5582});
+		count.default_value = "invalid";
+		Require(!Compile(sources, {}, ir, error) && error.location.node == 5578 && error.location.pin == 5582,
+			"adapter diagnostics retain the authored node and field pin");
+		count.default_value = "0";
 		auto& field = enums.members.at(5292).metadata.at("1");
 		field = "Item:struct:5292";
 		Require(!Compile(sources, {}, ir, error), "source rejects recursive by-value structs");

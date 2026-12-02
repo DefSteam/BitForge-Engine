@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -223,11 +223,17 @@ elif args.mode in ("struct-field", "struct-reload", "nested-field"):
         structs_path.write_text(structs_path.read_text().split("\ngraph ", 1)[0] + "\n")
     entry = work / "StructFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Struct field smoke"\nsource-root "."\n')
-elif args.mode == "nested-values":
+elif args.mode in ("nested-values", "struct-pins"):
     fixture = samples / "ControlFlow" / "Structs.bf"
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
     entry = work / "NestedValues.bfproj"
     entry.write_text('bitforge-project 1\nname "Nested struct smoke"\nsource-root "."\n')
+    if args.mode == "struct-pins":
+        layout.write_text("""bitforge-layout 1
+asset 5200
+position 5570 5571 10240 20480
+position 5570 5578 245760 20480
+""")
 elif args.mode == "string-field":
     fixture = samples / "Actor" / "StringFields.bf"
 elif args.mode == "parameter-default":
@@ -275,6 +281,11 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
+if args.mode == "struct-pins":
+    source = graph.read_text()
+    source = source[:source.index("graph 5201")] + source[source.index("graph 5570"):]
+    source = re.sub(r'    pin 558[1-4] .*?    endpin\n', '', source, flags=re.S)
+    graph.write_text(re.sub(r'  edge 557[5-7] 558[2-4]\n', '', source))
 if args.mode == "struct-reload":
     # Keep a reader running while the layout changes in the other asset.
     actor = graph.read_text()
@@ -313,7 +324,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -795,6 +806,32 @@ with log.open("w") as output:
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
+        elif args.mode == "struct-pins":
+            click(1100,76)
+            keyboard("Down")
+            keyboard("Return")
+            click(1100,111)
+            see("Opened Struct values")
+            click(270,172)
+            click(1100,405)
+            see("Struct pin expanded")
+            click(270,192)
+            click(1100,405)
+            wait_for(lambda: text().count("Struct pin expanded") == 2)
+            drag((246,212),(270,212))
+            see("Wire updated")
+            click(270,172)
+            click(1100,405)
+            see("disconnect expanded fields before collapsing the pin")
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            count = re.search(r'pin (\d+) data-in "Count" "i32" "0"', saved)
+            assert count and f"edge 5575 {count.group(1)}" in saved
+            assert 'meta "struct_parent" "5580"' in saved
+            click(585,26)
+            see("Native patch active")
+            capture("struct-pins.png")
         elif args.mode == "nested-values":
             click(1100,76)
             keyboard("Down")

@@ -400,3 +400,54 @@ graph 5534 function "Read updated slot"
   edge 5555 5557
   edge 5558 5549
 endgraph
+graph 5570 function "Round-trip expanded inventory slot"
+  node 5571 "entry"
+    pin 5572 exec-out "then" "" ""
+    endpin
+    pin 5573 data-out "slot" "struct:5292" ""
+      meta "index" "0"
+    endpin
+    pin 5574 data-out "Item" "struct:5290" ""
+      meta "struct_field" "1"
+      meta "struct_parent" "5573"
+    endpin
+    pin 5575 data-out "Count" "i32" ""
+      meta "struct_field" "2"
+      meta "struct_parent" "5574"
+    endpin
+    pin 5576 data-out "Label" "string" ""
+      meta "struct_field" "10"
+      meta "struct_parent" "5574"
+    endpin
+    pin 5577 data-out "State" "enum:4890" ""
+      meta "struct_field" "27"
+      meta "struct_parent" "5574"
+    endpin
+  endnode
+  node 5578 "return"
+    pin 5579 exec-in "in" "" ""
+    endpin
+    pin 5580 data-in "value" "struct:5292" ""
+    endpin
+    pin 5581 data-in "Item" "struct:5290" ""
+      meta "struct_field" "1"
+      meta "struct_parent" "5580"
+    endpin
+    pin 5582 data-in "Count" "i32" "0"
+      meta "struct_field" "2"
+      meta "struct_parent" "5581"
+    endpin
+    pin 5583 data-in "Label" "string" ""
+      meta "struct_field" "10"
+      meta "struct_parent" "5581"
+    endpin
+    pin 5584 data-in "State" "enum:4890" "18446744073709551615"
+      meta "struct_field" "27"
+      meta "struct_parent" "5581"
+    endpin
+  endnode
+  edge 5572 5579
+  edge 5575 5582
+  edge 5576 5583
+  edge 5577 5584
+endgraph

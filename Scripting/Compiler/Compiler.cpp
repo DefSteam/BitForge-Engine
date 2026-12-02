@@ -370,10 +370,12 @@ namespace bitforge::scripting
 		private:
 			bool Fail(std::string message, Id node = 0, Id pin = 0)
 			{
-				error = {{current, node, pin}, std::move(message)};
+				error = {Location(node, pin), std::move(message)};
 				return false;
 			}
 
+			SourceLocation Location(Id node, Id pin) const;
+			bool ExpandStructPins(Graph& graph);
 			bool Index(Function& fn);
 			bool Resolve(Function& fn);
 			bool Lower(const Function& fn, FunctionIR& output);
@@ -384,9 +386,131 @@ namespace bitforge::scripting
 			CompileError& error;
 			FunctionId current;
 			std::map<FunctionId, Function> functions;
+			std::map<FunctionId, Graph> expanded_graphs;
+			std::map<FunctionId, std::map<Id, Id>> synthetic_nodes;
+			std::map<FunctionId, std::map<Id, Id>> synthetic_pins;
 			const EnumCases* enums = nullptr;
 			const StructLayouts* structs = nullptr;
 		};
+
+		SourceLocation Compiler::Location(Id node, Id pin) const
+		{
+			const auto authored = [&](const auto& mappings, Id id) {
+				if (const auto graph = mappings.find(current); graph != mappings.end())
+					if (const auto found = graph->second.find(id); found != graph->second.end())
+						return found->second;
+				return id;
+			};
+			return {current, authored(synthetic_nodes, node), authored(synthetic_pins, pin)};
+		}
+
+		bool HasStructFieldPins(const Graph& graph)
+		{
+			return std::ranges::any_of(graph.nodes, [](const auto& entry) {
+				return std::ranges::any_of(entry.second.pins,
+					[](const auto& pin) { return IsStructFieldPin(pin.second); });
+			});
+		}
+
+		bool Compiler::ExpandStructPins(Graph& graph)
+		{
+			std::set<Id> used;
+			std::set<Id> wired_inputs;
+			for (const auto& [node_id, node] : graph.nodes)
+			{
+				used.insert(node_id);
+				for (const auto& [pin_id, pin] : node.pins)
+					used.insert(pin_id);
+			}
+			for (const auto edge : graph.edges)
+			{
+				used.insert(edge.source);
+				used.insert(edge.destination);
+				wired_inputs.insert(edge.destination);
+			}
+
+			auto& node_origins = synthetic_nodes[current];
+			auto& pin_origins = synthetic_pins[current];
+			Id candidate = std::numeric_limits<Id>::max();
+			const auto allocate = [&](auto& origins, Id original) {
+				while (used.contains(candidate))
+					--candidate;
+				const auto id = candidate--;
+				origins.emplace(id, original);
+				return id;
+			};
+
+			std::map<Id, Node> adapters;
+			for (auto& [node_id, node] : graph.nodes)
+			{
+				std::map<Id, std::map<Id, Id>> fields_by_parent;
+				for (const auto& [pin_id, pin] : node.pins)
+				{
+					if (!IsStructFieldPin(pin))
+						continue;
+					const auto parent_id = StructPinReference(pin, StructParentKey);
+					const auto field_id = StructPinReference(pin, StructFieldKey);
+					const auto parent = node.pins.find(parent_id);
+					if (!parent_id || !field_id || parent == node.pins.end() || parent_id == pin_id ||
+						IsExecPin(pin.kind) || parent->second.kind != pin.kind)
+						return Fail("invalid expanded struct pin parent or field", node_id, pin_id);
+					if (!fields_by_parent[parent_id].emplace(field_id, pin_id).second)
+						return Fail("duplicate expanded struct field", node_id, pin_id);
+				}
+
+				for (const auto& [parent_id, children] : fields_by_parent)
+				{
+					const auto& parent = node.pins.at(parent_id);
+					const auto type = ParsePinType(parent.type);
+					if (!type || !structs->contains(*type))
+						return Fail("expanded pin requires a declared struct type", node_id, parent_id);
+					const auto& layout = structs->at(*type);
+					if (children.size() != layout.size())
+						return Fail("expanded pin must cover the declared struct fields", node_id, parent_id);
+					const bool input = parent.kind == PinKind::DataIn;
+					if (input && (wired_inputs.contains(parent_id) ||
+						(node.operation == "local" && parent.name == "initial")))
+						return Fail("cannot expand a wired input or local initializer", node_id, parent_id);
+
+					Node constructor;
+					if (input)
+					{
+						constructor.operation = "make_struct";
+						const auto result = allocate(pin_origins, parent_id);
+						constructor.pins.emplace(result, Pin{PinKind::DataOut, "value", parent.type});
+						graph.edges.push_back({result, parent_id});
+					}
+					for (const auto& field : layout)
+					{
+						const auto child = children.find(field.id);
+						if (child == children.end())
+							return Fail("missing declared field on expanded pin", node_id, parent_id);
+						const auto& pin = node.pins.at(child->second);
+						if (ParsePinType(pin.type) != field.type)
+							return Fail("expanded pin field type differs from its declaration", node_id, child->second);
+						if (input)
+						{
+							constructor.pins.emplace(child->second, Pin{PinKind::DataIn,
+								"field_" + std::to_string(field.id), pin.type, pin.default_value});
+						}
+						else
+						{
+							const auto source = allocate(pin_origins, child->second);
+							Node reader{"struct_get", {}, {{"field", std::to_string(field.id)}}};
+							reader.pins.emplace(source, Pin{PinKind::DataIn, "input", parent.type});
+							reader.pins.emplace(child->second, Pin{PinKind::DataOut, "value", pin.type});
+							adapters.emplace(allocate(node_origins, node_id), std::move(reader));
+							graph.edges.push_back({parent_id, source});
+						}
+					}
+					if (input)
+						adapters.emplace(allocate(node_origins, node_id), std::move(constructor));
+				}
+				std::erase_if(node.pins, [](const auto& entry) { return IsStructFieldPin(entry.second); });
+			}
+			graph.nodes.merge(adapters);
+			return true;
+		}
 
 		// Input and output pins have independent name spaces. Using pin IDs for
 		// graph edges keeps these names free to encode the builtin port contract.
@@ -865,7 +989,7 @@ namespace bitforge::scripting
 				source.type = origin.type;
 				Instruction widen{};
 				widen.kind = Instruction::Kind::Widen;
-				widen.source = {current, input.node, input.id};
+				widen.source = Location(input.node, input.id);
 				return Expression(fn, output, block, source, widen.a, reuse, active) &&
 					emit(std::move(widen), input.id);
 			}
@@ -875,7 +999,7 @@ namespace bitforge::scripting
 				return true;
 			}
 			Instruction step{};
-			step.source = {current, origin.node, origin.id};
+			step.source = Location(origin.node, origin.id);
 			if (edge == fn.links.end())
 			{
 				step.kind = Instruction::Kind::Constant;
@@ -1130,6 +1254,23 @@ namespace bitforge::scripting
 				return Fail("select a function graph");
 			Function function;
 			function.graph = &found->second;
+			Graph signature_graph;
+			if (HasStructFieldPins(found->second))
+			{
+				signature_graph = found->second;
+				std::set<Id> children;
+				for (auto& [node_id, node] : signature_graph.nodes)
+					std::erase_if(node.pins, [&](const auto& entry) {
+						if (!IsStructFieldPin(entry.second))
+							return false;
+						children.insert(entry.first);
+						return true;
+					});
+				std::erase_if(signature_graph.edges, [&](Edge edge) {
+					return children.contains(edge.source) || children.contains(edge.destination);
+				});
+				function.graph = &signature_graph;
+			}
 			if (!Index(function))
 				return false;
 			signature = std::move(function.signature);
@@ -1264,6 +1405,13 @@ namespace bitforge::scripting
 					}
 					auto& fn = functions[current];
 					fn.graph = &graph;
+					if (HasStructFieldPins(graph))
+					{
+						auto& expanded = expanded_graphs.emplace(current, graph).first->second;
+						if (!ExpandStructPins(expanded))
+							return false;
+						fn.graph = &expanded;
+					}
 					fn.source = asset;
 					if (!Index(fn))
 						return false;

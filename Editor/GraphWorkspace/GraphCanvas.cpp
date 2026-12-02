@@ -99,17 +99,40 @@ namespace bitforge::editor
 			}
 			Box box{node_id, position, header + 12, node.operation, {}};
 			int input = 0, output = 0;
+			std::map<Id, std::vector<Id>> fields;
+			std::vector<Id> pending;
 			for (const auto& [pin, spec] : node.pins)
 			{
+				const auto parent = scripting::StructPinReference(spec, scripting::StructParentKey);
+				if (node.pins.contains(parent))
+					fields[parent].push_back(pin);
+				else
+					pending.push_back(pin);
+			}
+			std::ranges::reverse(pending);
+			const auto place = [&](Id pin, const scripting::Pin& spec) {
 				const bool right = Output(spec.kind);
 				const int line = right ? output++ : input++;
-				std::string text = spec.name;
+				std::string text = fields.contains(pin) ? "- " : scripting::IsStructFieldPin(spec) ? "  " : "";
+				text += spec.name;
 				if (!spec.type.empty())
 					text += " · " + spec.type;
 				box.ports.push_back(pin);
 				ports.emplace(pin, Port{node_id, {position.x + (right ? node_width : 0),
 					position.y + header + 12 + line * row}, spec.kind, std::move(text)});
+			};
+			while (!pending.empty())
+			{
+				const auto pin = pending.back();
+				pending.pop_back();
+				place(pin, node.pins.at(pin));
+				if (const auto children = fields.find(pin); children != fields.end())
+					pending.insert(pending.end(), children->second.rbegin(), children->second.rend());
 			}
+			// Keep invalid source editable and its wire endpoints available to the canvas.
+			for (const auto& [pin, spec] : node.pins)
+				if (!ports.contains(pin))
+					place(pin, spec);
 			box.height += std::max(input, output) * row;
 			boxes.push_back(std::move(box));
 		}

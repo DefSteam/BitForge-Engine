@@ -142,4 +142,6 @@ Use **Replace Item.Count** between a constructor and a field reader to update th
 
 The `InventorySlot` example contains an `Item`. It creates defaults for both levels, replaces the nested count through typed field operations, and passes the updated slot to another graph. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5534 17`. The `nested-values` editor smoke opens the sample and compiles its Debug patch.
 
+Open **Round-trip expanded inventory slot** to see nested fields on a function entry and return. Select a whole struct pin to expand or collapse it in the inspector. The `struct-pins` editor smoke expands the return pin and its child, wires the count, saves the result and compiles a Debug patch. The native demo verifies the round-trip count, and the compiler regression also checks the string and enum.
+
 `Actor/NestedStructFields.bf` stores an inventory slot with an owned item. The event replaces the nested item when its count is zero. The installed native sample serializes the scene, reopens it, and checks the nested count, enum case and string containing an embedded NUL. Use the `nested-field` editor smoke mode to author a slot variable, play the actor event, and save the scene.

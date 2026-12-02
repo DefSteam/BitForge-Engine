@@ -1018,6 +1018,9 @@ namespace
 		declaration["28"] = declaration.at("27");
 		declaration.erase("27");
 		items.graphs.at(ctor.graph).nodes.at(5205).pins.at(5208).name = "field_28";
+		auto& expanded = items.graphs.at(5570);
+		expanded.nodes.at(5571).pins.at(5577).metadata.at(StructFieldKey) = "28";
+		expanded.nodes.at(5578).pins.at(5584).metadata.at(StructFieldKey) = "28";
 		Require(session.ManualCompile(assets) && session.WaitingForStructuralReload() &&
 			session.RunLifecycle(read, std::array{old_layout}, host).fault == Fault::None,
 			"pending layout changes preserve active functions and their old argument contracts");

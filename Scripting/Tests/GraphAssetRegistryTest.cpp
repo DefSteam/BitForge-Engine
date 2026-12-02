@@ -34,8 +34,20 @@ int main(int argc, char** argv)
 		std::filesystem::path problem_file;
 		bitforge::scripting::Diagnostic diagnostic;
 		const auto project_file = sample_dir / "NativeDemo.bfproj";
+		std::ifstream project_input(project_file, std::ios::binary);
+		bitforge::scripting::Project project;
+		std::map<bitforge::scripting::Id, bitforge::scripting::SourceAsset> source_assets;
+		Require(bitforge::scripting::ReadProject(project_input, project, diagnostic) &&
+			bitforge::scripting::LoadProjectAssets(project_file, project, source_assets, problem_file, diagnostic),
+			"could not read the sample project source index");
 		Require(registry.LoadProject(project_file, problem_file, diagnostic), "sample project indexing failed");
-		Require(registry.Size() == 4, "project did not index each graph source");
+		Require(registry.Size() == source_assets.size(), "project did not index each graph source");
+		for (const auto& [id, source] : source_assets)
+		{
+			const auto* registered = registry.Find(id);
+			Require(registered && registered->file == source.file && registered->resource.IsValid(),
+				"engine registry and source index disagree on an asset");
+		}
 		Require(registry.ProjectResource().IsValid(), "project is not retained as an engine resource");
 
 		const auto* answer = registry.Find(100);
@@ -61,7 +73,7 @@ int main(int argc, char** argv)
 		}
 		const bool invalid_loaded = registry.LoadProject(invalid_project, problem_file, diagnostic);
 		std::filesystem::remove(invalid_project);
-		Require(!invalid_loaded && !diagnostic.message.empty() && registry.Size() == 4 && registry.Find(100),
+		Require(!invalid_loaded && !diagnostic.message.empty() && registry.Size() == source_assets.size() && registry.Find(100),
 			"failed project load changed the previously valid index");
 
 		std::cout << "Project stable asset IDs resolve to retained engine graph resources\n";

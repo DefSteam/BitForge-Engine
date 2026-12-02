@@ -37,6 +37,51 @@ namespace
 		}
 	};
 
+	void CheckExpandedPins(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path, diagnostic);
+		Require(loaded.has_value(), diagnostic.message);
+		auto& document = *loaded;
+		const GraphPinAddress root{5570, 5578, 5580};
+		const GraphPinAddress item{5570, 5578, 5581};
+		const auto initial = document.Snapshot();
+		Require(!document.CollapseStructPin(root, diagnostic) &&
+			!document.Connect(root.graph, 5573, root.pin, diagnostic) &&
+			document.Snapshot() == initial, "expanded edits keep the connected fields and prevent whole-value input wires");
+		for (const auto edge : {Edge{5575, 5582}, Edge{5576, 5583}, Edge{5577, 5584}})
+			Require(document.Disconnect(root.graph, edge, diagnostic), "disconnect authored child");
+		const auto before = document.Snapshot();
+		Require(document.CollapseStructPin(root, diagnostic) &&
+			document.Current().logic.graphs.at(root.graph).nodes.at(root.node).pins.size() == 2,
+			"collapse removes nested child pins and keeps the parent");
+		Require(document.Undo() && document.Snapshot() == before && document.Redo(),
+			"collapse is one edit and undo restores the exact field IDs");
+		Require(document.Connect(root.graph, 5573, root.pin, diagnostic) &&
+			!document.ExpandStructPin(root, 5292, initial->logic.members.at(5292), {}, diagnostic) &&
+			document.Disconnect(root.graph, {5573, root.pin}, diagnostic),
+			"cannot split a wired input");
+		const auto& members = initial->logic.members;
+		Require(document.ExpandStructPin(root, 5292, members.at(5292), {}, diagnostic), diagnostic.message);
+		const auto& after = document.Current().logic.graphs.at(root.graph).nodes.at(root.node).pins;
+		Require(after.size() == 3 && after.rbegin()->first > 5584, "expansion allocates a new child identity");
+		const auto nested_id = after.rbegin()->first;
+		const GraphPinAddress nested{item.graph, item.node, nested_id};
+		Require(document.ExpandStructPin(nested, 5290, members.at(5290), {{"enum:4890", "123"}}, diagnostic),
+			"expand a struct-valued child with enum defaults");
+		const auto& expanded = document.Current().logic.graphs.at(root.graph).nodes.at(root.node).pins;
+		Require(expanded.at(nested_id + 1).default_value == "0" &&
+			expanded.at(nested_id + 3).default_value == "123", "expansion initializes scalar and enum children");
+		TemporaryProject project;
+		const auto destination = project.path / "Structs.bf";
+		Require(document.Save(destination, diagnostic), diagnostic.message);
+		auto reopened = GraphDocument::Open(destination, diagnostic);
+		Require(reopened && reopened->Current().logic.graphs.at(root.graph).nodes.at(root.node).pins == expanded,
+			"save and reopen preserve parent links, field IDs, and defaults");
+		Require(reopened->AddParameter(root.graph, "Count", "i32", {}, diagnostic).has_value(),
+			"expanded output fields do not occupy parameter names or indices");
+	}
+
 	void CheckMergeTransaction(const std::filesystem::path& path)
 	{
 		Diagnostic diagnostic;
@@ -223,6 +268,7 @@ int main(int argc, char** argv)
 	try
 	{
 		Require(argc == 2, "expected sample source");
+		CheckExpandedPins(std::filesystem::path(argv[1]).parent_path().parent_path() / "ControlFlow" / "Structs.bf");
 		CheckMergeTransaction(argv[1]);
 		CheckRenameTransaction(argv[1]);
 		CheckDefaultBatch(argv[1]);
