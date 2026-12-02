@@ -8,6 +8,7 @@ namespace bitforge::scripting::detail
 	{
 		const Graph* graph = nullptr;
 		std::map<Id, Pin> ports;
+		std::map<std::string, std::string> parameters;
 	};
 	using MacroDefinitions = std::map<FunctionId, MacroDefinition>;
 	bool LoadMacros(std::span<const Source* const> assets, MacroDefinitions& macros, CompileError& error);

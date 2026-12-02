@@ -186,6 +186,9 @@ namespace bitforge::scripting
 	{
 		if (from == to)
 			return true;
+		const auto wildcard = [](std::string_view type) { return type == "?" || IsMacroTypeParameter(type); };
+		if (wildcard(from) || wildcard(to))
+			return (wildcard(from) || ParsePinType(from)) && (wildcard(to) || ParsePinType(to));
 		const auto source = ParseScalarType(from);
 		const auto destination = ParseScalarType(to);
 		return source && destination && CanWidenNumeric(*source, *destination);
@@ -1296,19 +1299,28 @@ namespace bitforge::scripting
 			Function function;
 			function.graph = &found->second;
 			Graph signature_graph;
-			if (HasStructFieldPins(found->second))
+			const bool macro_calls = detail::HasMacroCalls(found->second);
+			if (macro_calls || HasStructFieldPins(found->second))
 			{
 				signature_graph = found->second;
-				std::set<Id> children;
+				std::set<Id> excluded;
+				if (macro_calls)
+					std::erase_if(signature_graph.nodes, [&](const auto& entry) {
+						if (entry.second.operation != "macro")
+							return false;
+						for (const auto& [pin_id, pin] : entry.second.pins)
+							excluded.insert(pin_id);
+						return true;
+					});
 				for (auto& [node_id, node] : signature_graph.nodes)
 					std::erase_if(node.pins, [&](const auto& entry) {
 						if (!IsStructFieldPin(entry.second))
 							return false;
-						children.insert(entry.first);
+						excluded.insert(entry.first);
 						return true;
 					});
 				std::erase_if(signature_graph.edges, [&](Edge edge) {
-					return children.contains(edge.source) || children.contains(edge.destination);
+					return excluded.contains(edge.source) || excluded.contains(edge.destination);
 				});
 				function.graph = &signature_graph;
 			}

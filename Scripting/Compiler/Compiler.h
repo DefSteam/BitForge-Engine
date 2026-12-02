@@ -140,6 +140,9 @@ namespace bitforge::scripting
 	// Read a function's typed interface without resolving its body or calls.
 	bool DescribeFunction(const Source& asset, Id graph, Signature& signature, CompileError& error);
 	inline constexpr char MacroPortKey[] = "macro_port";
+	inline constexpr std::string_view MacroConstraintPrefix = "constraint.";
+	bool IsMacroTypeParameter(std::string_view type);
+	bool IsMacroTypeConstraint(std::string_view constraint);
 	// The returned ports have caller-facing directions and are keyed by the
 	// stable IDs of the pins on the macro boundary.
 	bool DescribeMacro(const Source& asset, Id graph, std::map<Id, Pin>& ports, CompileError& error);

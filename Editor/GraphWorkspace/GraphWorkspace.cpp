@@ -201,13 +201,13 @@ namespace bitforge::editor
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
-			ToggleFunctions, CloseFunctions, AddParameter, AddCall };
+			ToggleFunctions, CloseFunctions, AddParameter, AddCall, RefreshMacroCall };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list;
-		std::array<veyra::WidgetHandle, 5> function_controls;
+		std::array<veyra::WidgetHandle, 6> function_controls;
 		std::vector<FunctionId> call_targets;
 		bool functions_open = false;
 		std::vector<GraphHit> search_hits;
@@ -456,7 +456,8 @@ namespace bitforge::editor
 			parameter_spec = ui.create_editable_text(controls,"value:i32").value();
 			call_target_list = ui.create_dropdown(controls,{"Call target"}).value();
 			function_controls = {parameter_spec,row_button("Add parameter",Action::AddParameter),call_target_list,
-				row_button("Add call",Action::AddCall),row_button("Close",Action::CloseFunctions)};
+				row_button("Add call",Action::AddCall),row_button("Refresh macro",Action::RefreshMacroCall),
+				row_button("Close",Action::CloseFunctions)};
 			for (const auto control : function_controls)
 				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
@@ -619,6 +620,22 @@ namespace bitforge::editor
 			for (const auto& [id, asset] : project_assets.Assets())
 				if (!document || id != document->Current().logic.id)
 					add(asset.source);
+			if (const auto* current = GraphSource(); current && current->kind == GraphKind::Macro)
+			{
+				std::set<std::string> parameters;
+				for (const auto& [id, node] : current->nodes)
+					if (node.operation == "macro_entry" || node.operation == "macro_exit")
+						for (const auto& [pin_id, pin] : node.pins)
+							if (IsMacroTypeParameter(pin.type))
+								parameters.insert(pin.type);
+				for (const auto& parameter : parameters)
+				{
+					if (parameter == old_type)
+						index = labels.size();
+					labels.push_back(parameter);
+					declared_pin_options.emplace_back(parameter, "");
+				}
+			}
 			(void)ui.set_options(scalar_type_list, std::move(labels), index);
 
 			std::vector<std::string> node_names(palette.begin(), palette.end());
@@ -712,6 +729,8 @@ namespace bitforge::editor
 			default_value = equals == std::string_view::npos ? "" : std::string(text.substr(equals+1));
 			if (macro_port && type == "exec")
 				return default_value.empty();
+			if (macro_port && IsMacroTypeParameter(std::string_view(type).substr(0,type.find('.'))))
+				return true;
 			const auto parsed = ParsePinType(type);
 			return parsed && (!IsStructType(*parsed) || default_value.empty());
 		}
@@ -727,6 +746,7 @@ namespace bitforge::editor
 				canvas.Reset();
 			}
 			SetSelection({});
+			RefreshPinTypes();
 			SyncCanvas();
 			RefreshRename();
 			if (functions_open)
@@ -768,6 +788,7 @@ namespace bitforge::editor
 			const bool macro = current && current->kind == GraphKind::Macro;
 			(void)ui.set_text(function_controls[1],macro ? "Add port" : "Add parameter");
 			(void)ui.set_enabled(function_controls[1],current && (macro || current->kind == GraphKind::Function));
+			(void)ui.set_enabled(function_controls[4],false);
 		}
 
 		void ShowFunctions(bool visible)
@@ -828,6 +849,8 @@ namespace bitforge::editor
 				return;
 			}
 			SetSelection({pin->node,pin->pin});
+			if (macro)
+				RefreshPinTypes();
 			Status(macro ? "Macro port added" : "Parameter added");
 		}
 
@@ -835,8 +858,16 @@ namespace bitforge::editor
 		{
 			const auto* current = GraphSource();
 			const auto index = ui.selected_index(call_target_list);
-			if (!current || !index || index.value() >= call_targets.size())
+			if (!current)
+			{
+				Status("Open a graph before adding a call.");
 				return;
+			}
+			if (!index || index.value() >= call_targets.size())
+			{
+				Status("Choose a function or macro target before adding a call.");
+				return;
+			}
 			const auto target = call_targets[index.value()];
 			const auto* project_asset = project_assets.Find(target.asset);
 			const auto* source = target.asset == document->Current().logic.id ? &document->Current().logic :
@@ -861,6 +892,35 @@ namespace bitforge::editor
 			}
 			SetSelection({*call,0});
 			Status("Call added");
+		}
+
+		void RefreshSelectedMacroCall()
+		{
+			if (!document || !selected.node)
+				return;
+			const auto* current = GraphSource();
+			const auto node = current ? current->nodes.find(selected.node) : std::map<Id, Node>::const_iterator{};
+			if (!current || node == current->nodes.end() || node->second.operation != "macro")
+			{
+				Status("Select a macro call before refreshing its ports.");
+				return;
+			}
+			const auto target = ReadGraphCall(node->second, document->Current().logic.id);
+			const Source* asset = target.asset == document->Current().logic.id ? &document->Current().logic :
+				project_assets.Find(target.asset) ? &project_assets.Find(target.asset)->source : nullptr;
+			if (!asset)
+			{
+				Status("The macro definition is unavailable.");
+				return;
+			}
+			Diagnostic diagnostic;
+			if (!document->RefreshMacroCall(graph, selected.node, *asset, diagnostic))
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			SetSelection(selected);
+			Status("Macro call refreshed");
 		}
 
 		void CaptureRename()
@@ -1060,6 +1120,10 @@ namespace bitforge::editor
 			(void)ui.set_text(default_button,struct_action ? struct_action :
 				default_batch_open ? "Stage default" : "Apply default");
 			(void)ui.set_enabled(default_button, struct_action || default_value.has_value());
+			const auto* source = GraphSource();
+			const auto node = source ? source->nodes.find(hit.node) : std::map<Id, Node>::const_iterator{};
+			(void)ui.set_enabled(function_controls[4], functions_open && source &&
+				node != source->nodes.end() && node->second.operation == "macro");
 		}
 
 		void RefreshDefaultBatch()
@@ -1920,7 +1984,8 @@ namespace bitforge::editor
 			const auto* type_option = declared_index < declared_pin_options.size() ? &declared_pin_options[declared_index] : nullptr;
 			const char* scalar_type = type_option ? type_option->first.c_str() :
 				selected_type < scalar_types.size() ? scalar_types[selected_type] : scalar_types.front();
-			const auto selected_scalar = *ParsePinType(scalar_type);
+			const bool wildcard = IsMacroTypeParameter(scalar_type);
+			const auto selected_scalar = ParsePinType(scalar_type).value_or(ValueType::I32);
 			const char* zero = type_option ? type_option->second.c_str() :
 				selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
@@ -1998,7 +2063,7 @@ namespace bitforge::editor
 				});
 				const auto destination = result == target->second.pins.end() ? std::nullopt :
 					ParseScalarType(result->second.type);
-				if (!destination || !CanConvertNumeric(selected_scalar, *destination))
+				if (!destination || wildcard || !CanConvertNumeric(selected_scalar, *destination))
 				{
 					Status("Choose an input type different from the numeric result local.");
 					return;
@@ -2013,7 +2078,7 @@ namespace bitforge::editor
 			else if (std::string_view destination = palette[choice.value()]; destination.starts_with("convert to "))
 			{
 				destination.remove_prefix(std::string_view("convert to ").size());
-				if (!CanConvertNumeric(selected_scalar, *ParseScalarType(destination)))
+				if (wildcard || !CanConvertNumeric(selected_scalar, *ParseScalarType(destination)))
 				{
 					Status("Choose a source type different from the conversion output.");
 					return;
@@ -2036,7 +2101,8 @@ namespace bitforge::editor
 				const auto output = std::ranges::find_if(local->second.pins,[](const auto& item) {
 					return item.second.kind == DataOut;
 				});
-				if (output == local->second.pins.end() || !ParsePinType(output->second.type))
+				if (output == local->second.pins.end() ||
+					(!ParsePinType(output->second.type) && !IsMacroTypeParameter(output->second.type)))
 				{
 					Status("The referenced local needs a supported data output.");
 					return;
@@ -2991,6 +3057,7 @@ namespace bitforge::editor
 			case Action::CloseFunctions: ShowFunctions(false); break;
 			case Action::AddParameter: AddFunctionParameter(); break;
 			case Action::AddCall: AddFunctionCall(); break;
+			case Action::RefreshMacroCall: RefreshSelectedMacroCall(); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -3324,7 +3391,7 @@ namespace bitforge::editor
 			if (default_batch_open)
 				place_row(default_batch_controls,std::array{0.53f,0.12f,0.10f,0.15f,0.10f});
 			if (functions_open)
-				place_row(function_controls,std::array{0.23f,0.13f,0.44f,0.12f,0.08f});
+				place_row(function_controls,std::array{0.20f,0.12f,0.36f,0.10f,0.14f,0.08f});
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});

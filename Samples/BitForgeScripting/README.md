@@ -73,7 +73,9 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6201 -1 false true 9223372036854775807
 ```
 
-The `macro-authoring` Linux editor smoke creates a separate pure macro through the editor, wires it into a function, saves the graph and activates a native patch.
+`ControlFlow/GenericMacros.bf` uses a nested chain of numeric-constrained macros with independent `i32` and `f64` callers. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6450 28 7` or `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6470 5.0 1.25`.
+
+The `macro-authoring` Linux editor smoke creates a pure macro with a numeric wildcard and a default, wires it into a typed function, adds a boundary port, refreshes the existing call, and checks the saved graph after native patch activation.
 
 ### Project-selected Development and Release packages
 

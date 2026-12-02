@@ -298,6 +298,8 @@ int main()
 	const auto expanded_count = generated::graph_5200_5501(struct_host, expanded.value);
 	const auto macro_choice = generated::graph_6200_6201({}, 1, 1, 32);
 	const auto macro_skip = generated::graph_6200_6201({}, 0, 1, INT64_MAX);
+	const auto generic_integer = generated::graph_6400_6450({}, 7);
+	const auto generic_float = generated::graph_6400_6470({}, 1.25);
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -330,6 +332,8 @@ int main()
 		expanded_count.fault != Fault::None || expanded_count.value != 17 ||
 		macro_choice.fault != Fault::None || macro_choice.value != 42 ||
 		macro_skip.fault != Fault::None || macro_skip.value != -1 ||
+		generic_integer.fault != Fault::None || generic_integer.value != 28 ||
+		generic_float.fault != Fault::None || DecodeF64(generic_float.value) != 5.0 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||

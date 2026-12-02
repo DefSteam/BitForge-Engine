@@ -961,6 +961,50 @@ namespace
 			error.location == SourceLocation{{6000, 6020}, 6031, 0}, "reject mutually recursive macros even when unused");
 	}
 
+	void CheckGenericMacros(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "GenericMacros.bf");
+		const Source* inputs[]{&source};
+		constexpr FunctionId integer{6400, 6450}, floating{6400, 6470};
+		CompileError error;
+		ProgramIR ir;
+		if (!Compile(inputs, {}, ir, error))
+			throw std::runtime_error(error.message);
+		const auto vm = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(vm.has_value(), error.message);
+		Require(Execute(*vm, integer, std::array<Scalar, 1>{7}).value == 28 &&
+			generated::graph_6400_6450({}, 7).value == 28 &&
+			Execute(*vm, floating, std::array{EncodeF64(1.25)}).value == EncodeF64(5.0) &&
+			generated::graph_6400_6470({}, 1.25).value == EncodeF64(5.0),
+			"nested macro chains specialize independently in bytecode and generated code");
+		Signature signature;
+		Require(DescribeFunction(source, integer.graph, signature, error) &&
+			signature == Signature{{ValueType::I32}, ValueType::I32}, "wildcards do not affect the caller signature");
+		auto& graph = source.graphs.at(integer.graph);
+		auto& call = graph.nodes.at(6454);
+		auto& result = graph.nodes.at(6457).pins.at(6459).type;
+		Require(call.pins.at(6455).type == "?", "specialization preserves authored wildcard ports");
+		result = "i64";
+		Require(Compile(inputs, {}, ir, error), "allow safe widening after explicit specialization");
+		const auto widened = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(widened && Execute(*widened, integer, std::array<Scalar, 1>{7}).value == 28,
+			"specialized wildcard outputs widen to compatible consumer types");
+		call.pins.at(6455).type = "i32";
+		call.pins.at(6456).type = "i64";
+		Require(!Compile(inputs, {}, ir, error) && error.message.find("conflicting explicit macro types") != std::string::npos,
+			"reject conflicting explicit types");
+		call.pins.at(6455).type = call.pins.at(6456).type = "?";
+		graph.nodes.at(6451).pins.at(6453).type = result = "bool";
+		Require(!Compile(inputs, {}, ir, error) && error.location.node == 6454 &&
+			error.message.find("numeric constraint") != std::string::npos, "reject a type outside the declared constraint");
+		std::erase_if(graph.edges, [](Edge edge) { return edge.source != 6452; });
+		Require(!Compile(inputs, {}, ir, error) &&
+			error.message.find("cannot infer macro type") != std::string::npos, "require type evidence for every specialization");
+		source.graphs.at(6401).metadata["constraint.T"] = "unknown";
+		Require(!Compile(inputs, {}, ir, error) && error.location.function == FunctionId{6400, 6401},
+			"validate unsupported constraints on the definition");
+	}
+
 	void CheckNestedStructs(const std::filesystem::path& samples)
 	{
 		auto values = Load(samples / "ControlFlow" / "Structs.bf");
@@ -1754,6 +1798,7 @@ int main(int argc, char** argv)
 		CheckStructs(samples);
 		CheckNestedStructs(samples);
 		CheckMacros(samples);
+		CheckGenericMacros(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

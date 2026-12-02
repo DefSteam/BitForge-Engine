@@ -151,6 +151,8 @@ def type_text(text):
             keyboard("equal")
         elif character == "_":
             keyboard("minus",shift=True)
+        elif character == "$":
+            keyboard("4",shift=True)
         elif character == ".":
             keyboard("period")
         elif character == " ":
@@ -816,7 +818,7 @@ with log.open("w") as output:
             see("Macro created")
             click(1130,225)
             see("Select a macro boundary")
-            for count, (x, spec) in enumerate(((100, "value:i32=57"), (490, "total:i32")), 1):
+            for count, (x, spec) in enumerate(((100, "value:$T.numeric=57"), (490, "total:$T")), 1):
                 click(x,161)
                 click(136,69)
                 keyboard("a", True)
@@ -833,7 +835,7 @@ with log.open("w") as output:
             click(610,69)
             keyboard("Down")
             keyboard("Return")
-            click(1073,69)
+            click(925,69)
             see("Call added")
             click(1218,69)
             drag((714,150),(269,172))
@@ -842,9 +844,32 @@ with log.open("w") as output:
             see("Graph saved")
             saved = graph.read_text()
             assert 'macro "Macro 2"' in saved and saved.count('meta "macro_port"') == 2
+            assert 'meta "constraint.T" "numeric"' in saved and 'data-in "value" "?" ""' in saved
             click(585,26)
             see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
+            click(1100,165)
+            keyboard("Down")
+            keyboard("Return")
+            click(1130,225)
+            click(125,161)
+            click(136,69)
+            keyboard("a",True)
+            type_text("extra:i32=0")
+            click(369,69)
+            wait_for(lambda: text().count("Macro port added") >= 3)
+            click(1100,207)
+            keyboard("Up")
+            keyboard("Return")
+            click(680,160)
+            click(1080,69)
+            see("Macro call refreshed")
+            click(510,26)
+            see("Graph saved")
+            assert graph.read_text().count('meta "macro_port"') == 3
+            click(585,26)
+            see("Native patch active")
             subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
             capture("macro-authoring.png")
         elif args.mode == "struct-pins":

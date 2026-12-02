@@ -273,8 +273,8 @@ namespace
 		const auto& boundaries = document.Current().logic.graphs.at(macro).nodes;
 		const auto entry = boundaries.begin()->first;
 		const auto exit = boundaries.rbegin()->first;
-		const auto input = document.AddMacroPort(macro, entry, "input", "i32", "57", diagnostic);
-		const auto output = document.AddMacroPort(macro, exit, "output", "i32", "", diagnostic);
+		const auto input = document.AddMacroPort(macro, entry, "input", "$Number.numeric", "57", diagnostic);
+		const auto output = document.AddMacroPort(macro, exit, "output", "$Number", "", diagnostic);
 		Require(input && output && document.Connect(macro, input->pin, output->pin, diagnostic),
 			"author and wire a typed macro interface");
 		const auto before_call = document.Snapshot();
@@ -284,12 +284,55 @@ namespace
 		const auto& node = authored->logic.graphs.at(101).nodes.at(*call);
 		Require(node.operation == "macro" && node.pins.size() == 2 &&
 			ReadPinReference(node.pins.begin()->second, MacroPortKey) == input->pin &&
-			node.pins.begin()->second.default_value.empty() &&
+			node.pins.begin()->second.type == "?" && node.pins.begin()->second.default_value.empty() &&
 			ReadPinReference(node.pins.rbegin()->second, MacroPortKey) == output->pin,
-			"macro call retains boundary port identities and leaves the default inherited");
+			"macro call retains boundary port identities, wildcard type and inherited default");
 		Require(document.Undo() && document.Snapshot() == before_call && document.Redo() &&
 			document.Snapshot() == authored, "placing a macro call is one transaction");
 		Require(document.Connect(101, node.pins.rbegin()->first, 106, diagnostic), "wire the macro output to the return");
+		const auto call_pin = [&](Id stable_port) {
+			for (const auto& [id, pin] : document.Current().logic.graphs.at(101).nodes.at(*call).pins)
+				if (ReadPinReference(pin, MacroPortKey) == stable_port)
+					return id;
+			return Id{};
+		};
+		const auto stable_input = call_pin(input->pin);
+		auto explicit_type = document.Current();
+		explicit_type.logic.graphs.at(101).nodes.at(*call).pins.at(stable_input).type = "i32";
+		Require(document.ApplyMergedRevision(std::move(explicit_type), diagnostic),
+			"set an explicit call-site specialization");
+		const auto stable_output = call_pin(output->pin);
+		auto removed_output = document.Current().logic;
+		removed_output.graphs.at(macro).nodes.at(output->node).pins.erase(output->pin);
+		Require(!document.RefreshMacroCall(101, *call, removed_output, diagnostic) &&
+			document.Current().logic.graphs.at(101).nodes.at(*call).pins.contains(stable_output),
+			"refresh refuses to discard a removed port that still has a wire");
+		auto updated = document.Current().logic;
+		updated.graphs.at(macro).nodes.at(output->node).pins.at(output->pin).name = "renamed output";
+		updated.graphs.at(macro).nodes.at(input->node).pins.emplace(9900,
+			Pin{PinKind::DataOut, "extra", "i32", "", {}});
+		Require(document.RefreshMacroCall(101, *call, updated, diagnostic), diagnostic.message);
+		auto revision = document.Current();
+		revision.logic.graphs.at(macro) = updated.graphs.at(macro);
+		Require(document.ApplyMergedRevision(std::move(revision), diagnostic),
+			"apply the updated macro definition to the authoring document");
+		const auto& refreshed = document.Current().logic.graphs.at(101).nodes.at(*call);
+		Require(refreshed.pins.contains(stable_output) && refreshed.pins.at(stable_input).type == "i32" &&
+			refreshed.pins.size() == 3 &&
+			std::ranges::any_of(refreshed.pins, [](const auto& entry) {
+				return ReadPinReference(entry.second, MacroPortKey) == 9900 && entry.second.type == "i32";
+			}) && std::ranges::find(document.Current().logic.graphs.at(101).edges,
+				Edge{stable_output, 106}) != document.Current().logic.graphs.at(101).edges.end(),
+			"refresh preserves connected stable ports and adds new interface ports");
+		auto removed_unwired = document.Current().logic;
+		removed_unwired.graphs.at(macro).nodes.at(input->node).pins.erase(9900);
+		Require(document.RefreshMacroCall(101, *call, removed_unwired, diagnostic),
+			"remove a retired unconnected port from its call");
+		revision = document.Current();
+		revision.logic.graphs.at(macro) = removed_unwired.graphs.at(macro);
+		Require(document.ApplyMergedRevision(std::move(revision), diagnostic) &&
+			document.Current().logic.graphs.at(101).nodes.at(*call).pins.size() == 2,
+			"refresh removes a retired port that has no connections");
 		TemporaryProject project;
 		const auto file = project.path / "Macros.bf";
 		Require(document.Save(file, diagnostic), diagnostic.message);

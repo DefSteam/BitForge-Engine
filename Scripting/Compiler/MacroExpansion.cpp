@@ -7,6 +7,23 @@
 
 namespace bitforge::scripting
 {
+	bool IsMacroTypeParameter(std::string_view type)
+	{
+		if (type.size() < 2 || type.front() != '$')
+			return false;
+		type.remove_prefix(1);
+		const auto letter = [](char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'; };
+		return letter(type.front()) && std::ranges::all_of(type, [&](char ch) {
+			return letter(ch) || (ch >= '0' && ch <= '9');
+		});
+	}
+
+	bool IsMacroTypeConstraint(std::string_view constraint)
+	{
+		return constraint == "any" || constraint == "numeric" || constraint == "integer" ||
+			constraint == "floating" || constraint == "enum" || constraint == "struct";
+	}
+
 	namespace
 	{
 		constexpr std::size_t MaxMacroDepth = 32;
@@ -71,12 +88,147 @@ namespace bitforge::scripting
 				const auto expected = macro.ports.find(port);
 				if (expected == macro.ports.end() || !call_pins.emplace(port, pin_id).second)
 					return Fail(error, caller, node_id, pin_id, "unknown or duplicate macro port");
-				if (pin.kind != expected->second.kind || pin.type != expected->second.type ||
+				const auto& type = expected->second.type;
+				const bool matches = IsMacroTypeParameter(type) ?
+					pin.type == "?" || IsMacroTypeParameter(pin.type) || ParsePinType(pin.type).has_value() :
+					pin.type == type;
+				if (pin.kind != expected->second.kind || !matches ||
 					(pin.kind != PinKind::DataIn && !pin.default_value.empty()))
 					return Fail(error, caller, node_id, pin_id, "macro pin does not match the declared port");
 			}
 			if (call_pins.size() != macro.ports.size())
 				return Fail(error, caller, node_id, 0, "macro call is missing declared ports");
+			return true;
+		}
+
+		bool Satisfies(ValueType type, std::string_view constraint)
+		{
+			return constraint == "any" || (constraint == "numeric" && IsNumeric(type)) ||
+				(constraint == "integer" && IsInteger(type)) ||
+				(constraint == "floating" && (type == ValueType::F32 || type == ValueType::F64)) ||
+				(constraint == "enum" && IsEnumType(type)) || (constraint == "struct" && IsStructType(type));
+		}
+
+		// Each invocation has independent type variables. Unresolved ports joined
+		// by a wire share a type, so chains are solved without depending on node order.
+		bool SpecializeCalls(Graph& graph, Id asset, const detail::MacroDefinitions& macros,
+			FunctionId caller, Id origin, CompileError& error)
+		{
+			constexpr auto NoVariable = std::numeric_limits<std::size_t>::max();
+			struct Variable
+			{
+				std::size_t parent;
+				std::size_t weight = 1;
+				Id node, pin;
+				std::string_view name, constraint;
+				std::optional<ValueType> type;
+			};
+			struct Endpoint
+			{
+				Pin* pin;
+				std::size_t variable = NoVariable;
+				std::optional<ValueType> concrete;
+			};
+			std::vector<Variable> variables;
+			std::map<Id, Endpoint> endpoints;
+			const auto fail = [&](const Variable& variable, std::string message) {
+				return Fail(error, caller, origin ? origin : variable.node, origin ? 0 : variable.pin,
+					std::move(message) + " for " + std::string(variable.name));
+			};
+			for (auto& [id, node] : graph.nodes)
+			{
+				for (auto& [pin_id, pin] : node.pins)
+					endpoints.emplace(pin_id, Endpoint{&pin, NoVariable, ParsePinType(pin.type)});
+				if (node.operation != "macro")
+					continue;
+				const auto macro = macros.find(ReadGraphCall(node, asset));
+				if (macro == macros.end())
+					return Fail(error, caller, origin ? origin : id, 0, "unresolved macro");
+				std::map<Id, Id> pins;
+				if (!MatchPorts(node, macro->second, caller, origin ? origin : id, pins, error))
+					return false;
+				std::map<std::string_view, std::size_t> instance;
+				for (const auto& [port, pin_id] : pins)
+				{
+					const auto& type = macro->second.ports.at(port).type;
+					if (!IsMacroTypeParameter(type))
+						continue;
+					const auto [binding, added] = instance.emplace(type, variables.size());
+					if (added)
+						variables.push_back({binding->second, 1, id, pin_id, type, macro->second.parameters.at(type)});
+					endpoints.at(pin_id).variable = binding->second;
+				}
+			}
+			if (variables.empty())
+				return true;
+			const auto root = [&](std::size_t index) {
+				while (variables[index].parent != index)
+				{
+					auto& parent = variables[index].parent;
+					parent = variables[parent].parent;
+					index = parent;
+				}
+				return index;
+			};
+			for (const auto edge : graph.edges)
+			{
+				const auto from = endpoints.find(edge.source), to = endpoints.find(edge.destination);
+				if (from == endpoints.end() || to == endpoints.end())
+					continue;
+				const auto& a = from->second;
+				const auto& b = to->second;
+				if (a.variable == NoVariable || b.variable == NoVariable)
+					continue;
+				auto first = root(a.variable), second = root(b.variable);
+				if (first == second)
+					continue;
+				if (variables[first].weight < variables[second].weight)
+					std::swap(first, second);
+				variables[second].parent = first;
+				variables[first].weight += variables[second].weight;
+			}
+			for (const auto& [id, endpoint] : endpoints)
+			{
+				if (endpoint.variable == NoVariable || !endpoint.concrete)
+					continue;
+				auto& binding = variables[root(endpoint.variable)];
+				if (binding.type && binding.type != endpoint.concrete)
+					return fail(variables[endpoint.variable], "conflicting explicit macro types");
+				binding.type = endpoint.concrete;
+			}
+			for (const auto edge : graph.edges)
+			{
+				const auto from = endpoints.find(edge.source), to = endpoints.find(edge.destination);
+				if (from == endpoints.end() || to == endpoints.end())
+					continue;
+				const auto get_type = [&](const Endpoint& endpoint) -> std::optional<ValueType> {
+					return endpoint.variable == NoVariable ? endpoint.concrete :
+						variables[root(endpoint.variable)].type;
+				};
+				auto source_type = get_type(from->second);
+				auto destination_type = get_type(to->second);
+				if (!source_type && destination_type && from->second.variable != NoVariable)
+					variables[root(from->second.variable)].type = destination_type;
+				else if (source_type && !destination_type && to->second.variable != NoVariable)
+					variables[root(to->second.variable)].type = source_type;
+				else if (source_type && destination_type && source_type != destination_type &&
+					!CanWidenNumeric(*source_type, *destination_type))
+					return fail(from->second.variable != NoVariable ? variables[from->second.variable] :
+						variables[to->second.variable], "incompatible macro type evidence");
+			}
+			for (std::size_t index = 0; index < variables.size(); ++index)
+			{
+				const auto concrete = variables[root(index)].type;
+				const auto& variable = variables[index];
+				if (!concrete)
+					return fail(variable, "cannot infer macro type");
+				if (!Satisfies(*concrete, variable.constraint))
+					return fail(variable, "macro type " + TypeName(*concrete) + " does not meet the " +
+						std::string(variable.constraint) + " constraint");
+			}
+			for (const auto& [id, endpoint] : endpoints)
+				if (endpoint.variable != NoVariable)
+					endpoint.pin->type = TypeName(*variables[root(endpoint.variable)].type);
 			return true;
 		}
 	}
@@ -107,12 +259,12 @@ namespace bitforge::scripting
 				const bool exec = IsExecPin(pin.kind);
 				const auto type = exec ? std::optional<ValueType>{} : ParsePinType(pin.type);
 				if (!pin_id || pin.name.empty() || IsOutputPin(pin.kind) != incoming ||
-					IsStructFieldPin(pin) || (exec ? !pin.type.empty() : !type))
+					IsStructFieldPin(pin) || (exec ? !pin.type.empty() : !type && !IsMacroTypeParameter(pin.type)))
 					return Fail(error, id, node_id, pin_id, "invalid typed macro boundary port");
 				auto initial = pin.default_value;
 				if (const auto value = pin.metadata.find(ParameterDefaultKey); value != pin.metadata.end())
 				{
-					if (exec || !incoming || !ValidPinLiteral(*type, value->second))
+					if (exec || !incoming || (type && !ValidPinLiteral(*type, value->second)))
 						return Fail(error, id, node_id, pin_id, "invalid macro input default");
 					initial = value->second;
 				}
@@ -151,6 +303,23 @@ namespace bitforge::scripting
 					macro.graph = &graph;
 					if (!DescribeMacro(*asset, id, macro.ports, error) || !ValidateMacroWires(key, graph, error))
 						return false;
+					for (const auto& [port, pin] : macro.ports)
+						if (IsMacroTypeParameter(pin.type))
+							macro.parameters.try_emplace(pin.type, "any");
+					for (const auto& [name, value] : graph.metadata)
+					{
+						if (!name.starts_with(MacroConstraintPrefix))
+							continue;
+						const auto parameter = macro.parameters.find("$" + name.substr(MacroConstraintPrefix.size()));
+						if (parameter == macro.parameters.end() || !IsMacroTypeConstraint(value))
+							return Fail(error, key, 0, 0, "unknown macro type parameter or constraint " + name);
+						parameter->second = value;
+					}
+					for (const auto& [node_id, node] : graph.nodes)
+						for (const auto& [pin_id, pin] : node.pins)
+							if ((pin.type.starts_with('$') && !macro.parameters.contains(pin.type)) ||
+								(pin.type == "?" && node.operation != "macro"))
+								return Fail(error, key, node_id, pin_id, "undeclared macro type parameter");
 				}
 			std::set<FunctionId> active, done;
 			const auto visit = [&](auto&& self, FunctionId id) -> bool {
@@ -189,6 +358,8 @@ namespace bitforge::scripting
 		bool ExpandMacroCalls(Graph& graph, FunctionId caller, const MacroDefinitions& macros,
 			std::map<Id, Id>& node_origins, std::map<Id, Id>& pin_origins, CompileError& error)
 		{
+			if (!SpecializeCalls(graph, caller.asset, macros, caller, 0, error))
+				return false;
 			std::set<Id> used;
 			std::vector<Id> calls;
 			for (const auto& [id, node] : graph.nodes)
@@ -234,6 +405,23 @@ namespace bitforge::scripting
 				if (!MatchPorts(call.mapped(), macro, caller, origin, call_pins, error))
 					return false;
 
+				const Graph* body = macro.graph;
+				Graph specialized;
+				if (!macro.parameters.empty() || HasMacroCalls(*body))
+				{
+					std::map<std::string_view, std::string_view> types;
+					for (const auto& [port, pin] : macro.ports)
+						if (IsMacroTypeParameter(pin.type))
+							types.try_emplace(pin.type, call.mapped().pins.at(call_pins.at(port)).type);
+					specialized = *body;
+					for (auto& [node_id, node] : specialized.nodes)
+						for (auto& [pin_id, pin] : node.pins)
+							if (const auto type = types.find(pin.type); type != types.end())
+								pin.type = type->second;
+					if (!SpecializeCalls(specialized, target.asset, macros, caller, origin, error))
+						return false;
+					body = &specialized;
+				}
 				std::map<Id, Id> nodes, endpoints, adapters;
 				for (const auto& [port, pin] : macro.ports)
 				{
@@ -245,11 +433,12 @@ namespace bitforge::scripting
 					const bool output = IsOutputPin(pin.kind);
 					const auto in = output ? internal : external;
 					const auto out = output ? external : internal;
-					const auto& literal = call.mapped().pins.at(external).default_value;
+					const auto& caller_pin = call.mapped().pins.at(external);
+					const auto& literal = caller_pin.default_value;
 					Node adapter{exec ? "exec_reroute" : "reroute"};
-					adapter.pins.emplace(in, Pin{exec ? PinKind::ExecIn : PinKind::DataIn, exec ? "in" : "input", pin.type,
+					adapter.pins.emplace(in, Pin{exec ? PinKind::ExecIn : PinKind::DataIn, exec ? "in" : "input", caller_pin.type,
 						output || literal.empty() ? pin.default_value : literal});
-					adapter.pins.emplace(out, Pin{exec ? PinKind::ExecOut : PinKind::DataOut, exec ? "then" : "value", pin.type});
+					adapter.pins.emplace(out, Pin{exec ? PinKind::ExecOut : PinKind::DataOut, exec ? "then" : "value", caller_pin.type});
 					endpoints.emplace(port, internal);
 					graph.nodes.emplace(adapter_id, std::move(adapter));
 					adapters.emplace(external, adapter_id);
@@ -270,7 +459,7 @@ namespace bitforge::scripting
 					graph.nodes.at(adapter->second).pins.emplace(id, pin);
 				}
 
-				for (const auto& [id, node] : macro.graph->nodes)
+				for (const auto& [id, node] : body->nodes)
 					if (!IsBoundary(node))
 					{
 						nodes.emplace(id, allocate(node_origins, origin));
@@ -279,7 +468,7 @@ namespace bitforge::scripting
 					}
 				for (const auto& [old_id, id] : nodes)
 				{
-					const auto& original = macro.graph->nodes.at(old_id);
+					const auto& original = body->nodes.at(old_id);
 					Node cloned{original.operation, {}, original.metadata};
 					if (cloned.operation == "call" && !cloned.metadata.contains("asset"))
 						cloned.metadata["asset"] = std::to_string(target.asset);
@@ -289,7 +478,7 @@ namespace bitforge::scripting
 						if (cloned.metadata.contains(key))
 						{
 							const auto local = nodes.find(ReadNodeReference(original, key));
-							if (local == nodes.end() || macro.graph->nodes.at(local->first).operation != "local")
+							if (local == nodes.end() || body->nodes.at(local->first).operation != "local")
 								return Fail(error, caller, origin, 0, "macro local reference must target a local in its definition");
 							cloned.metadata[key] = std::to_string(local->second);
 						}
@@ -306,7 +495,7 @@ namespace bitforge::scripting
 					}
 					graph.nodes.emplace(id, std::move(cloned));
 				}
-				for (const auto edge : macro.graph->edges)
+				for (const auto edge : body->edges)
 					graph.edges.push_back({endpoints.at(edge.source), endpoints.at(edge.destination)});
 				for (const auto& [old_id, id] : nodes)
 					if (graph.nodes.at(id).operation == "macro" && !self(self, id, target.asset, origin, depth + 1))

@@ -1,5 +1,6 @@
 #include "GraphDocument.h"
 #include "Compiler.h"
+#include "GraphSearch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -374,9 +375,19 @@ namespace bitforge::scripting
 			return std::nullopt;
 		};
 		const bool execution = type == "exec";
+		std::string constraint;
+		if (type.starts_with('$'))
+			if (const auto separator = type.find('.'); separator != std::string::npos)
+			{
+				constraint = type.substr(separator + 1);
+				type.resize(separator);
+				if (!IsMacroTypeConstraint(constraint))
+					return fail("Choose a macro constraint such as numeric or any.");
+			}
+		const bool wildcard = IsMacroTypeParameter(type);
 		const auto value_type = ParsePinType(type);
-		if (name.empty() || (!execution && !value_type) ||
-			(!default_value.empty() && (!value_type || !ValidPinLiteral(*value_type, default_value))))
+		if (name.empty() || (!execution && !wildcard && !value_type) ||
+			(!default_value.empty() && !wildcard && (!value_type || !ValidPinLiteral(*value_type, default_value))))
 			return fail("Choose a port name, a value type or exec, and a compatible default.");
 		auto revision = Current();
 		const auto macro = revision.logic.graphs.find(graph);
@@ -393,6 +404,13 @@ namespace bitforge::scripting
 			return other.second.kind == direction && other.second.name == name;
 		}))
 			return fail("The macro boundary already has a port with that name and direction.");
+		if (wildcard && !constraint.empty())
+		{
+			const auto key = std::string(MacroConstraintPrefix) + type.substr(1);
+			const auto [bound, added] = macro->second.metadata.emplace(key, constraint);
+			if (!added && bound->second != constraint)
+				return fail("Use the same constraint on every port sharing the macro type parameter.");
+		}
 		Pin pin{direction, std::move(name), execution ? std::string{} : std::move(type)};
 		if (input && !default_value.empty())
 			pin.metadata.emplace(ParameterDefaultKey, std::move(default_value));
@@ -435,6 +453,8 @@ namespace bitforge::scripting
 				node.metadata.emplace("asset", std::to_string(asset.id));
 			for (auto& [port, pin] : ports)
 			{
+				if (IsMacroTypeParameter(pin.type))
+					pin.type = "?";
 				pin.default_value.clear();
 				pin.metadata.emplace(MacroPortKey, std::to_string(port));
 				node.pins.emplace(NewId(), std::move(pin));
@@ -478,6 +498,91 @@ namespace bitforge::scripting
 		if (!GraphEdit(std::move(revision), diagnostic))
 			return std::nullopt;
 		return call_id;
+	}
+
+	bool GraphDocument::RefreshMacroCall(Id graph_id, Id node_id, const Source& asset,
+		Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto graph = revision.logic.graphs.find(graph_id);
+		if (graph == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		const auto node = graph->second.nodes.find(node_id);
+		if (node == graph->second.nodes.end() || node->second.operation != "macro")
+			return Fail(diagnostic, "select a macro call to refresh");
+		const auto target = ReadGraphCall(node->second, revision.logic.id);
+		if (target.asset != asset.id)
+			return Fail(diagnostic, "macro asset identity changed");
+		std::map<Id, Pin> ports;
+		CompileError error;
+		if (!DescribeMacro(asset, target.graph, ports, error))
+			return Fail(diagnostic, "macro interface: " + error.message);
+
+		std::map<Id, Id> existing;
+		for (const auto& [pin_id, pin] : node->second.pins)
+		{
+			if (IsStructFieldPin(pin))
+				continue;
+			const auto port = ReadPinReference(pin, MacroPortKey);
+			if (!port || !existing.emplace(port, pin_id).second)
+				return Fail(diagnostic, "macro call has an invalid or duplicate stable port ID");
+		}
+		std::set<Id> removed_pins;
+		for (const auto& [port, pin_id] : existing)
+		{
+			if (ports.contains(port))
+				continue;
+			removed_pins.insert(pin_id);
+			std::vector<Id> pending{pin_id};
+			for (std::size_t index = 0; index < pending.size(); ++index)
+				for (const auto& [child_id, child] : node->second.pins)
+					if (ReadPinReference(child, StructParentKey) == pending[index] &&
+						removed_pins.insert(child_id).second)
+						pending.push_back(child_id);
+		}
+		for (const auto edge : graph->second.edges)
+			if (removed_pins.contains(edge.source) || removed_pins.contains(edge.destination))
+				return Fail(diagnostic, "disconnect removed macro ports and expanded fields before refreshing");
+
+		Node refreshed{"macro", {}, node->second.metadata};
+		for (const auto& [port, declaration] : ports)
+		{
+			Pin pin = declaration;
+			pin.default_value.clear();
+			pin.metadata[MacroPortKey] = std::to_string(port);
+			if (const auto prior = existing.find(port); prior != existing.end())
+			{
+				const auto& old = node->second.pins.at(prior->second);
+				if (IsMacroTypeParameter(pin.type))
+					pin.type = ParsePinType(old.type) ? old.type : "?";
+				if (old.default_value.size() && pin.kind != PinKind::DataIn)
+					return Fail(diagnostic, "a macro port default cannot move to an output");
+				if (!old.default_value.empty() && ParsePinType(pin.type) &&
+					!ValidPinLiteral(*ParsePinType(pin.type), old.default_value))
+					return Fail(diagnostic, "updated macro port type rejects its saved default");
+				pin.default_value = old.default_value;
+				refreshed.pins.emplace(prior->second, std::move(pin));
+				for (const auto& [child_id, child] : node->second.pins)
+				{
+					if (ReadPinReference(child, StructParentKey) != prior->second)
+						continue;
+					auto copy = child;
+					copy.metadata[StructParentKey] = std::to_string(prior->second);
+					refreshed.pins.emplace(child_id, std::move(copy));
+				}
+			}
+			else
+			{
+				if (IsMacroTypeParameter(pin.type))
+					pin.type = "?";
+				const auto id = NewId();
+				if (!id)
+					return Fail(diagnostic, "pin ID space exhausted");
+				refreshed.pins.emplace(id, std::move(pin));
+			}
+		}
+		node->second = std::move(refreshed);
+		return GraphEdit(std::move(revision), diagnostic);
 	}
 
 	bool GraphDocument::AddNode(Id graph, Id id, Node node, NodePosition location, Diagnostic& diagnostic)
