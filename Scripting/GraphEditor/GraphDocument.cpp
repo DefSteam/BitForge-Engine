@@ -711,6 +711,49 @@ namespace bitforge::scripting
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
+	bool GraphDocument::SetMacroCallPinType(Id graph_id, Id node_id, Id pin_id, std::string type,
+		const Source& asset, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		const auto graph = revision.logic.graphs.find(graph_id);
+		if (graph == revision.logic.graphs.end())
+			return Fail(diagnostic, "unknown graph");
+		const auto node = graph->second.nodes.find(node_id);
+		if (node == graph->second.nodes.end() || node->second.operation != "macro")
+			return Fail(diagnostic, "select a macro call to specialize");
+		const auto target = ReadGraphCall(node->second, revision.logic.id);
+		if (target.asset != asset.id)
+			return Fail(diagnostic, "macro asset identity changed");
+		const auto call_pin = node->second.pins.find(pin_id);
+		if (call_pin == node->second.pins.end())
+			return Fail(diagnostic, "select a macro call pin to specialize");
+		const auto stable_port = ReadPinReference(call_pin->second, MacroPortKey);
+		if (!stable_port)
+			return Fail(diagnostic, "macro call pin has no stable boundary port ID");
+
+		std::map<Id, Pin> ports;
+		CompileError error;
+		if (!DescribeMacro(asset, target.graph, ports, error))
+			return Fail(diagnostic, "macro interface: " + error.message);
+		const auto declaration = ports.find(stable_port);
+		if (declaration == ports.end() || !IsMacroTypeParameter(declaration->second.type) ||
+			declaration->second.kind != call_pin->second.kind)
+			return Fail(diagnostic, "select a generic data pin from the current macro interface");
+		const auto parsed_type = type == "?" ? std::optional<ValueType>{} : ParsePinType(type);
+		if (type != "?" && (!parsed_type || *parsed_type == ValueType::Void))
+			return Fail(diagnostic, "enter a concrete pin type or ? to restore inference");
+		if (parsed_type && !call_pin->second.default_value.empty() &&
+			!ValidPinLiteral(*parsed_type, call_pin->second.default_value))
+			return Fail(diagnostic, "the selected type rejects this pin's saved default");
+		if (call_pin->second.type == type)
+		{
+			diagnostic = {};
+			return true;
+		}
+		call_pin->second.type = std::move(type);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	bool GraphDocument::AddNode(Id graph, Id id, Node node, NodePosition location, Diagnostic& diagnostic)
 	{
 		auto revision = Current();

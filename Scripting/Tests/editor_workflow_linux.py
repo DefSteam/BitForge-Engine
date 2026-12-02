@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -247,7 +247,7 @@ elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "re
         shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
-elif args.mode == "macro-authoring":
+elif args.mode in ("macro-authoring", "macro-specialization"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     entry = work / "MacroAuthoring.bfproj"
@@ -331,7 +331,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -813,7 +813,7 @@ with log.open("w") as output:
             for expected, right in (("false", different), ("true", left)):
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
-        elif args.mode == "macro-authoring":
+        elif args.mode in ("macro-authoring", "macro-specialization"):
             click(1210,230)
             see("Macro created")
             click(1130,225)
@@ -840,38 +840,57 @@ with log.open("w") as output:
             click(1218,69)
             drag((714,150),(269,172))
             wait_for(lambda: text().count("Wire updated") >= 2)
-            click(510,26)
-            see("Graph saved")
-            saved = graph.read_text()
-            assert 'macro "Macro 2"' in saved and saved.count('meta "macro_port"') == 2
-            assert 'meta "constraint.T" "numeric"' in saved and 'data-in "value" "?" ""' in saved
-            click(585,26)
-            see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
-            subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
-            click(1100,165)
-            keyboard("Down")
-            keyboard("Return")
-            click(1130,225)
-            click(125,161)
-            click(136,69)
-            keyboard("a",True)
-            type_text("extra:i32=0")
-            click(369,69)
-            wait_for(lambda: text().count("Macro port added") >= 3)
-            click(1100,207)
-            keyboard("Up")
-            keyboard("Return")
-            click(680,160)
-            click(1080,69)
-            see("Macro call refreshed")
-            click(510,26)
-            see("Graph saved")
-            assert graph.read_text().count('meta "macro_port"') == 3
-            click(585,26)
-            see("Native patch active")
-            subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
-            capture("macro-authoring.png")
+            if args.mode == "macro-specialization":
+                click(1130,225)
+                see("Add a parameter with")
+                click(508,233)
+                click(500,110)
+                keyboard("a", True)
+                type_text("i32")
+                click(1100,110)
+                see("Macro pin type set")
+                click(510,26)
+                see("Graph saved")
+                saved = graph.read_text()
+                assert 'macro "Macro 2"' in saved and saved.count('meta "macro_port"') == 2
+                assert 'meta "constraint.T" "numeric"' in saved and 'data-in "value" "i32" ""' in saved
+                click(585,26)
+                see("Native patch active")
+                subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
+                capture("macro-specialization.png")
+            else:
+                click(510,26)
+                see("Graph saved")
+                saved = graph.read_text()
+                assert 'macro "Macro 2"' in saved and saved.count('meta "macro_port"') == 2
+                assert 'meta "constraint.T" "numeric"' in saved and 'data-in "value" "?" ""' in saved
+                click(585,26)
+                see("Native patch active")
+                subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
+                click(1100,165)
+                keyboard("Down")
+                keyboard("Return")
+                click(1130,225)
+                click(125,161)
+                click(136,69)
+                keyboard("a",True)
+                type_text("extra:i32=0")
+                click(369,69)
+                wait_for(lambda: text().count("Macro port added") >= 3)
+                click(1100,207)
+                keyboard("Up")
+                keyboard("Return")
+                click(680,160)
+                click(1080,69)
+                see("Macro call refreshed")
+                click(510,26)
+                see("Graph saved")
+                assert graph.read_text().count('meta "macro_port"') == 3
+                click(585,26)
+                see("Native patch active")
+                subprocess.run([str(cli),"test",str(entry),"100","101","57"],check=True)
+                capture("macro-authoring.png")
         elif args.mode == "struct-pins":
             click(1100,76)
             keyboard("Down")

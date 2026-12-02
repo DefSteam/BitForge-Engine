@@ -201,15 +201,17 @@ namespace bitforge::editor
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
-			ToggleFunctions, CloseFunctions, AddParameter, AddCall, RefreshMacroCall };
+			ToggleFunctions, CloseFunctions, AddParameter, AddCall, RefreshMacroCall, SetMacroPinType };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
-		veyra::WidgetHandle parameter_spec, call_target_list;
+		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
 		std::array<veyra::WidgetHandle, 6> function_controls;
+		std::array<veyra::WidgetHandle, 2> macro_pin_type_controls;
 		std::vector<FunctionId> call_targets;
 		bool functions_open = false;
+		bool macro_pin_type_open = false;
 		std::vector<GraphHit> search_hits;
 		bool search_open = false;
 		veyra::WidgetHandle diff_list;
@@ -459,6 +461,10 @@ namespace bitforge::editor
 				row_button("Add call",Action::AddCall),row_button("Refresh macro",Action::RefreshMacroCall),
 				row_button("Close",Action::CloseFunctions)};
 			for (const auto control : function_controls)
+				(void)ui.set_visible(control,false);
+			macro_pin_type_field = ui.create_editable_text(controls,"i32").value();
+			macro_pin_type_controls = {macro_pin_type_field,row_button("Set pin type",Action::SetMacroPinType)};
+			for (const auto control : macro_pin_type_controls)
 				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
@@ -824,6 +830,7 @@ namespace bitforge::editor
 					"Select a macro boundary and add a port with name:exec or name:type=default." :
 					"Add a parameter with name:type or name:type=default, or choose a call target.");
 			}
+			SetSelection(selected);
 		}
 
 		void AddFunctionParameter()
@@ -921,6 +928,41 @@ namespace bitforge::editor
 			}
 			SetSelection(selected);
 			Status("Macro call refreshed");
+		}
+
+		void SetSelectedMacroPinType()
+		{
+			if (!document || !selected.node || !selected.pin)
+			{
+				Status("Select a generic data pin on a macro call.");
+				return;
+			}
+			const auto* source = GraphSource();
+			const auto node = source ? source->nodes.find(selected.node) : std::map<Id, Node>::const_iterator{};
+			if (!source || node == source->nodes.end() || node->second.operation != "macro")
+			{
+				Status("Select a generic data pin on a macro call.");
+				return;
+			}
+			const auto target = ReadGraphCall(node->second, document->Current().logic.id);
+			const Source* asset = target.asset == document->Current().logic.id ? &document->Current().logic :
+				project_assets.Find(target.asset) ? &project_assets.Find(target.asset)->source : nullptr;
+			if (!asset)
+			{
+				Status("The macro definition is unavailable.");
+				return;
+			}
+			const auto type = ui.text(macro_pin_type_field);
+			if (!type)
+				return;
+			Diagnostic diagnostic;
+			if (!document->SetMacroCallPinType(graph, selected.node, selected.pin, type.value(), *asset, diagnostic))
+			{
+				Status(diagnostic.message);
+				return;
+			}
+			SetSelection(selected);
+			Status(type.value() == "?" ? "Macro pin inference restored" : "Macro pin type set");
 		}
 
 		void CaptureRename()
@@ -1124,6 +1166,35 @@ namespace bitforge::editor
 			const auto node = source ? source->nodes.find(hit.node) : std::map<Id, Node>::const_iterator{};
 			(void)ui.set_enabled(function_controls[4], functions_open && source &&
 				node != source->nodes.end() && node->second.operation == "macro");
+			bool show_macro_type = false;
+			if (functions_open && pin && hit.pin && source && node != source->nodes.end() &&
+				node->second.operation == "macro")
+			{
+				const auto stable_port = ReadPinReference(*pin, MacroPortKey);
+				if (stable_port)
+				{
+					const auto target = ReadGraphCall(node->second, document->Current().logic.id);
+					const Source* asset = target.asset == document->Current().logic.id ? &document->Current().logic :
+						project_assets.Find(target.asset) ? &project_assets.Find(target.asset)->source : nullptr;
+					std::map<Id, Pin> ports;
+					CompileError error;
+					if (asset && DescribeMacro(*asset,target.graph,ports,error))
+					{
+						const auto declaration = ports.find(stable_port);
+						show_macro_type = declaration != ports.end() &&
+							IsMacroTypeParameter(declaration->second.type) && declaration->second.kind == pin->kind;
+					}
+				}
+			}
+			if (macro_pin_type_open != show_macro_type)
+			{
+				macro_pin_type_open = show_macro_type;
+				layout_width = -1;
+			}
+			for (const auto control : macro_pin_type_controls)
+				(void)ui.set_visible(control,show_macro_type);
+			if (show_macro_type)
+				(void)ui.set_text(macro_pin_type_field,pin->type);
 		}
 
 		void RefreshDefaultBatch()
@@ -3058,6 +3129,7 @@ namespace bitforge::editor
 			case Action::AddParameter: AddFunctionParameter(); break;
 			case Action::AddCall: AddFunctionCall(); break;
 			case Action::RefreshMacroCall: RefreshSelectedMacroCall(); break;
+			case Action::SetMacroPinType: SetSelectedMacroPinType(); break;
 			case Action::ToggleProfile:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				ToggleProfile();
@@ -3336,7 +3408,8 @@ namespace bitforge::editor
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			show_extra_row = show_extra_row || editing_breakpoint.has_value() || watches_open;
 #endif
-			top_height = primary_height + (merge_open ? 2*search_height : show_extra_row ? search_height : 0);
+			top_height = primary_height + (merge_open ? 2*search_height :
+				(show_extra_row ? search_height : 0) + (macro_pin_type_open ? search_height : 0));
 			const float sidebar_scale = panel / rail;
 			const float sidebar_height_scale = show_extra_row || merge_open ?
 				std::clamp((height-footer-top_height)/sidebar_content_height,0.0f,1.0f) : 1.0f;
@@ -3392,6 +3465,8 @@ namespace bitforge::editor
 				place_row(default_batch_controls,std::array{0.53f,0.12f,0.10f,0.15f,0.10f});
 			if (functions_open)
 				place_row(function_controls,std::array{0.20f,0.12f,0.36f,0.10f,0.14f,0.08f});
+			if (macro_pin_type_open)
+				place_row(macro_pin_type_controls,std::array{0.78f,0.22f},search_height);
 			if (merge_open)
 			{
 				place_row(merge_inputs,std::array{0.09f,0.30f,0.10f,0.30f,0.13f,0.08f});

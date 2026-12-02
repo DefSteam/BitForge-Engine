@@ -297,10 +297,37 @@ namespace
 			return Id{};
 		};
 		const auto stable_input = call_pin(input->pin);
-		auto explicit_type = document.Current();
-		explicit_type.logic.graphs.at(101).nodes.at(*call).pins.at(stable_input).type = "i32";
-		Require(document.ApplyMergedRevision(std::move(explicit_type), diagnostic),
-			"set an explicit call-site specialization");
+		const auto initial_call_state = document.Snapshot();
+		Require(!document.SetMacroCallPinType(101, *call, stable_input, "unknown", document.Current().logic, diagnostic) &&
+			document.Snapshot() == initial_call_state,
+			"reject an unknown call-site type without changing the document");
+		Require(!document.SetMacroCallPinType(101, *call, stable_input, "void", document.Current().logic, diagnostic) &&
+			document.Snapshot() == initial_call_state,
+			"reject void as a macro call-pin specialization");
+		auto fixed_definition = document.Current().logic;
+		fixed_definition.graphs.at(macro).nodes.at(input->node).pins.at(input->pin).type = "i32";
+		Require(!document.SetMacroCallPinType(101, *call, stable_input, "f64", fixed_definition, diagnostic) &&
+			document.Snapshot() == initial_call_state,
+			"reject specialization when the stable port is no longer generic");
+		Require(document.SetDefault(101, *call, stable_input, "not a number", diagnostic), diagnostic.message);
+		const auto invalid_default_state = document.Snapshot();
+		Require(!document.SetMacroCallPinType(101, *call, stable_input, "i32", document.Current().logic, diagnostic) &&
+			document.Snapshot() == invalid_default_state,
+			"reject a specialization that invalidates the call pin's saved default");
+		Require(document.SetDefault(101, *call, stable_input, "", diagnostic), diagnostic.message);
+		const auto before_specialization = document.Snapshot();
+		Require(document.SetMacroCallPinType(101, *call, stable_input, "i32", document.Current().logic, diagnostic),
+			diagnostic.message.empty() ? "set an explicit call-site specialization" : diagnostic.message);
+		const auto specialized = document.Snapshot();
+		Require(document.Undo() && document.Snapshot() == before_specialization && document.Redo() &&
+			document.Snapshot() == specialized,
+			"explicit macro specialization is one undoable edit");
+		Require(document.SetMacroCallPinType(101, *call, stable_input, "?", document.Current().logic, diagnostic) &&
+			document.Current().logic.graphs.at(101).nodes.at(*call).pins.at(stable_input).type == "?" &&
+			document.Undo() && document.Snapshot() == specialized && document.Redo(),
+			"restore inferred type and retain the specialization through undo/redo");
+		Require(document.Undo() && document.Snapshot() == specialized,
+			"restore explicit specialization for the refresh check");
 		const auto stable_output = call_pin(output->pin);
 		auto removed_output = document.Current().logic;
 		removed_output.graphs.at(macro).nodes.at(output->node).pins.erase(output->pin);

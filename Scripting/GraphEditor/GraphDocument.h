@@ -49,6 +49,8 @@ namespace bitforge::scripting
 		std::optional<Id> AddCall(Id graph, const Source& asset, Id function,
 			NodePosition position, NodePosition result_position, Diagnostic& diagnostic);
 		bool RefreshMacroCall(Id graph, Id node, const Source& asset, Diagnostic& diagnostic);
+		bool SetMacroCallPinType(Id graph, Id node, Id pin, std::string type,
+			const Source& asset, Diagnostic& diagnostic);
 		bool AddNode(Id graph, Id id, Node node, NodePosition position, Diagnostic& diagnostic);
 		bool RemoveNode(Id graph, Id node, Diagnostic& diagnostic);
 		bool ExpandStructPin(GraphPinAddress address, Id type_id, const Member& declaration,
