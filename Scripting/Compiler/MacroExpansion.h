@@ -2,6 +2,8 @@
 
 #include "Compiler.h"
 
+#include <vector>
+
 namespace bitforge::scripting::detail
 {
 	struct MacroDefinition
@@ -11,6 +13,8 @@ namespace bitforge::scripting::detail
 		std::map<std::string, std::string> parameters;
 	};
 	using MacroDefinitions = std::map<FunctionId, MacroDefinition>;
+	bool PrepareGenericFunctions(std::span<const Source* const> input, std::vector<Source>& sources,
+		CompileError& error);
 	bool LoadMacros(std::span<const Source* const> assets, MacroDefinitions& macros, CompileError& error);
 	bool HasMacroCalls(const Graph& graph);
 	bool ExpandMacroCalls(Graph& graph, FunctionId caller, const MacroDefinitions& macros,

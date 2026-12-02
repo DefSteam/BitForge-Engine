@@ -73,7 +73,7 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6200 6201 -1 false true 9223372036854775807
 ```
 
-`ControlFlow/GenericMacros.bf` uses a nested chain of numeric-constrained macros with independent `i32` and `f64` callers. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6450 28 7` or `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6470 5.0 1.25`.
+`ControlFlow/GenericMacros.bf` uses a nested chain of numeric-constrained macros and defines the generic `Identity` function. Its `i32` and `f64` callers specialize independently, including an `i32` call nested in a macro. Run `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6450 28 7`, `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6470 5.0 1.25`, `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6490 37 37`, `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6510 1.0000000000000002 1.0000000000000002`, or `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 6400 6570 83 83`.
 
 The `macro-authoring` Linux editor smoke creates a pure macro with a numeric wildcard and a default, wires it into a typed function, adds a boundary port, refreshes the existing call, and checks the saved graph after native patch activation.
 

@@ -2,6 +2,7 @@
 #include "GraphSearch.h"
 
 #include <algorithm>
+#include <charconv>
 #include <limits>
 #include <set>
 
@@ -28,6 +29,8 @@ namespace bitforge::scripting
 	{
 		constexpr std::size_t MaxMacroDepth = 32;
 		constexpr std::size_t MaxMacroRecords = 65536;
+		constexpr auto GenericResultLocalKey = "generic_result_local";
+		constexpr auto GenericResultStoreKey = "generic_result_store";
 
 		bool Fail(CompileError& error, FunctionId graph, Id node, Id pin, std::string message)
 		{
@@ -131,6 +134,13 @@ namespace bitforge::scripting
 			};
 			std::vector<Variable> variables;
 			std::map<Id, Endpoint> endpoints;
+			struct GenericResultBinding
+			{
+				Id local = 0;
+				std::size_t variable = NoVariable;
+				std::optional<ValueType> concrete;
+			};
+			std::vector<GenericResultBinding> generic_results;
 			const auto fail = [&](const Variable& variable, std::string message) {
 				return Fail(error, caller, origin ? origin : variable.node, origin ? 0 : variable.pin,
 					std::move(message) + " for " + std::string(variable.name));
@@ -158,6 +168,57 @@ namespace bitforge::scripting
 						variables.push_back({binding->second, 1, id, pin_id, type, macro->second.parameters.at(type)});
 					endpoints.at(pin_id).variable = binding->second;
 				}
+			}
+			const auto read_id = [](std::string_view text, Id& value) {
+				const auto end = text.data() + text.size();
+				const auto result = std::from_chars(text.data(), end, value);
+				return !text.empty() && result.ec == std::errc{} && result.ptr == end;
+			};
+			for (auto& [node_id, node] : graph.nodes)
+			{
+				const auto local = node.metadata.find("generic_result");
+				if (node.operation != "macro" || local == node.metadata.end())
+					continue;
+				Id local_id;
+				if (!read_id(local->second, local_id) || !local_id)
+					return Fail(error, caller, origin ? origin : node_id, 0, "invalid generic result local");
+				const auto target = macros.find(ReadGraphCall(node, asset));
+				if (target == macros.end())
+					return Fail(error, caller, origin ? origin : node_id, 0, "unresolved generic function");
+				std::map<Id, Id> call_pins;
+				if (!MatchPorts(node, target->second, caller, origin ? origin : node_id, call_pins, error))
+					return false;
+				const auto result_port = std::ranges::find_if(target->second.ports, [](const auto& port) {
+					return port.second.kind == PinKind::DataOut;
+				});
+				if (result_port == target->second.ports.end())
+					return Fail(error, caller, origin ? origin : node_id, 0, "generic function result port is missing");
+				const auto call_pin = call_pins.at(result_port->first);
+				const auto endpoint = endpoints.find(call_pin);
+				if (endpoint == endpoints.end())
+					return Fail(error, caller, origin ? origin : node_id, call_pin, "generic result pin is missing");
+				GenericResultBinding binding{local_id, endpoint->second.variable, endpoint->second.concrete};
+				for (auto& [owner_id, owner] : graph.nodes)
+				{
+					if (owner_id == local_id && owner.operation == "local")
+						for (const auto& [pin_id, pin] : owner.pins)
+						{
+							auto& local_endpoint = endpoints.at(pin_id);
+							local_endpoint.variable = binding.variable;
+							if (binding.concrete)
+								local_endpoint.concrete = binding.concrete;
+						}
+					if (owner.operation == "store" && ReadNodeReference(owner, "local") == local_id)
+						for (const auto& [pin_id, pin] : owner.pins)
+							if (pin.kind == PinKind::DataIn && pin.name == "value")
+							{
+								auto& store_endpoint = endpoints.at(pin_id);
+								store_endpoint.variable = binding.variable;
+								if (binding.concrete)
+									store_endpoint.concrete = binding.concrete;
+							}
+				}
+				generic_results.push_back(binding);
 			}
 			if (variables.empty())
 				return true;
@@ -229,6 +290,27 @@ namespace bitforge::scripting
 			for (const auto& [id, endpoint] : endpoints)
 				if (endpoint.variable != NoVariable)
 					endpoint.pin->type = TypeName(*variables[root(endpoint.variable)].type);
+			for (const auto& binding : generic_results)
+			{
+				const auto type = binding.variable == NoVariable ? binding.concrete : variables[root(binding.variable)].type;
+				if (!type)
+					return Fail(error, caller, origin ? origin : binding.local, 0, "cannot infer generic function result");
+				for (auto& [node_id, node] : graph.nodes)
+				{
+					if (node_id == binding.local && node.operation == "local")
+						for (auto& [pin_id, pin] : node.pins)
+						{
+							pin.type = TypeName(*type);
+							if (pin.kind == PinKind::DataIn && pin.name == "initial")
+								pin.default_value = IsEnumType(*type) || IsStructType(*type) || *type == ValueType::String ? "" :
+									*type == ValueType::Bool ? "false" : "0";
+						}
+					if (node.operation == "store" && ReadNodeReference(node, "local") == binding.local)
+						for (auto& [pin_id, pin] : node.pins)
+							if (pin.kind == PinKind::DataIn && pin.name == "value")
+								pin.type = TypeName(*type);
+				}
+			}
 			return true;
 		}
 	}
@@ -286,6 +368,257 @@ namespace bitforge::scripting
 
 	namespace detail
 	{
+		bool PrepareGenericFunctions(std::span<const Source* const> input, std::vector<Source>& sources,
+			CompileError& error)
+		{
+			sources.clear();
+			std::set<Id> source_ids;
+			bool has_generic_function = false;
+			for (const auto* source : input)
+			{
+				if (!source || !source->id || !source_ids.insert(source->id).second)
+					return Fail(error, {}, 0, 0, "invalid or duplicate generic source asset");
+				for (const auto& [graph_id, graph] : source->graphs)
+				{
+					if (graph.kind != GraphKind::Function)
+						continue;
+					for (const auto& [node_id, node] : graph.nodes)
+						if (node.operation == "entry" || node.operation == "return")
+							for (const auto& [pin_id, pin] : node.pins)
+								has_generic_function |= IsMacroTypeParameter(pin.type);
+				}
+			}
+			if (!has_generic_function)
+				return true;
+
+			sources.reserve(input.size());
+			std::map<Id, std::size_t> source_indices;
+			for (const auto* source : input)
+			{
+				source_indices.emplace(source->id, sources.size());
+				sources.push_back(*source);
+			}
+			const auto read_number = [](std::string_view text, Id& value) {
+				const auto end = text.data() + text.size();
+				const auto result = std::from_chars(text.data(), end, value);
+				return !text.empty() && result.ec == std::errc{} && result.ptr == end;
+			};
+			std::set<FunctionId> generic_functions;
+			for (auto& source : sources)
+				for (auto& [id, graph] : source.graphs)
+				{
+					if (graph.kind != GraphKind::Function)
+						continue;
+					bool generic = false;
+					for (const auto& [node_id, node] : graph.nodes)
+						if (node.operation == "entry" || node.operation == "return")
+							for (const auto& [pin_id, pin] : node.pins)
+								generic |= IsMacroTypeParameter(pin.type);
+					if (!generic)
+						continue;
+					for (auto& [node_id, node] : graph.nodes)
+					{
+						if (node.operation == "entry")
+							node.operation = "macro_entry";
+						else if (node.operation == "return")
+							node.operation = "macro_exit";
+					}
+					graph.kind = GraphKind::Macro;
+					generic_functions.insert({source.id, id});
+				}
+			if (generic_functions.empty())
+				return true;
+
+			for (auto& source : sources)
+			{
+				Id next_id = 1;
+				const auto reserve_id = [&](Id id) {
+					if (id >= next_id)
+						next_id = id == std::numeric_limits<Id>::max() ? id : id + 1;
+				};
+				for (const auto& [graph_id, graph] : source.graphs)
+				{
+					reserve_id(graph_id);
+					for (const auto& [node_id, node] : graph.nodes)
+					{
+						reserve_id(node_id);
+						for (const auto& [pin_id, pin] : node.pins)
+							reserve_id(pin_id);
+					}
+				}
+				const auto allocate = [&]() -> Id {
+					if (next_id == 0 || next_id == std::numeric_limits<Id>::max())
+						return 0;
+					return next_id++;
+				};
+				for (auto& [graph_id, graph] : source.graphs)
+					for (auto& [node_id, call] : graph.nodes)
+					{
+						if (call.operation != "call")
+							continue;
+						const auto target = ReadGraphCall(call, source.id);
+						if (!generic_functions.contains(target))
+							continue;
+						const auto target_source = source_indices.find(target.asset);
+						if (target_source == source_indices.end())
+							return Fail(error, {source.id, graph_id}, node_id, 0, "generic function asset is unavailable");
+						auto& definition_asset = sources[target_source->second];
+						const auto definition = definition_asset.graphs.find(target.graph);
+						if (definition == definition_asset.graphs.end() || definition->second.kind != GraphKind::Macro)
+							return Fail(error, {source.id, graph_id}, node_id, 0, "generic function definition is unavailable");
+						std::map<Id, Pin> ports;
+						if (!DescribeMacro(definition_asset, target.graph, ports, error))
+							return false;
+
+						std::map<Id, std::string> argument_names;
+						std::set<std::size_t> parameter_indices;
+						std::size_t entry_execution_pins = 0, exit_execution_pins = 0, return_value_pins = 0;
+						for (const auto& [boundary_id, boundary] : definition->second.nodes)
+						{
+							if (boundary.operation == "macro_entry")
+							{
+								for (const auto& [pin_id, pin] : boundary.pins)
+								{
+									if (pin.kind == PinKind::ExecOut)
+										++entry_execution_pins;
+									if (pin.kind != PinKind::DataOut)
+										continue;
+									const auto index = pin.metadata.find("index");
+									Id parsed;
+									if (index == pin.metadata.end() || !read_number(index->second, parsed) || parsed >= std::numeric_limits<std::size_t>::max() ||
+										!parameter_indices.insert(static_cast<std::size_t>(parsed)).second)
+										return Fail(error, target, boundary_id, pin_id, "generic parameters require unique contiguous indices");
+									argument_names.emplace(pin_id, "arg" + std::to_string(parsed));
+								}
+							}
+							else if (boundary.operation == "macro_exit")
+								for (const auto& [pin_id, pin] : boundary.pins)
+								{
+									if (pin.kind == PinKind::ExecIn)
+										++exit_execution_pins;
+									if (pin.kind == PinKind::DataIn)
+										++return_value_pins;
+								}
+						}
+						if (entry_execution_pins != 1 || exit_execution_pins != 1 || return_value_pins > 1 ||
+							(!parameter_indices.empty() && *parameter_indices.rbegin() != parameter_indices.size() - 1))
+							return Fail(error, target, 0, 0,
+								"generic functions require one execution entry, one return and contiguous parameters");
+
+						std::map<Id, Pin> macro_pins;
+						std::set<Id> consumed_call_pins;
+						Id return_pin = 0, call_exec_out = 0, call_exec_in = 0;
+						for (const auto& [port, declaration] : ports)
+						{
+							Id pin_id = 0;
+							const Pin* prior = nullptr;
+							if (declaration.kind == PinKind::DataIn)
+							{
+								const auto name = argument_names.find(port);
+								if (name == argument_names.end())
+									return Fail(error, target, node_id, port, "generic argument index is missing");
+								const auto found = std::ranges::find_if(call.pins, [&](const auto& entry) {
+									return entry.second.kind == PinKind::DataIn && entry.second.name == name->second;
+								});
+								if (found == call.pins.end())
+									return Fail(error, {source.id, graph_id}, node_id, 0, "generic call argument is missing");
+								pin_id = found->first;
+								prior = &found->second;
+							}
+							else if (declaration.kind == PinKind::ExecIn || declaration.kind == PinKind::ExecOut)
+							{
+								const auto kind = declaration.kind;
+								const auto name = declaration.kind == PinKind::ExecIn ? "in" : "then";
+								const auto found = std::ranges::find_if(call.pins, [&](const auto& entry) {
+									return entry.second.kind == kind && entry.second.name == name;
+								});
+								if (found == call.pins.end())
+									return Fail(error, {source.id, graph_id}, node_id, 0, "generic call execution port is missing");
+								pin_id = found->first;
+								prior = &found->second;
+								if (kind == PinKind::ExecIn)
+									call_exec_in = pin_id;
+								else
+									call_exec_out = pin_id;
+							}
+							else if (declaration.kind == PinKind::DataOut)
+							{
+								pin_id = allocate();
+								if (!pin_id)
+									return Fail(error, {source.id, graph_id}, node_id, 0, "generic call ID space exhausted");
+								return_pin = pin_id;
+							}
+							if (prior && !consumed_call_pins.insert(pin_id).second)
+								return Fail(error, {source.id, graph_id}, node_id, pin_id, "duplicate generic call pin");
+							Pin pin = prior ? *prior : Pin{PinKind::DataOut, declaration.name, IsMacroTypeParameter(declaration.type) ? "?" : declaration.type, {}, {}};
+							pin.name = declaration.name;
+							if (IsMacroTypeParameter(declaration.type))
+							{
+								if (prior && ParsePinType(prior->type))
+									pin.type = prior->type;
+								else if (!prior || prior->type == "?" || IsMacroTypeParameter(prior->type))
+									pin.type = prior ? prior->type : "?";
+								else
+									return Fail(error, {source.id, graph_id}, node_id, pin_id, "invalid generic call pin type");
+							}
+							else
+							{
+								if (prior && prior->type != declaration.type)
+									return Fail(error, {source.id, graph_id}, node_id, pin_id,
+										"generic call pin disagrees with the fixed function type");
+								pin.type = declaration.type;
+							}
+							pin.metadata[MacroPortKey] = std::to_string(port);
+							if (!macro_pins.emplace(pin_id, std::move(pin)).second)
+								return Fail(error, {source.id, graph_id}, node_id, pin_id, "duplicate generic call pin");
+						}
+						if (macro_pins.size() != ports.size() || !call_exec_in || !call_exec_out || consumed_call_pins.size() != call.pins.size())
+							return Fail(error, {source.id, graph_id}, node_id, 0, "generic call pins do not match the definition");
+
+						Id generic_result = 0;
+						if (const auto result = call.metadata.find("result"); result != call.metadata.end() && !read_number(result->second, generic_result))
+							return Fail(error, {source.id, graph_id}, node_id, 0, "invalid generic call result reference");
+						if ((return_pin != 0) != (generic_result != 0))
+							return Fail(error, {source.id, graph_id}, node_id, 0, "generic return value requires its result local");
+						if (generic_result)
+						{
+							const auto local = graph.nodes.find(generic_result);
+							if (local == graph.nodes.end() || local->second.operation != "local")
+								return Fail(error, {source.id, graph_id}, node_id, 0, "generic result must reference a local");
+							local->second.metadata[GenericResultLocalKey] = "1";
+						}
+
+						Node expanded{"macro", {}, call.metadata};
+						expanded.metadata.erase("result");
+						if (generic_result)
+							expanded.metadata["generic_result"] = std::to_string(generic_result);
+						expanded.pins = std::move(macro_pins);
+						const Id value_store_node = generic_result ? allocate() : 0;
+						const Id store_exec_in = value_store_node ? allocate() : 0;
+						const Id store_value = value_store_node ? allocate() : 0;
+						const Id store_exec_out = value_store_node ? allocate() : 0;
+						if (value_store_node && (!store_exec_in || !store_value || !store_exec_out))
+							return Fail(error, {source.id, graph_id}, node_id, 0, "generic result store ID space exhausted");
+						call = std::move(expanded);
+						if (value_store_node)
+						{
+							const auto return_type = call.pins.at(return_pin).type;
+							Node store{"store",
+									   {{store_exec_in, Pin{PinKind::ExecIn, "in", {}, {}, {}}},
+										{store_value, Pin{PinKind::DataIn, "value", return_type, {}, {}}},
+										{store_exec_out, Pin{PinKind::ExecOut, "then", {}, {}, {}}}},
+								   {{"local", std::to_string(generic_result)}, {GenericResultStoreKey, "1"}}};
+							graph.nodes.emplace(value_store_node, std::move(store));
+							for (auto& edge : graph.edges)
+								if (edge.source == call_exec_out)
+									edge.source = store_exec_out;
+							graph.edges.push_back({call_exec_out, store_exec_in});
+							graph.edges.push_back({return_pin, store_value});
+						}
+					}
+			}
+			return true;
+		}
 		bool HasMacroCalls(const Graph& graph)
 		{
 			return std::ranges::any_of(graph.nodes, [](const auto& entry) { return entry.second.operation == "macro"; });
@@ -318,7 +651,9 @@ namespace bitforge::scripting
 					for (const auto& [node_id, node] : graph.nodes)
 						for (const auto& [pin_id, pin] : node.pins)
 							if ((pin.type.starts_with('$') && !macro.parameters.contains(pin.type)) ||
-								(pin.type == "?" && node.operation != "macro"))
+								(pin.type == "?" && node.operation != "macro" &&
+									!(node.operation == "local" && node.metadata.contains(GenericResultLocalKey)) &&
+									!(node.operation == "store" && node.metadata.contains(GenericResultStoreKey))))
 								return Fail(error, key, node_id, pin_id, "undeclared macro type parameter");
 				}
 			std::set<FunctionId> active, done;
@@ -474,7 +809,7 @@ namespace bitforge::scripting
 						cloned.metadata["asset"] = std::to_string(target.asset);
 					if (target.asset != caller.asset && (cloned.operation == "member_get" || cloned.operation == "member_set"))
 						return Fail(error, caller, origin, 0, "macro cannot access instance members from another asset");
-					for (const auto* key : {"local", "result"})
+					for (const auto* key : {"local", "result", "generic_result"})
 						if (cloned.metadata.contains(key))
 						{
 							const auto local = nodes.find(ReadNodeReference(original, key));

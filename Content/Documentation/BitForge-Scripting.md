@@ -81,7 +81,13 @@ Give a macro port a type parameter with `value:$T`. To constrain its type, enter
 
 Call pins authored as `?` infer their type from connected data pins, including neighboring macro calls. All ports sharing a type parameter in one call use the same type. The compiler requires concrete evidence and reports disagreements before lowering. A literal default alone supplies no type evidence. To specialize explicitly in source, give any matching call pin a concrete type. The usual safe wire conversions apply after specialization.
 
-After editing a macro interface, select one of its calls in the caller and click **Refresh macro** in **Parameters and calls**. Refresh matches ports by stable boundary ID, so renamed ports retain their connections and values. Newly declared ports are added, and removed ports are dropped only when they and their expanded fields are unwired. Refresh is an undoable graph edit. Generic function specialization and an editor control for explicit call-pin types remain pending.
+After editing a macro interface, select one of its calls in the caller and click **Refresh macro** in **Parameters and calls**. Refresh matches ports by stable boundary ID, so renamed ports retain their connections and values. Newly declared ports are added, and removed ports are dropped only when they and their expanded fields are unwired. Refresh is an undoable graph edit. An editor control for explicit macro call-pin types remains pending.
+
+### Generic functions
+
+Put a type variable such as `$T` on a function entry parameter or return pin and declare its constraint with graph metadata such as `meta "constraint.T" "numeric"`. Generic functions use the same constraints as generic macros: `any`, `numeric`, `integer`, `floating`, `enum`, and `struct`. The **Add call** command creates wildcard data pins and, when needed, a result local. Concrete connected values specialize each call independently; a literal default alone does not infer a type. A constraint mismatch, unresolved type, malformed signature, or recursive expansion is a compile error.
+
+The compiler specializes these functions at their call sites by expanding a temporary copy of each generic body through the macro compiler. The saved declaration stays a function. This initial slice supports one execution entry, one return path, contiguous positional parameters, and at most one return value. It has no runtime generic body. `ControlFlow/GenericMacros.bf` demonstrates numeric `Identity` calls specialized to `i32` and `f64` in both VM and generated C++. Generic classes and structs, multiple outputs, and advanced generic constraints over types not yet supported by the value model remain future work.
 
 ## Scene ownership and actor events
 

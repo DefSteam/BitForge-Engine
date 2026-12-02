@@ -465,6 +465,132 @@ namespace bitforge::scripting
 				return std::nullopt;
 			return node_id;
 		}
+		const auto generic_function = target != target_asset.graphs.end() &&
+			target->second.kind == GraphKind::Function && std::ranges::any_of(target->second.nodes,
+				[](const auto& entry) {
+					return (entry.second.operation == "entry" || entry.second.operation == "return") &&
+						std::ranges::any_of(entry.second.pins, [](const auto& pin) {
+							return IsMacroTypeParameter(pin.second.type);
+						});
+				});
+		if (generic_function)
+		{
+			Source template_asset = target_asset;
+			auto& template_graph = template_asset.graphs.at(function);
+			template_graph.kind = GraphKind::Macro;
+			for (auto& [id, boundary] : template_graph.nodes)
+			{
+				if (boundary.operation == "entry")
+					boundary.operation = "macro_entry";
+				else if (boundary.operation == "return")
+					boundary.operation = "macro_exit";
+			}
+			std::map<Id, Pin> ports;
+			if (!DescribeMacro(template_asset, function, ports, error))
+			{
+				Fail(diagnostic, "Generic function target: " + error.message);
+				return std::nullopt;
+			}
+			std::map<Id, std::size_t> parameter_indices;
+			std::set<std::size_t> parameter_values;
+			std::size_t entry_execution_pins = 0, exit_execution_pins = 0, return_value_pins = 0;
+			for (const auto& [node_id, boundary] : template_graph.nodes)
+				if (boundary.operation == "macro_entry")
+					for (const auto& [pin_id, pin] : boundary.pins)
+					{
+						if (pin.kind == PinKind::ExecOut)
+							++entry_execution_pins;
+						if (pin.kind == PinKind::DataOut)
+						{
+							const auto index = pin.metadata.find("index");
+							std::size_t value = 0;
+							if (index == pin.metadata.end())
+							{
+								Fail(diagnostic, "generic function parameters need contiguous indices");
+								return std::nullopt;
+							}
+							const auto end = index->second.data() + index->second.size();
+							const auto parsed = std::from_chars(index->second.data(), end, value);
+							if (parsed.ec != std::errc{} || parsed.ptr != end || !parameter_indices.emplace(pin_id, value).second || !parameter_values.insert(value).second)
+							{
+								Fail(diagnostic, "generic function parameters need unique indices");
+								return std::nullopt;
+							}
+						}
+					}
+				else if (boundary.operation == "macro_exit")
+					for (const auto& [pin_id, pin] : boundary.pins)
+					{
+						if (pin.kind == PinKind::ExecIn)
+							++exit_execution_pins;
+						if (pin.kind == PinKind::DataIn)
+							++return_value_pins;
+					}
+			if (entry_execution_pins != 1 || exit_execution_pins != 1 || return_value_pins > 1 || (!parameter_values.empty() && *parameter_values.rbegin() != parameter_values.size() - 1))
+			{
+				Fail(diagnostic, "generic functions require one execution entry, one return and contiguous parameters");
+				return std::nullopt;
+			}
+			const Id call_id = NewId();
+			if (!call_id)
+			{
+				Fail(diagnostic, "ID space exhausted");
+				return std::nullopt;
+			}
+			Node call{"call", {}, {{"graph", std::to_string(function)}}};
+			if (!local)
+				call.metadata.emplace("asset", std::to_string(asset.id));
+			const Id execution_input = NewId(), execution_output = NewId();
+			if (!execution_input || !execution_output)
+			{
+				Fail(diagnostic, "ID space exhausted");
+				return std::nullopt;
+			}
+			call.pins.emplace(execution_input, Pin{PinKind::ExecIn, "in", {}, {}, {}});
+			call.pins.emplace(execution_output, Pin{PinKind::ExecOut, "then", {}, {}, {}});
+			for (const auto& [port, pin] : ports)
+				if (pin.kind == PinKind::DataIn)
+				{
+					const auto index = parameter_indices.find(port);
+					if (index == parameter_indices.end())
+					{
+						Fail(diagnostic, "generic function argument index is missing");
+						return std::nullopt;
+					}
+					const auto id = NewId();
+					if (!id)
+					{
+						Fail(diagnostic, "ID space exhausted");
+						return std::nullopt;
+					}
+					call.pins.emplace(id, Pin{PinKind::DataIn, "arg" + std::to_string(index->second),
+						IsMacroTypeParameter(pin.type) ? "?" : pin.type, {}, {}});
+				}
+			const auto result_pin = std::ranges::find_if(ports, [](const auto& item) { return item.second.kind == PinKind::DataOut; });
+			if (result_pin != ports.end())
+			{
+				const auto result_id = NewId(), initial_id = NewId(), value_id = NewId();
+				if (!result_id || !initial_id || !value_id)
+				{
+					Fail(diagnostic, "ID space exhausted");
+					return std::nullopt;
+				}
+				const auto parsed_type = ParsePinType(result_pin->second.type);
+				const auto type = IsMacroTypeParameter(result_pin->second.type) ? std::string("?") : result_pin->second.type;
+				const auto initial = !parsed_type || IsEnumType(*parsed_type) || IsStructType(*parsed_type) || *parsed_type == ValueType::String ? "" : *parsed_type == ValueType::Bool ? "false" : "0";
+				Node result{"local", {}, {}};
+				result.pins.emplace(initial_id, Pin{PinKind::DataIn, "initial", type, initial, {}});
+				result.pins.emplace(value_id, Pin{PinKind::DataOut, "value", type, {}, {}});
+				call.metadata.emplace("result", std::to_string(result_id));
+				parent->second.nodes.emplace(result_id, std::move(result));
+				revision.layout.nodes[graph][result_id] = result_position;
+			}
+			parent->second.nodes.emplace(call_id, std::move(call));
+			revision.layout.nodes[graph][call_id] = location;
+			if (!GraphEdit(std::move(revision), diagnostic))
+				return std::nullopt;
+			return call_id;
+		}
 		if (!DescribeFunction(target_asset, function, signature, error))
 		{
 			Fail(diagnostic, "Call target: " + error.message);

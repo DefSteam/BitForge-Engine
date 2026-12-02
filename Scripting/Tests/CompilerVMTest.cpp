@@ -1005,6 +1005,40 @@ namespace
 			"validate unsupported constraints on the definition");
 	}
 
+	void CheckGenericFunctions(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "GenericMacros.bf");
+		const Source* inputs[]{&source};
+		constexpr FunctionId integer{6400, 6490}, floating{6400, 6510}, nested_macro{6400, 6570};
+		CompileError error;
+		ProgramIR ir;
+		if (!Compile(inputs, {}, ir, error))
+			throw std::runtime_error(error.message);
+		const auto vm = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(vm.has_value(), error.message);
+		const auto integer_result = Execute(*vm, integer, std::array<Scalar, 1>{37});
+		const auto floating_argument = EncodeF64(1.0000000000000002);
+		const auto floating_result = Execute(*vm, floating, std::array{floating_argument});
+		const auto nested_result = Execute(*vm, nested_macro, std::array<Scalar, 1>{83});
+		Require(integer_result.fault == Fault::None && integer_result.value == 37 &&
+			generated::graph_6400_6490({}, 37).value == 37 &&
+			floating_result.fault == Fault::None && floating_result.value == floating_argument &&
+			generated::graph_6400_6510({}, 1.0000000000000002).value == floating_argument &&
+			nested_result.fault == Fault::None && nested_result.value == 83 && generated::graph_6400_6570({}, 83).value == 83,
+			"generic function calls infer independent numeric types and preserve nested results in bytecode and generated code");
+		Require(ir.functions.contains(integer) && ir.functions.contains(floating) && ir.functions.contains(nested_macro) &&
+			!ir.functions.contains({6400, 6480}), "generic function definitions specialize at callers and have no runtime body");
+		Require(source.graphs.at(integer.graph).nodes.at(6494).pins.at(6497).type == "?",
+			"generic call source retains its wildcard argument type");
+
+		auto invalid = source;
+		invalid.graphs.at(integer.graph).nodes.at(6491).pins.at(6493).type = "bool";
+		invalid.graphs.at(integer.graph).nodes.at(6501).pins.at(6503).type = "bool";
+		const Source* invalid_inputs[]{&invalid};
+		Require(!Compile(invalid_inputs, {}, ir, error) && error.message.find("numeric constraint") != std::string::npos,
+			"generic function calls enforce the declared type constraint: " + error.message);
+	}
+
 	void CheckNestedStructs(const std::filesystem::path& samples)
 	{
 		auto values = Load(samples / "ControlFlow" / "Structs.bf");
@@ -1799,6 +1833,7 @@ int main(int argc, char** argv)
 		CheckNestedStructs(samples);
 		CheckMacros(samples);
 		CheckGenericMacros(samples);
+		CheckGenericFunctions(samples);
 		CheckPredicates(samples);
 		CheckNumericConversions(samples);
 		CheckParameterDefaults(samples);

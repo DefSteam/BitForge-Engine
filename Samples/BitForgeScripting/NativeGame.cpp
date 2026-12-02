@@ -300,6 +300,9 @@ int main()
 	const auto macro_skip = generated::graph_6200_6201({}, 0, 1, INT64_MAX);
 	const auto generic_integer = generated::graph_6400_6450({}, 7);
 	const auto generic_float = generated::graph_6400_6470({}, 1.25);
+	const auto generic_function_integer = generated::graph_6400_6490({}, 37);
+	const auto generic_function_float = generated::graph_6400_6510({}, 1.0000000000000002);
+	const auto generic_function_in_macro = generated::graph_6400_6570({}, 83);
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -334,6 +337,10 @@ int main()
 		macro_skip.fault != Fault::None || macro_skip.value != -1 ||
 		generic_integer.fault != Fault::None || generic_integer.value != 28 ||
 		generic_float.fault != Fault::None || DecodeF64(generic_float.value) != 5.0 ||
+		generic_function_integer.fault != Fault::None || generic_function_integer.value != 37 ||
+		generic_function_float.fault != Fault::None ||
+		DecodeF64(generic_function_float.value) != 1.0000000000000002 ||
+		generic_function_in_macro.fault != Fault::None || generic_function_in_macro.value != 83 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||

@@ -1332,6 +1332,17 @@ namespace bitforge::scripting
 
 		bool Compiler::Build(std::span<const Source* const> assets, ProgramIR& output)
 		{
+			std::vector<Source> prepared_sources;
+			if (!detail::PrepareGenericFunctions(assets, prepared_sources, error))
+				return false;
+			std::vector<const Source*> prepared_assets;
+			if (!prepared_sources.empty())
+			{
+				prepared_assets.reserve(prepared_sources.size());
+				for (const auto& source : prepared_sources)
+					prepared_assets.push_back(&source);
+				assets = std::span<const Source* const>{prepared_assets.data(), prepared_assets.size()};
+			}
 			std::set<Id> asset_ids;
 			ProgramIR program;
 			EnumCases declared;

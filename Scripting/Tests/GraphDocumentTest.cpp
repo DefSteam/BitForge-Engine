@@ -346,6 +346,55 @@ namespace
 			ir.functions.at({100, 101}).blocks.back().instructions.front().constant == 57,
 			"compile a macro authored through the document and resolve the inherited default");
 	}
+
+	void CheckGenericFunctionAuthoring(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto document = GraphDocument::Open(path, diagnostic);
+		auto library = GraphDocument::Open(path.parent_path().parent_path() / "ControlFlow" / "GenericMacros.bf", diagnostic);
+		Require(document && library, "open generic function authoring samples");
+		const auto parameter = document->AddParameter(101, "value", "i32", "7", diagnostic);
+		Require(parameter.has_value(), diagnostic.message.empty() ? "add a generic caller parameter" : diagnostic.message);
+		const auto before_call = document->Snapshot();
+		const auto call = document->AddCall(101, library->Current().logic, 6480, {120, 180}, {340, 180}, diagnostic);
+		Require(call.has_value(), diagnostic.message.empty() ? "place a generic function call" : diagnostic.message);
+		const auto authored = document->Snapshot();
+		const auto& graph = authored->logic.graphs.at(101);
+		const auto& call_node = graph.nodes.at(*call);
+		const auto result = ReadNodeReference(call_node, "result");
+		const auto find_pin = [](const Node& node, std::string_view name) {
+			for (const auto& [id, pin] : node.pins)
+				if (pin.name == name)
+					return id;
+			return Id{};
+		};
+		Require(call_node.operation == "call" && result && graph.nodes.at(result).operation == "local" &&
+			graph.nodes.at(*call).pins.at(find_pin(call_node, "arg0")).type == "?" &&
+			graph.nodes.at(result).pins.at(find_pin(graph.nodes.at(result), "value")).type == "?" &&
+			document->Undo() && document->Snapshot() == before_call && document->Redo() &&
+			document->Snapshot() == authored,
+			"generic call authoring creates wildcard pins and an undoable result local");
+		const auto& entry = graph.nodes.at(102);
+		const auto& returned = graph.nodes.at(104);
+		Require(document->Disconnect(101, {103, 105}, diagnostic),
+			diagnostic.message.empty() ? "disconnect the original execution wire" : diagnostic.message);
+		Require(find_pin(entry, "then") && find_pin(call_node, "in") && find_pin(call_node, "then") &&
+			find_pin(returned, "in") && find_pin(call_node, "arg0") &&
+			find_pin(graph.nodes.at(result), "value"), "generic call pins are present for wiring");
+		Require(document->Connect(101, find_pin(entry, "then"), find_pin(call_node, "in"), diagnostic),
+			diagnostic.message.empty() ? "connect generic call execution input" : diagnostic.message);
+		Require(document->Connect(101, find_pin(call_node, "then"), find_pin(returned, "in"), diagnostic),
+			diagnostic.message.empty() ? "connect generic call execution output" : diagnostic.message);
+		Require(document->Connect(101, parameter->pin, find_pin(call_node, "arg0"), diagnostic),
+			diagnostic.message.empty() ? "connect generic call argument" : diagnostic.message);
+		Require(document->Connect(101, find_pin(graph.nodes.at(result), "value"), 106, diagnostic),
+			diagnostic.message.empty() ? "connect generic call result" : diagnostic.message);
+		const Source* inputs[]{&document->Current().logic, &library->Current().logic};
+		ProgramIR program;
+		CompileError error;
+		Require(Compile(inputs, {}, program, error) && program.functions.contains({100, 101}),
+			error.message.empty() ? "compile an authored generic call" : error.message);
+	}
 }
 
 int main(int argc, char** argv)
@@ -359,6 +408,7 @@ int main(int argc, char** argv)
 		CheckDefaultBatch(argv[1]);
 		CheckFunctionAuthoring(argv[1]);
 		CheckMacroAuthoring(argv[1]);
+		CheckGenericFunctionAuthoring(argv[1]);
 		Diagnostic diagnostic;
 		auto loaded = GraphDocument::Open(argv[1], diagnostic);
 		Require(loaded.has_value() && !loaded->IsDirty(), "open canonical source and positions");
