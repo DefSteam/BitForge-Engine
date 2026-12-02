@@ -68,19 +68,16 @@ namespace
 
 		// Keep many independent invocations in flight to exercise shared-pool
 		// publication and per-task result isolation under sanitizers.
-		std::vector<ScriptTask> stress;
-		stress.reserve(64);
+		ScriptTaskGroup stress;
 		for (Scalar value = 0; value < 64; ++value)
 		{
-			auto task = ScriptTask::Start(program, {200, 201}, {value}, {}, error);
-			Require(task.has_value(), error);
-			stress.push_back(std::move(*task));
+			Require(stress.Spawn(program, {200, 201}, {value}, {}, error), error);
 		}
-		for (const auto& task : stress)
-			task.Wait();
-		for (std::size_t index = 0; index < stress.size(); ++index)
+		stress.Wait();
+		Require(stress.Ready() && stress.Size() == 64, "task group joins every child");
+		for (std::size_t index = 0; index < stress.Size(); ++index)
 		{
-			const auto result = stress[index].Result();
+			const auto result = stress.Result(index);
 			const auto value = static_cast<Scalar>(index);
 			const auto expected = value ? value * (value - 1) / 2 : 0;
 			Require(result && result->fault == Fault::None && result->value == expected,
@@ -152,6 +149,18 @@ namespace
 		const auto result = task->Result();
 		Require(result && result->fault == Fault::Cancelled && result->location.node != 202,
 			"cancellation stops a running VM task at an instruction boundary with its source location");
+
+		ScriptTaskGroup cancelled_group;
+		for (int index = 0; index < 8; ++index)
+			Require(cancelled_group.Spawn(program, {200, 201}, {1'000'000'000}, limits, error), error);
+		cancelled_group.Cancel();
+		cancelled_group.Wait();
+		for (std::size_t index = 0; index < cancelled_group.Size(); ++index)
+		{
+			const auto child = cancelled_group.Result(index);
+			Require(child && child->fault == Fault::Cancelled,
+				"group cancellation reaches queued and running child tasks before join");
+		}
 
 		auto after_cancel = ScriptTask::Start(program, {200, 201}, {10}, {}, error);
 		Require(after_cancel.has_value(), error);

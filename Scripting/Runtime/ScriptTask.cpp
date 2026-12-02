@@ -143,4 +143,44 @@ namespace bitforge::scripting
 			return std::nullopt;
 		return state->result;
 	}
+
+	ScriptTaskGroup::~ScriptTaskGroup()
+	{
+		Cancel();
+		Wait();
+	}
+
+	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+		std::vector<Scalar> arguments, Limits limits, std::string& error)
+	{
+		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error);
+		if (!task)
+			return false;
+		tasks.push_back(std::move(*task));
+		return true;
+	}
+
+	void ScriptTaskGroup::Cancel() noexcept
+	{
+		for (auto& task : tasks)
+			task.Cancel();
+	}
+
+	bool ScriptTaskGroup::Ready() const noexcept
+	{
+		return std::ranges::all_of(tasks, [](const ScriptTask& task) { return task.Ready(); });
+	}
+
+	void ScriptTaskGroup::Wait() const
+	{
+		for (const auto& task : tasks)
+			task.Wait();
+	}
+
+	std::optional<RunResult> ScriptTaskGroup::Result(std::size_t index) const noexcept
+	{
+		if (index >= tasks.size())
+			return std::nullopt;
+		return tasks[index].Result();
+	}
 }

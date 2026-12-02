@@ -30,4 +30,26 @@ namespace bitforge::scripting
 		explicit ScriptTask(std::shared_ptr<State> state) : state(std::move(state)) {}
 		std::shared_ptr<State> state;
 	};
+
+	// A structured cancellation/join scope for independent ScriptTask children.
+	// It owns task handles and joins every child before leaving scope.
+	class ScriptTaskGroup
+	{
+	public:
+		ScriptTaskGroup() = default;
+		~ScriptTaskGroup();
+		ScriptTaskGroup(const ScriptTaskGroup&) = delete;
+		ScriptTaskGroup& operator=(const ScriptTaskGroup&) = delete;
+
+		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+			std::vector<Scalar> arguments, Limits limits, std::string& error);
+		void Cancel() noexcept;
+		bool Ready() const noexcept;
+		void Wait() const;
+		std::size_t Size() const noexcept { return tasks.size(); }
+		std::optional<RunResult> Result(std::size_t index) const noexcept;
+
+	private:
+		std::vector<ScriptTask> tasks;
+	};
 }
