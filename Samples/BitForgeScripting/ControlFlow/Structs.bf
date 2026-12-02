@@ -184,3 +184,72 @@ graph 5351 function "Default item"
   edge 5353 5358
   edge 5356 5359
 endgraph
+graph 5361 function "Replace item label"
+  node 5362 "entry"
+    pin 5363 exec-out "then" "" ""
+    endpin
+    pin 5364 data-out "item" "struct:5290" ""
+      meta "index" "0"
+    endpin
+    pin 5365 data-out "label" "string" ""
+      meta "index" "1"
+    endpin
+  endnode
+  node 5366 "struct_with"
+    meta "field" "10"
+    pin 5367 data-in "input" "struct:5290" ""
+    endpin
+    pin 5368 data-in "replacement" "string" ""
+    endpin
+    pin 5369 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5370 "return"
+    pin 5371 exec-in "in" "" ""
+    endpin
+    pin 5372 data-in "value" "struct:5290" ""
+    endpin
+  endnode
+  edge 5363 5371
+  edge 5364 5367
+  edge 5365 5368
+  edge 5369 5372
+endgraph
+graph 5381 function "Read the replacement count"
+  node 5382 "entry"
+    pin 5383 exec-out "then" "" ""
+    endpin
+  endnode
+  node 5384 "local"
+    pin 5385 data-in "initial" "struct:5290" ""
+    endpin
+    pin 5386 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5387 "struct_with"
+    meta "field" "2"
+    pin 5388 data-in "input" "struct:5290" ""
+    endpin
+    pin 5389 data-in "replacement" "i32" "57"
+    endpin
+    pin 5390 data-out "value" "struct:5290" ""
+    endpin
+  endnode
+  node 5391 "struct_get"
+    meta "field" "2"
+    pin 5392 data-in "input" "struct:5290" ""
+    endpin
+    pin 5393 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 5394 "return"
+    pin 5395 exec-in "in" "" ""
+    endpin
+    pin 5396 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 5383 5395
+  edge 5386 5388
+  edge 5390 5392
+  edge 5393 5396
+endgraph

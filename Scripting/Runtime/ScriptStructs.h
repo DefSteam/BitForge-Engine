@@ -3,6 +3,8 @@
 #include "Scalar.h"
 #include "SourceId.h"
 
+#include <algorithm>
+#include <array>
 #include <span>
 
 namespace bitforge::scripting
@@ -53,6 +55,24 @@ namespace bitforge::scripting
 					return true;
 				}
 			return false;
+		}
+		bool With(ValueType type, Scalar value, StructField replacement, Scalar& result) const noexcept
+		{
+			std::span<const StructField> fields;
+			if (!Read(type, value, fields))
+				return false;
+			const auto field = std::ranges::find(fields, replacement.id, &StructField::id);
+			if (field == fields.end() || field->type != replacement.type)
+				return false;
+			if (field->value == replacement.value)
+			{
+				result = value;
+				return true;
+			}
+			std::array<StructField, MaxStructFields> updated;
+			std::ranges::copy(fields, updated.begin());
+			updated[field - fields.begin()] = replacement;
+			return Create(type, {updated.data(), fields.size()}, result);
 		}
 	};
 }

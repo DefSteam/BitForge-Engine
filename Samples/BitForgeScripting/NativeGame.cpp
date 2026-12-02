@@ -271,6 +271,7 @@ int main()
 	const auto enum_result = generated::graph_4900_4901({});
 	StructStorage structs;
 	const auto copied = generated::graph_5200_5301({.strings = access, .structs = structs.Access()}, 42);
+	const auto replaced = generated::graph_5200_5381({.strings = access, .structs = structs.Access()});
 	std::string_view string_text;
 	using FieldType = ActorScriptComponent::VariableType;
 	if (answer.fault != Fault::None || answer.value != 42 ||
@@ -297,6 +298,7 @@ int main()
 		concatenated_length.fault != Fault::None || concatenated_length.value != 8 ||
 		enum_result.fault != Fault::None || DecodeU64(enum_result.value) != UINT64_MAX ||
 		copied.fault != Fault::None || copied.value != 42 ||
+		replaced.fault != Fault::None || replaced.value != 57 ||
 		string_text != "Café \"quote\" \\ path" ||
 		!CheckStringField(registry) ||
 		!CheckEnumField(registry) ||

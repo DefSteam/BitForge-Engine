@@ -27,6 +27,11 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 530
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5301 returned 42")
     message(FATAL_ERROR "struct copy and field read failed: ${output}${error}")
 endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5381 57
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5381 returned 57")
+    message(FATAL_ERROR "struct replacement and field read failed: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" validate "${project}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "1 graph\\(s\\) semantically validated")

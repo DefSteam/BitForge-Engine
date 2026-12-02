@@ -970,7 +970,7 @@ namespace
 		auto enums = Read(samples / "ControlFlow" / "Enums.bf");
 		auto items = Read(samples / "ControlFlow" / "Structs.bf");
 		const Source* assets[]{&enums, &items};
-		constexpr FunctionId ctor{5200, 5201}, caller{5200, 5301}, read{5200, 5241};
+		constexpr FunctionId ctor{5200, 5201}, caller{5200, 5301}, read{5200, 5241}, replace{5200, 5361};
 		StringStorage strings;
 		StructStorage structs;
 		const NativeHost host{.strings = strings.Access(), .structs = structs.Access()};
@@ -986,6 +986,13 @@ namespace
 			std::string_view text;
 			Require(item.fault == Fault::None && label.fault == Fault::None &&
 				host.strings.Read(label.value, text) && text == expected, "updated constructor bytes reach the consumer");
+			Scalar new_label;
+			Require(host.strings.Intern("replacement", new_label), "intern the replacement label");
+			const auto changed = session.RunLifecycle(replace, std::array{item.value, new_label}, host);
+			const auto changed_label = session.RunLifecycle(read, std::array{changed.value}, host);
+			Require(changed.fault == Fault::None && changed_label.fault == Fault::None && changed_label.value == new_label &&
+				session.RunLifecycle(read, std::array{item.value}, host).value == label.value,
+				"replacement crosses the Debug boundary and preserves the previous value");
 			return item.value;
 		};
 		Require(session.ManualCompile(assets), "compile structs in Debug");

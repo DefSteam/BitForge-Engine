@@ -312,6 +312,7 @@ namespace bitforge::scripting
 				return write(op.x, layout->first);
 			}
 			case Opcode::GetStructField:
+			case Opcode::WithStructField:
 			{
 				if (op.y >= fn.registers.size())
 					return false;
@@ -319,7 +320,11 @@ namespace bitforge::scripting
 				if (layout == fn.struct_layouts.end() || !read(op.y, layout->first))
 					return false;
 				const auto field = std::ranges::find(layout->second, DecodeU64(op.immediate), &StructField::id);
-				return field != layout->second.end() && write(op.x, field->type);
+				if (field == layout->second.end())
+					return false;
+				if (op.opcode == Opcode::WithStructField)
+					return read(op.z, field->type) && write(op.x, layout->first);
+				return write(op.x, field->type);
 			}
 			case Opcode::LoadLocal:
 				return op.y < fn.locals.size() && write(op.x, fn.locals[op.y].type);
@@ -456,6 +461,10 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::GetStructField:
 						op.opcode = Opcode::GetStructField;
+						op.immediate = EncodeU64(step.field);
+						break;
+					case Instruction::Kind::WithStructField:
+						op.opcode = Opcode::WithStructField;
 						op.immediate = EncodeU64(step.field);
 						break;
 					case Instruction::Kind::Convert: op.opcode = Opcode::Convert; break;
@@ -708,6 +717,11 @@ namespace bitforge::scripting
 				case Opcode::GetStructField:
 					if (!structs.Get(frame.fn->registers[op.y], r[op.y], DecodeU64(op.immediate),
 						frame.fn->registers[op.x], r[op.x]))
+						return finish({Fault::Runtime, 0, location});
+					break;
+				case Opcode::WithStructField:
+					if (!structs.With(frame.fn->registers[op.y], r[op.y],
+						{DecodeU64(op.immediate), frame.fn->registers[op.z], r[op.z]}, r[op.x]))
 						return finish({Fault::Runtime, 0, location});
 					break;
 				case Opcode::LoadLocal: r[op.x] = frame.locals[op.y]; break;

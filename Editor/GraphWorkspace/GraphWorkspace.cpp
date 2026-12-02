@@ -37,6 +37,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace bitforge::editor
@@ -264,8 +265,8 @@ namespace bitforge::editor
 		struct StructNodeOption
 		{
 			ValueType type;
-			std::vector<StructField> pins; // Constructor inputs or one field to read.
-			bool constructor;
+			std::vector<StructField> pins;
+			enum class Kind { Make, Read, Replace } kind;
 		};
 		std::vector<StructNodeOption> struct_node_options;
 		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
@@ -566,14 +567,14 @@ namespace bitforge::editor
 			std::size_t index = selected < scalar_types.size() ? selected : 0;
 			const auto old_node = ui.selected_index(node_list);
 			auto selected_node = old_node && old_node.value() < palette.size() ? old_node.value() : 0;
-			std::optional<std::pair<ValueType, Id>> old_struct_node;
+			std::optional<std::tuple<ValueType, Id, StructNodeOption::Kind>> old_struct_node;
 			if (old_node && old_node.value() >= palette.size())
 			{
 				const auto row = old_node.value() - palette.size();
 				if (row < struct_node_options.size())
 				{
 					const auto& option = struct_node_options[row];
-					old_struct_node.emplace(option.type, option.constructor ? 0 : option.pins.front().id);
+					old_struct_node.emplace(option.type, option.kind == StructNodeOption::Kind::Make ? 0 : option.pins.front().id, option.kind);
 				}
 			}
 			struct_node_options.clear();
@@ -619,8 +620,8 @@ namespace bitforge::editor
 			(void)ui.set_options(scalar_type_list, std::move(labels), index);
 
 			std::vector<std::string> node_names(palette.begin(), palette.end());
-			const auto preserve_node = [&](ValueType type, Id field) {
-				if (old_struct_node == std::pair{type, field})
+			const auto preserve_node = [&](ValueType type, Id field, StructNodeOption::Kind kind) {
+				if (old_struct_node == std::tuple{type, field, kind})
 					selected_node = node_names.size();
 			};
 			for (const auto& [type, member] : structs)
@@ -631,17 +632,23 @@ namespace bitforge::editor
 						fields.emplace(field->id, *field);
 				if (fields.size() != member->metadata.size() || fields.size() > MaxStructFields)
 					continue;
-				preserve_node(type, 0);
+				preserve_node(type, 0, StructNodeOption::Kind::Make);
 				node_names.push_back("Make " + member->name);
-				StructNodeOption constructor{type, {}, true};
+				StructNodeOption constructor{type, {}, StructNodeOption::Kind::Make};
 				for (const auto& [id, field] : fields)
 					constructor.pins.push_back({id, field.type, 0});
 				struct_node_options.push_back(std::move(constructor));
 				for (const auto& [id, field] : fields)
 				{
-					preserve_node(type, id);
+					preserve_node(type, id, StructNodeOption::Kind::Read);
 					node_names.push_back("Read " + member->name + "." + std::string(field.name));
-					struct_node_options.push_back({type, {{id, field.type, 0}}, false});
+					struct_node_options.push_back({type, {{id, field.type, 0}}, StructNodeOption::Kind::Read});
+				}
+				for (const auto& [id, field] : fields)
+				{
+					preserve_node(type, id, StructNodeOption::Kind::Replace);
+					node_names.push_back("Replace " + member->name + "." + std::string(field.name));
+					struct_node_options.push_back({type, {{id, field.type, 0}}, StructNodeOption::Kind::Replace});
 				}
 			}
 			(void)ui.set_options(node_list, std::move(node_names), selected_node);
@@ -1826,7 +1833,8 @@ namespace bitforge::editor
 			Node node;
 			const auto* struct_node = choice.value() < palette.size() ? nullptr :
 				&struct_node_options[choice.value() - palette.size()];
-			node.operation = struct_node ? (struct_node->constructor ? "make_struct" : "struct_get") :
+			node.operation = struct_node ? (struct_node->kind == StructNodeOption::Kind::Make ? "make_struct" :
+				struct_node->kind == StructNodeOption::Kind::Replace ? "struct_with" : "struct_get") :
 				palette[choice.value()];
 			const auto id = document->NewId();
 			const auto add = [&](PinKind kind,const char* name,const char* type = "",const char* value = "")
@@ -1849,19 +1857,20 @@ namespace bitforge::editor
 			if (struct_node)
 			{
 				const auto type = TypeName(struct_node->type);
-				if (struct_node->constructor)
+				const auto field_input = [&](const std::string& name, ValueType value_type) {
+					const auto field_type = TypeName(value_type);
+					const auto declared_default = std::ranges::find_if(declared_pin_options, [&](const auto& option) {
+						return option.first == field_type;
+					});
+					const char* initial = declared_default != declared_pin_options.end() ?
+						declared_default->second.c_str() : value_type == ValueType::String ? "" :
+						value_type == ValueType::Bool ? "false" : "0";
+					add(DataIn, name.c_str(), field_type.c_str(), initial);
+				};
+				if (struct_node->kind == StructNodeOption::Kind::Make)
 				{
 					for (const auto& field : struct_node->pins)
-					{
-						const auto field_type = TypeName(field.type);
-						const auto declared_default = std::ranges::find_if(declared_pin_options, [&](const auto& option) {
-							return option.first == field_type;
-						});
-						const char* initial = declared_default != declared_pin_options.end() ?
-							declared_default->second.c_str() : field.type == ValueType::String ? "" :
-							field.type == ValueType::Bool ? "false" : "0";
-						add(DataIn, ("field_" + std::to_string(field.id)).c_str(), field_type.c_str(), initial);
-					}
+						field_input("field_" + std::to_string(field.id), field.type);
 					add(DataOut, "value", type.c_str());
 				}
 				else
@@ -1869,7 +1878,13 @@ namespace bitforge::editor
 					const auto& field = struct_node->pins.front();
 					node.metadata["field"] = std::to_string(field.id);
 					add(DataIn, "input", type.c_str());
-					add(DataOut, "value", TypeName(field.type).c_str());
+					if (struct_node->kind == StructNodeOption::Kind::Replace)
+					{
+						field_input("replacement", field.type);
+						add(DataOut, "value", type.c_str());
+					}
+					else
+						add(DataOut, "value", TypeName(field.type).c_str());
 				}
 			}
 			else if (op == "entry") add(ExecOut,"then");

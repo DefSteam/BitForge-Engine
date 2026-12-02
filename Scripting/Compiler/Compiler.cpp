@@ -294,7 +294,7 @@ namespace bitforge::scripting
 			enum class Kind
 			{
 				Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert,
-				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField
+				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField
 			} kind;
 			std::vector<PinView> inputs;
 			std::vector<PinView> branches;
@@ -308,7 +308,7 @@ namespace bitforge::scripting
 			{
 				return kind == Kind::Binary || kind == Kind::Convert ||
 					kind == Kind::BitNot || kind == Kind::BoolNot || kind == Kind::Negate || kind == Kind::StringByteLength ||
-					kind == Kind::MakeStruct || kind == Kind::GetStructField;
+					kind == Kind::MakeStruct || kind == Kind::GetStructField || kind == Kind::WithStructField;
 			}
 		};
 
@@ -708,18 +708,20 @@ namespace bitforge::scripting
 						if (!data("field_" + std::to_string(field.id), field.type))
 							return false;
 				}
-				else if (op == "struct_get")
+				else if (op == "struct_get" || op == "struct_with")
 				{
-					info.kind = Kind::GetStructField;
+					const bool replace = op == "struct_with";
+					info.kind = replace ? Kind::WithStructField : Kind::GetStructField;
 					const auto input = ports.Take(PinKind::DataIn, "input");
 					info.field = ReadNodeReference(node, "field");
 					if (!input.pin || !IsStructType(input.type))
-						return Fail("struct_get requires a declared struct input", id, input.id);
+						return Fail(op + " requires a declared struct input", id, input.id);
 					const auto& fields = structs->at(input.type);
 					const auto field = std::ranges::find(fields, info.field, &StructField::id);
 					if (field == fields.end())
 						return Fail("unknown struct field", id);
-					if (!output("value", field->type) || !read_input(input))
+					if (!output("value", replace ? input.type : field->type) || !read_input(input) ||
+						(replace && !data("replacement", field->type)))
 						return false;
 				}
 				else if (const auto binary = ParseBinary(op))
@@ -869,7 +871,7 @@ namespace bitforge::scripting
 				{
 					if (active.size() >= max_expression_depth || !active.insert(origin.id).second)
 						return Fail("data expression exceeds nesting limit", origin.node, origin.id);
-					const bool binary = node.kind == Kind::Binary;
+					const bool has_rhs = node.kind == Kind::Binary || node.kind == Kind::WithStructField;
 					switch (node.kind)
 					{
 					case Kind::Binary: step.kind = Instruction::Kind::Binary; break;
@@ -879,6 +881,7 @@ namespace bitforge::scripting
 					case Kind::StringByteLength: step.kind = Instruction::Kind::StringByteLength; break;
 					case Kind::MakeStruct: step.kind = Instruction::Kind::MakeStruct; break;
 					case Kind::GetStructField: step.kind = Instruction::Kind::GetStructField; break;
+					case Kind::WithStructField: step.kind = Instruction::Kind::WithStructField; break;
 					default: step.kind = Instruction::Kind::Convert; break;
 					}
 					step.binary = node.binary;
@@ -894,7 +897,7 @@ namespace bitforge::scripting
 						}
 					}
 					else if (!Expression(fn, output, block, node.inputs[0], step.a, reuse, active) ||
-						(binary && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
+						(has_rhs && !Expression(fn, output, block, node.inputs[1], step.b, reuse, active)))
 						return false;
 					active.erase(origin.id);
 				}
@@ -1323,6 +1326,10 @@ namespace bitforge::scripting
 						break;
 					case Instruction::Kind::GetStructField:
 						output << '%' << step.destination << " = struct_get %" << step.a << " field " << step.field;
+						break;
+					case Instruction::Kind::WithStructField:
+						output << '%' << step.destination << " = struct_with %" << step.a << " field " << step.field
+							<< " replacement %" << step.b;
 						break;
 					case Instruction::Kind::Convert:
 					case Instruction::Kind::Widen:

@@ -137,3 +137,5 @@ In the editor, open the project and choose **Make Item** and **Read Item.Count**
 `Actor/StructFields.bf` stores the same `Item` type on an actor. Open the class from `NativeDemo.bfproj`, assign its event to **Start**, and play. The event sets the item’s count to 42, label to Café and state to Running if the count is zero. The native demo verifies a scene archive round trip with an embedded NUL in the label and rejects a saved enum case outside the declared set.
 
 To reproduce live struct migration in the Linux Debug editor, run the smoke command above with `struct-reload` as the mode. It runs a reader from the `StructFields.bf` actor, adds a Boolean leaf to the declaration in another asset, and manually compiles during play. The native patch activates without restarting play.
+
+Use **Replace Item.Count** between a constructor and a field reader to update the count while preserving any existing copies. `Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5381 57` checks the updated value.

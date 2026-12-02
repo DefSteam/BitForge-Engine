@@ -791,7 +791,7 @@ with log.open("w") as output:
                 subprocess.run([str(cli),"test",str(entry),"100","101",expected,left,right],check=True)
             capture(f"wired-{args.mode}.png")
         elif args.mode == "struct-values":
-            for index in (39, 40):
+            for index in (39, 40, 41):
                 click(1090,251)
                 for _ in range(index):
                     keyboard("Down")
@@ -799,18 +799,25 @@ with log.open("w") as output:
                 click(1090,288)
             capture("struct-nodes.png")
             for number, (start, finish) in enumerate((
-                ((245,172),(508,158)), ((714,158),(732,158)), ((938,158),(269,172)),
+                ((245,172),(508,158)), ((714,158),(60,298)), ((266,298),(732,158)), ((938,158),(269,172)),
             ), 1):
                 drag(start,finish)
                 wait_for(lambda: text().count("Wire updated") >= number)
+            click(60,318)
+            click(1100,369)
+            keyboard("a", control=True)
+            type_text("57")
+            click(1100,405)
+            see("Default updated")
             click(510,26)
             see("Graph saved")
             saved = graph.read_text()
             assert '"make_struct"' in saved and '"struct_get"\n    meta "field" "2"' in saved
+            assert '"struct_with"\n    meta "field" "2"' in saved and 'data-in "replacement" "i32" "57"' in saved
             click(585,26)
             see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
-            subprocess.run([str(cli),"test",str(entry),"100","101","42","42"],check=True)
+            subprocess.run([str(cli),"test",str(entry),"100","101","57","42"],check=True)
             capture("wired-struct.png")
         elif args.mode == "recover-conversion":
             click(334,125)

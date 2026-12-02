@@ -315,6 +315,19 @@ namespace bitforge::scripting
 				output << ";\n  }\n";
 				break;
 			}
+			case Kind::WithStructField:
+			{
+				const auto type = fn.registers[step.b];
+				output << "  if (!host.structs.With(";
+				WriteType(output, fn.registers[step.a]);
+				output << ",r" << step.a << ",{" << step.field << "ULL,";
+				WriteType(output, type);
+				output << ',';
+				WritePacked(output, type, "r" + std::to_string(step.b));
+				output << "},r" << step.destination << ")) ";
+				FaultAt(output, "Runtime", step.source);
+				break;
+			}
 			case Kind::Negate:
 			{
 				const auto type = fn.registers[step.a];

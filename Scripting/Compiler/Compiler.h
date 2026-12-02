@@ -48,7 +48,7 @@ namespace bitforge::scripting
 	{
 		enum class Kind
 		{
-			Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen, BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField
+			Constant, LoadLocal, StoreLocal, Binary, Call, Native, Convert, Widen, BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField
 		} kind;
 		SourceLocation source;
 		Slot destination = NoSlot;

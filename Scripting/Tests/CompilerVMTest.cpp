@@ -754,7 +754,7 @@ namespace
 		const Source* sources[]{&source, &enums};
 		constexpr auto item = StructType(5290);
 		constexpr FunctionId make{5200, 5201}, read{5200, 5221}, label{5200, 5241};
-		constexpr FunctionId copy{5200, 5301}, default_item{5200, 5351};
+		constexpr FunctionId copy{5200, 5301}, default_item{5200, 5351}, replace{5200, 5361};
 		ProgramIR ir;
 		CompileError error;
 		if (!Compile(sources, {}, ir, error))
@@ -800,6 +800,41 @@ namespace
 			left[1].id == 10 && left[1].value == 0 && left[2].id == 27 && left[2].value == 123,
 			"defaults preserve numeric zero, empty string, and the lowest enum case in stable field order");
 
+		Scalar alternate;
+		const std::string_view embedded("x\0y", 3);
+		Require(host.strings.Intern(embedded, alternate), "intern replacement with embedded NUL");
+		const auto changed_vm = Execute(*vm, replace, std::array{a.value, alternate}, host);
+		const auto changed_native = generated::graph_5200_5361(host, a.value, alternate);
+		for (const auto result : {changed_vm, changed_native})
+		{
+			Require(result.fault == Fault::None && result.value != a.value && dual(result.value) == -12,
+				"field replacement leaves the original count unchanged");
+			std::span<const StructField> changed;
+			Require(host.structs.Read(item, result.value, changed) && changed[1].value == alternate &&
+				host.strings.Read(changed[1].value, text) && text == embedded && changed[2].value == EncodeU64(UINT64_MAX),
+				"replacement preserves exact string bytes and the unchanged enum");
+		}
+		const auto old_label = generated::graph_5200_5241(host, a.value);
+		Require(host.strings.Read(old_label.value, text) && text == "Café", "existing aliases retain their old field");
+
+		StructStorage limited;
+		const NativeHost budget{.strings = host.strings, .structs = limited.Access()};
+		const auto storage = budget.structs;
+		Scalar initial;
+		Require(storage.Create(item, left, initial), "create a value in a bounded domain");
+		Scalar unused;
+		while (storage.Create(item, left, unused))
+		{
+		}
+		const auto exhausted = Execute(*vm, replace, std::array{initial, alternate}, budget);
+		const auto exhausted_native = generated::graph_5200_5361(budget, initial, alternate);
+		Require(exhausted.fault == Fault::Runtime && exhausted_native.fault == Fault::Runtime &&
+			exhausted.location == exhausted_native.location && exhausted.location.node == 5366,
+			"replacement budget errors agree at the original node");
+		const auto unchanged = Execute(*vm, replace, std::array{initial, Scalar{0}}, budget);
+		Require(unchanged.fault == Fault::None && unchanged.value == initial &&
+			generated::graph_5200_5361(budget, initial, 0).value == initial, "an identical replacement reuses its input");
+
 		Scalar malformed;
 		Require(foreign.Access().Create(item, left, malformed), "create a struct in a foreign domain");
 		dual(malformed, Fault::InvalidArguments);
@@ -832,12 +867,23 @@ namespace
 				op.immediate = EncodeU64(10);
 		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject field reads with the wrong result type");
 		invalid = bytecode;
+		for (auto& op : invalid.at(replace).code)
+			if (op.opcode == Opcode::WithStructField)
+				op.z = op.y;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject a replacement with an incompatible operand");
+
+		invalid = bytecode;
 		invalid.at(read).struct_layouts.at(item).back().id = 28;
 		Require(!VerifiedBytecode::Verify(std::move(invalid), {}, error), "reject inconsistent layouts across functions");
 		source.graphs.at(read.graph).nodes.at(5225).metadata.at("field") = "99";
 		Require(!Compile(sources, {}, ir, error) && error.location.node == 5225 &&
 			error.message == "unknown struct field", "reject missing stable field at the source node");
 		source.graphs.at(read.graph).nodes.at(5225).metadata.at("field") = "2";
+		auto& replacement = source.graphs.at(replace.graph).nodes.at(5366).pins.at(5368);
+		replacement.type = "i32";
+		Require(!Compile(sources, {}, ir, error) && error.location.pin == 5368,
+			"reject a replacement pin with the wrong declared type");
+		replacement.type = "string";
 		enums.members.emplace(5290, source.members.at(5290));
 		Require(!Compile(sources, {}, ir, error) && error.message.find("duplicate project struct") != std::string::npos,
 			"reject duplicate project struct IDs");
