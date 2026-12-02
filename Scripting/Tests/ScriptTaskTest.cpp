@@ -87,6 +87,13 @@ namespace
 				"parallel task stress keeps invocation results isolated");
 		}
 
+		auto faulting = ScriptTask::Start(program, {200, 240}, {13}, {}, error);
+		Require(faulting.has_value(), error);
+		faulting->Wait();
+		const auto fault = faulting->Result();
+		Require(fault && fault->fault == Fault::Arithmetic && fault->location.node == 267,
+			"task faults unwind its frames and preserve the graph source location");
+
 		const auto invalid = ScriptTask::Start(program, {200, 999}, {}, {}, error);
 		Require(!invalid && error == "script task entry does not exist", "reject a missing task entry");
 		const auto wrong_arity = ScriptTask::Start(program, {200, 201}, {}, {}, error);
