@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -214,10 +214,13 @@ elif args.mode == "enum-field":
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
     entry = work / "EnumFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Enum field smoke"\nsource-root "."\n')
-elif args.mode == "struct-field":
+elif args.mode in ("struct-field", "struct-reload"):
     fixture = samples / "Actor" / "StructFields.bf"
     shutil.copy2(samples / "ControlFlow" / "Enums.bf", work / "Enums.bf")
-    shutil.copy2(samples / "ControlFlow" / "Structs.bf", work / "Structs.bf")
+    structs_path = work / "Structs.bf"
+    shutil.copy2(samples / "ControlFlow" / "Structs.bf", structs_path)
+    if args.mode == "struct-reload":
+        structs_path.write_text(structs_path.read_text().split("\ngraph ", 1)[0] + "\n")
     entry = work / "StructFields.bfproj"
     entry.write_text('bitforge-project 1\nname "Struct field smoke"\nsource-root "."\n')
 elif args.mode == "string-field":
@@ -267,6 +270,12 @@ position 301 304 290816 20480
 position 301 307 583680 20480
 """)
 shutil.copy2(fixture, graph)
+if args.mode == "struct-reload":
+    # Keep a reader running while the layout changes in the other asset.
+    actor = graph.read_text()
+    actor = re.sub(r'  node (5422|5427) "[^"]+"\n.*?  endnode\n', '', actor, flags=re.S)
+    actor = re.sub(r'  edge (5426|5429) \d+\n', '', actor)
+    graph.write_text(actor.replace("edge 5420 5428", "edge 5420 5432"))
 if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
     result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
                    "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32", "enum-values": "bool"}[args.mode]
@@ -299,10 +308,10 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
-if args.mode == "struct-field":
+if args.mode in ("struct-field", "struct-reload"):
     # Choose an isolated destination for the editor’s normal Save Scene action.
     scene_path = work / "StructFields.wiscene"
     dialogs = work / "dialogs"
@@ -903,6 +912,38 @@ with log.open("w") as output:
                 click(785,26)
                 keyboard("s", control=True)
                 wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
+        elif args.mode == "struct-reload":
+            click(1100,76)
+            keyboard("Down")
+            keyboard("Down")
+            keyboard("Return")
+            click(1100,111)
+            see("Opened Persistent item")
+            click(1100,538)
+            see("Event assigned to scene actor")
+            click(1110,500)
+            click(1100,556)
+            click(1100,538)
+            wait_for(lambda: text().count("Event assigned to scene actor") >= 2)
+            click(585,26)
+            see("Native patch active")
+            click(657,26)
+            see("Playing isolated scene")
+
+            structs_path.write_text(structs_path.read_text().replace('  meta "2" "Count:i32"',
+                '  meta "2" "Count:i32"\n  meta "9" "Active:bool"'))
+            click(585,26)
+            see("Building native patch · waiting to publish schema")
+            wait_for(lambda: text().count("Native patch active") >= 2)
+            time.sleep(1)
+            assert "Play stopped" not in text() and "Compile error" not in text()
+            capture("struct-reloaded.png")
+            click(724,26)
+            see("Play stopped")
+            click(785,26)
+            time.sleep(1)
+            click(908,17)
+            wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode=="members":
             click(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

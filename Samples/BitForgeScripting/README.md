@@ -135,3 +135,5 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5
 In the editor, open the project and choose **Make Item** and **Read Item.Count** from the node palette. Connect the typed value between them and return the count. The Linux smoke driver’s `struct-values` mode authors this graph, saves it, and waits for native patch activation before testing the saved source.
 
 `Actor/StructFields.bf` stores the same `Item` type on an actor. Open the class from `NativeDemo.bfproj`, assign its event to **Start**, and play. The event sets the item’s count to 42, label to Café and state to Running if the count is zero. The native demo verifies a scene archive round trip with an embedded NUL in the label and rejects a saved enum case outside the declared set.
+
+To reproduce live struct migration in the Linux Debug editor, run the smoke command above with `struct-reload` as the mode. It runs a reader from the `StructFields.bf` actor, adds a Boolean leaf to the declaration in another asset, and manually compiles during play. The native patch activates without restarting play.

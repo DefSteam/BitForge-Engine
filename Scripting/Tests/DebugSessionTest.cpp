@@ -1004,13 +1004,19 @@ namespace
 		structs.Reset();
 		Require(session.RunLifecycle(read, std::array{live_value}, host).fault == Fault::InvalidArguments,
 			"patch rejects a stale struct argument");
+		const auto old_layout = check(TargetKind::Native, TargetKind::Native, "New label");
 		auto& declaration = items.members.at(5290).metadata;
 		declaration["28"] = declaration.at("27");
 		declaration.erase("27");
 		items.graphs.at(ctor.graph).nodes.at(5205).pins.at(5208).name = "field_28";
-		Require(!session.ManualCompile(assets) && !session.Running() &&
-			session.Diagnostic().message == "struct declarations changed during play",
-			"live reload rejects layout edits and stops the affected session");
+		Require(session.ManualCompile(assets) && session.WaitingForStructuralReload() &&
+			session.RunLifecycle(read, std::array{old_layout}, host).fault == Fault::None,
+			"pending layout changes preserve active functions and their old argument contracts");
+		WaitForPatch(session);
+		Require(!session.WaitingForStructuralReload() &&
+			session.RunLifecycle(read, std::array{old_layout}, host).fault == Fault::InvalidArguments,
+			"active functions reject an external handle carrying the old layout");
+		check(TargetKind::Native, TargetKind::Native, "New label");
 	}
 
 	void CheckStructFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -1080,6 +1086,186 @@ namespace
 		Require(!session.ManualCompile(sources, &world) && !session.Running() &&
 			scene.actor_scripts[0].ReadStruct(5491, type, added) && check(1, 7, embedded, 456),
 			"removed live struct enum case rejects migration without committing another actor's changes");
+	}
+
+	void CheckStructLayoutMigration(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, DebugMode mode, const std::filesystem::path& reject_build = {})
+	{
+		auto enums = Read(samples / "ControlFlow" / "Enums.bf");
+		auto values = Read(samples / "ControlFlow" / "Structs.bf");
+		values.graphs.clear();
+		auto actor = Read(samples / "Actor" / "StructFields.bf");
+		const Source* sources[]{&enums, &values, &actor};
+		constexpr FunctionId event{5400, 5401};
+		constexpr Id member = 5490, type = 5290;
+		using Component = wi::gameplay::ActorScriptComponent;
+		using Stored = Component::VariableType;
+		const bool asynchronous = mode != DebugMode::Interpreted;
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const std::string embedded("x\0y", 3);
+		for (const Id count : {Id{42}, Id{16777217}})
+		{
+			const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Migrating item"));
+			Require(entity != wi::ecs::INVALID_ENTITY, "create struct migration actor");
+			auto& component = scene.actor_scripts.Create(entity);
+			component.asset = event.asset;
+			component.update = event.graph;
+			Require(component.InitializeStruct(member, type, {{2, Stored::I32, count},
+				{10, Stored::String, 0, embedded}, {27, Stored::Enum, UINT64_MAX, {}, 4890}}),
+				"initialize struct data that must survive until activation");
+		}
+		DebugSession session(toolchain, {}, mode);
+		Require(session.ManualCompile(sources), "compile initial struct migration schema");
+		if (asynchronous)
+			WaitForPatch(session);
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start the world with the initial layout");
+
+		const auto read = [&](std::size_t index) {
+			std::span<const Component::StructField> result;
+			Require(scene.actor_scripts[index].ReadStruct(member, type, result), "read persisted struct layout");
+			return std::vector(result.begin(), result.end());
+		};
+		const auto before_first = read(0);
+		const auto before_second = read(1);
+		auto& declaration = values.members.at(type).metadata;
+		declaration.at("2") = "Renamed count:f64";
+		declaration.emplace("9", "Active:bool");
+		declaration.erase("27");
+		auto& graph = actor.graphs.at(event.graph);
+		auto& make = graph.nodes.at(5422);
+		make.pins.erase(5425);
+		make.pins.emplace(5425, Pin{PinKind::DataIn, "field_9", "bool", "false", {}});
+		const auto number_pins = {std::pair{Id{5410}, Id{5412}}, std::pair{Id{5413}, Id{5414}},
+			std::pair{Id{5413}, Id{5415}}, std::pair{Id{5422}, Id{5423}}};
+		for (const auto& [node, pin] : number_pins)
+			graph.nodes.at(node).pins.at(pin).type = "f64";
+		if (!reject_build.empty())
+		{
+			std::ofstream marker(reject_build);
+			Require(bool(marker), "activate the failing compiler");
+			marker << "reject";
+		}
+		Require(session.ManualCompile(sources, &world), "accept a compatible layout change");
+		if (asynchronous)
+		{
+			Require(session.WaitingForStructuralReload() && read(0) == before_first && read(1) == before_second &&
+				session.Target(event) == TargetKind::Native && world.Update(0),
+				"the whole world stays on its published layout while native compilation is pending");
+			if (!reject_build.empty())
+			{
+				WaitForPatch(session, &world);
+				Require(!session.Running() && session.Diagnostic().message.find("test compiler declined the layout change") != std::string::npos &&
+					read(0) == before_first && read(1) == before_second,
+					"a failed native build leaves live struct data on the previous layout");
+				return;
+			}
+
+			if (mode == DebugMode::Hybrid)
+			{
+				session.SetBreakpoint(event, 5417, true);
+				Require(session.UpdateWorld(world, 0) && session.Paused(), "suspend a frame on the old layout");
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+				while (!session.NativeBuildReady() && std::chrono::steady_clock::now() < deadline)
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				Require(session.NativeBuildReady(), "native build finishes while the frame stays suspended");
+				session.Publish();
+				Require(session.WaitingForStructuralReload() && read(1) == before_second,
+					"publishing without the owning world cannot bypass scene migration");
+				session.Publish(&world);
+				Require(session.WaitingForStructuralReload() && read(1) == before_second,
+					"pending migration cannot publish while a frame borrows the old layout");
+				session.SetBreakpoint(event, 5417, false);
+				Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "release the old frame");
+			}
+			actor.members.emplace(5491, Member{MemberKind::Variable, "extra", "struct:5290", "", {}});
+			Require(session.ManualCompile(sources, &world) && session.WaitingForStructuralReload() &&
+				scene.actor_scripts[0].variables.size() == 1, "retain a newer schema-only edit without exposing it early");
+			WaitForPatch(session, &world);
+		}
+		const auto first = read(0);
+		const auto second = read(1);
+		const auto check = [&](const auto& fields, double count) {
+			return fields.size() == 3 && fields[0] == Component::StructField{2, Stored::F64, std::bit_cast<Id>(count)} &&
+				fields[1] == Component::StructField{9, Stored::Bool, 0} &&
+				fields[2] == Component::StructField{10, Stored::String, 0, embedded};
+		};
+		Require(check(first, 42) && check(second, 16777217) && world.Update(0),
+			"new code reads renamed, converted and added leaves after old leaves are removed");
+
+		if (asynchronous)
+		{
+			std::span<const Component::StructField> added;
+			Require(scene.actor_scripts[0].ReadStruct(5491, type, added) && added.size() == 3 &&
+				added[0].type == Stored::F64 && added[0].value == 0 && added[1].id == 9,
+				"activate the latest schema-only edit alongside the compiled layout");
+		}
+
+		if (mode == DebugMode::Hybrid)
+		{
+			session.SetBreakpoint(event, 5417, true);
+			Require(session.UpdateWorld(world, 0) && session.Paused(), "pause the replacement bytecode on the new layout");
+			const auto frame = session.InspectPaused();
+			const auto fields = frame && !frame->locals.empty() ?
+				session.ReadPausedStruct(StructType(type), frame->locals[0]) : std::span<const StructField>{};
+			Require(fields.size() == 3 && fields[0].type == ValueType::F64 && fields[1].id == 9,
+				"debugger routing switches to the published struct layout");
+			session.SetBreakpoint(event, 5417, false);
+			Require(session.UpdateWorld(world, 0, DebugResume::Continue) && !session.Paused(), "resume the migrated actor");
+		}
+
+		declaration.at("2") = "Renamed count:f32";
+		for (const auto& [node, pin] : number_pins)
+			graph.nodes.at(node).pins.at(pin).type = "f32";
+		const bool accepted = session.ManualCompile(sources, &world);
+		if (asynchronous)
+		{
+			Require(accepted, "defer migration validation until the native build is ready");
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+			while (session.Running() && session.WaitingForNative() && std::chrono::steady_clock::now() < deadline)
+			{
+				session.Publish(&world);
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+		}
+		else
+			Require(!accepted, "reject an inexact leaf conversion during interpreted activation");
+		Require(!session.Running() && session.Diagnostic().message.find("field 2 (member 5490)") != std::string::npos &&
+			read(0) == first && read(1) == second, "a rejected numeric conversion rolls back every actor");
+	}
+
+	void CheckFailedStructBuild(const std::filesystem::path& samples, NativePatch::Toolchain toolchain,
+		const TypeRegistry& registry)
+	{
+		auto temporary = (std::filesystem::temp_directory_path() / "bitforge-struct-failure-test.XXXXXX").string();
+		Require(mkdtemp(temporary.data()) != nullptr, "create temporary compiler workspace");
+		struct Workspace
+		{
+			std::filesystem::path path;
+			~Workspace()
+			{
+				std::error_code ignored;
+				std::filesystem::remove_all(path, ignored);
+			}
+		} workspace{temporary};
+		std::filesystem::create_symlink(toolchain.compiler, workspace.path / "compiler");
+		const auto wrapper = workspace.path / "patch-cxx";
+		{
+			std::ofstream output(wrapper);
+			output << "#!/bin/sh\n"
+				"directory=${0%/*}\n"
+				"if [ -f \"$directory/reject\" ]; then\n"
+				"    echo 'test compiler declined the layout change' >&2\n"
+				"    exit 23\n"
+				"fi\n"
+				"exec \"$directory/compiler\" \"$@\"\n";
+			Require(bool(output), "write compiler wrapper");
+		}
+		std::filesystem::permissions(wrapper, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
+		toolchain.compiler = wrapper;
+		CheckStructLayoutMigration(samples, toolchain, registry, DebugMode::Hybrid, workspace.path / "reject");
 	}
 
 	void CheckEnumFields(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -1680,6 +1866,9 @@ int main(int argc, char** argv)
 		CheckEnums(samples, toolchain);
 		CheckStructs(samples, toolchain);
 		CheckStructFields(samples, toolchain, registry);
+		for (const auto mode : {DebugMode::Interpreted, DebugMode::Hybrid, DebugMode::NativeOnly})
+			CheckStructLayoutMigration(samples, toolchain, registry, mode);
+		CheckFailedStructBuild(samples, toolchain, registry);
 		CheckEnumFields(samples, toolchain, registry);
 		CheckDoubleDebug(samples, toolchain, registry);
 		CheckWideIntegerDebug(samples, toolchain, registry);

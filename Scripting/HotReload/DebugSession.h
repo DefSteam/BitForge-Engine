@@ -136,6 +136,8 @@ namespace bitforge::scripting
 		void Stop();
 		bool Running() const;
 		bool WaitingForNative() const;
+		bool NativeBuildReady() const noexcept;
+		bool WaitingForStructuralReload() const;
 		bool LastNativeBuildReusedObject() const noexcept;
 		// Owner-thread controls. Synchronous calls retain their initial capture.
 		// A paused update uses the active capture when it resumes.

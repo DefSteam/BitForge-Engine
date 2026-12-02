@@ -2676,6 +2676,8 @@ namespace bitforge::editor
 			}
 			if (debug_mode == DebugMode::Interpreted)
 				Status("Bytecode active · interpreted only");
+			else if (debug->WaitingForStructuralReload())
+				Status("Building native patch · waiting to publish schema");
 			else if (debug->WaitingForNative())
 				Status(debug_mode == DebugMode::NativeOnly ? "Building native patch · native only" :
 					"Bytecode active · building native patch");

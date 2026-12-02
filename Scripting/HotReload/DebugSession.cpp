@@ -67,6 +67,65 @@ namespace bitforge::scripting
 			return true;
 		}
 
+		bool MigrateStructField(wi::gameplay::ActorScriptComponent& component, const ScriptVariableDefinition& before,
+			const ScriptVariableDefinition& after, Id& invalid_leaf)
+		{
+			using Component = wi::gameplay::ActorScriptComponent;
+			const auto type = StructTypeId(before.type);
+			std::span<const Component::StructField> stored;
+			if (!component.ReadStruct(before.member, type, stored) || stored.size() != before.struct_fields.size())
+				return false;
+			for (std::size_t i = 0; i < stored.size(); ++i)
+			{
+				const auto& leaf = stored[i];
+				const auto& expected = before.struct_fields[i];
+				if (leaf.id != expected.id || ScriptType(leaf.type, leaf.enum_type) != expected.type ||
+					(IsEnumType(expected.type) &&
+						!std::ranges::binary_search(before.struct_cases.at(expected.type), leaf.value)))
+				{
+					invalid_leaf = expected.id;
+					return false;
+				}
+			}
+
+			std::vector<Component::StructField> next;
+			next.reserve(after.struct_fields.size());
+			auto prior = stored.begin();
+			for (const auto& field : after.struct_fields)
+			{
+				while (prior != stored.end() && prior->id < field.id)
+					++prior;
+				if (prior == stored.end() || prior->id != field.id)
+				{
+					if (!StoreStructField(field, {}, next.emplace_back()))
+						return false;
+					continue;
+				}
+
+				const auto source = *ScriptType(prior->type, prior->enum_type);
+				if (source == field.type)
+				{
+					if (IsEnumType(source) &&
+						!std::ranges::binary_search(after.struct_cases.at(source), prior->value))
+					{
+						invalid_leaf = field.id;
+						return false;
+					}
+					next.push_back(*prior);
+					continue;
+				}
+
+				Scalar converted;
+				if (!ConvertNumeric(source, field.type, FromStoredScriptValue(source, prior->value), converted,
+					NumericConversion::Exact) || !StoreStructField({field.id, field.type, converted}, {}, next.emplace_back()))
+				{
+					invalid_leaf = field.id;
+					return false;
+				}
+			}
+			return component.WriteStruct(after.member, type, std::move(next));
+		}
+
 		struct TargetEntry
 		{
 			Signature signature;
@@ -482,6 +541,8 @@ namespace bitforge::scripting
 			std::atomic<bool> cancelled{false};
 			std::atomic<bool> ready{false};
 			std::uint64_t generation = 0;
+			bool defer_schema = false;
+			const ScriptWorld* migration_world = nullptr;
 			std::set<FunctionId> functions;
 			std::shared_ptr<Targets> candidate;
 			std::shared_ptr<const NativePatch> module;
@@ -497,13 +558,9 @@ namespace bitforge::scripting
 		BindingSignatures bindings;
 		DebugMode mode;
 		ProgramIR last_compiled;
-		// Native-only compilation can be ahead of the running implementation.
-		ScriptVariableDefinitions native_variables;
-
-		const ScriptVariableDefinitions& ActiveVariables() const noexcept
-		{
-			return mode == DebugMode::NativeOnly ? native_variables : last_compiled.class_variables;
-		}
+		// A pending structural or native-only patch can be ahead of the running schema.
+		ScriptVariableDefinitions active_variables;
+		StructLayouts active_struct_layouts;
 
 		std::uint64_t generation = 0;
 		bool running = true;
@@ -632,12 +689,6 @@ namespace bitforge::scripting
 			Stop();
 			return false;
 		};
-		if (s.generation && ir.struct_layouts != s.last_compiled.struct_layouts)
-		{
-			s.error = {{}, "struct declarations changed during play"};
-			Stop();
-			return false;
-		}
 		std::set<FunctionId> changed;
 		if (s.generation && ir.functions.size() != s.last_compiled.functions.size())
 			return structural_failure({});
@@ -652,40 +703,55 @@ namespace bitforge::scripting
 		}
 		if (s.profile)
 			s.profile->Register(ir);
-		const auto& variable_definitions = ir.class_variables;
-		const bool native_only = s.mode == DebugMode::NativeOnly;
-		const bool await_native = native_only && (s.latest || !changed.empty());
-		const bool migrate = !await_native && world && world->Running() &&
-			variable_definitions != s.ActiveVariables();
+		const bool live_world = world && world->Running();
+		const bool layout_changed = s.active.load(std::memory_order_acquire) &&
+			ir.struct_layouts != s.active_struct_layouts;
+		// Hybrid body edits can run in bytecode immediately. A layout change waits
+		// for the native build so a compiler failure cannot commit scene storage.
+		const bool await_native = s.mode != DebugMode::Interpreted && (s.latest || !changed.empty()) &&
+			(s.mode == DebugMode::NativeOnly || layout_changed ||
+				(changed.empty() && s.latest && s.latest->defer_schema));
+		const bool schema_changed = ir.class_variables != s.active_variables;
+		const bool migrate = !await_native && live_world && schema_changed;
+		const auto* migration_world = await_native && live_world && (schema_changed || layout_changed) ? world : nullptr;
 		std::unique_lock<std::mutex> migration_gate;
-		if (migrate)
+		if (!await_native && (migrate || layout_changed))
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
-			if (s.invocation_count.load() != 0 ||
-				world->backend.context != this)
+			if (s.invocation_count.load() != 0 || (live_world && world->backend.context != this))
 			{
 				s.error = {{}, "script fields cannot migrate with active calls or an incompatible play backend"};
 				Stop();
 				return false;
 			}
 		}
-		const auto migrate_fields = [&]()
+		const auto activate_schema = [&]()
 		{
-			if (!migrate || MigrateVariables(*world, variable_definitions))
+			if (await_native)
 				return true;
-			Stop();
-			return false;
+			// Make all allocations before modifying live instances.
+			auto variables = ir.class_variables;
+			auto layouts = ir.struct_layouts;
+			if (migrate && !MigrateVariables(*world, variables))
+			{
+				Stop();
+				return false;
+			}
+			s.active_variables = std::move(variables);
+			s.active_struct_layouts = std::move(layouts);
+			return true;
 		};
 		if (changed.empty())
 		{
-			ScriptVariableDefinitions next_native_variables;
-			if (native_only && !await_native)
-				next_native_variables = variable_definitions;
-			if (!migrate_fields())
+			if (!activate_schema())
 				return false;
-			s.last_compiled.class_variables = std::move(ir.class_variables);
-			if (native_only && !await_native)
-				s.native_variables = std::move(next_native_variables);
+			if (await_native)
+			{
+				s.latest->defer_schema = true;
+				if (live_world)
+					s.latest->migration_world = migration_world;
+			}
+			s.last_compiled = std::move(ir);
 			return true;
 		}
 		using Priority = wi::jobsystem::Priority;
@@ -731,6 +797,8 @@ namespace bitforge::scripting
 		{
 			next_job = std::make_unique<BuildJob>();
 			next_job->generation = generation;
+			next_job->defer_schema = await_native;
+			next_job->migration_world = migration_world;
 			next_job->functions = std::move(affected);
 			next_job->candidate = candidate;
 			next_job->context.priority = priority;
@@ -741,16 +809,15 @@ namespace bitforge::scripting
 		}
 
 		s.Retire();
-		if (!migrate_fields())
+		if (!activate_schema())
 			return false;
 		s.last_compiled = std::move(ir);
-		if (s.mode != DebugMode::NativeOnly)
+		if (!await_native)
 		{
 			s.debugger_code = bytecode;
 			s.debug_routes_dirty = true;
-		}
-		if (s.mode != DebugMode::NativeOnly)
 			s.active.store(std::move(candidate), std::memory_order_release);
+		}
 		if (!next_job)
 			return true;
 
@@ -781,19 +848,20 @@ namespace bitforge::scripting
 	// Called on the scene owner thread with new invocations excluded. Stage
 	// every affected component before changing any live storage.
 	bool DebugSession::MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions)
+	try
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
-		const auto& previous = state->ActiveVariables();
+		const auto& previous = state->active_variables;
 		const std::vector<ScriptVariableDefinition> empty;
 		const auto fields = [&](const ScriptVariableDefinitions& schema, Id asset) -> const auto&
 		{
 			const auto found = schema.find(asset);
 			return found == schema.end() ? empty : found->second;
 		};
-		const auto fail = [&](Id asset, Id member, const char* message)
+		const auto fail = [&](Id asset, Id member, std::string message)
 		{
 			state->error = {{{asset, 0}, 0, 0},
-				std::string(message) + " (member " + std::to_string(member) + ")"};
+				std::move(message) + " (member " + std::to_string(member) + ")"};
 			return false;
 		};
 		std::vector<std::pair<Component*, Component>> prepared;
@@ -824,6 +892,13 @@ namespace bitforge::scripting
 				{
 					return fail(entry.asset, old_field.member, "incompatible script field type change (no lossless conversion for stored value)");
 				}
+				else if (IsStructType(old_field.type) && replacement->struct_fields != old_field.struct_fields)
+				{
+					Id leaf = 0;
+					if (!MigrateStructField(next, old_field, *replacement, leaf))
+						return fail(entry.asset, old_field.member, "incompatible stored struct layout or value" +
+							(leaf ? " at field " + std::to_string(leaf) : ""));
+				}
 			}
 			const VariableInitializer initializer{&next, ScriptWorld::InitializeActorScriptVariable,
 				ScriptWorld::InitializeActorScriptString, ScriptWorld::InitializeActorScriptEnum,
@@ -832,13 +907,20 @@ namespace bitforge::scripting
 			{
 				if (!InitializeField(initializer, field))
 					return fail(entry.asset, field.member, IsEnumType(field.type) ?
-						"incompatible stored enum type or case during migration" : "invalid stored script field during migration");
+						"incompatible stored enum type or case during migration" : IsStructType(field.type) ?
+						"incompatible stored struct layout or field value during migration" : "invalid stored script field during migration");
 			}
 			prepared.emplace_back(current, std::move(next));
 		}
 		for (auto& [current, next] : prepared)
 			current->variables = std::move(next.variables);
 		return true;
+	}
+
+	catch (...)
+	{
+		state->error = {{}, "could not stage the script field migration"};
+		return false;
 	}
 
 	void DebugSession::Publish(ScriptWorld* world)
@@ -859,16 +941,20 @@ namespace bitforge::scripting
 			Stop();
 			return;
 		}
-		const bool native_only = s.mode == DebugMode::NativeOnly;
-		const bool migrate = native_only && world && world->Running() &&
-			s.last_compiled.class_variables != s.ActiveVariables();
+		if (job->migration_world && world != job->migration_world)
+			return;
+		const bool layout_changed = job->defer_schema && s.last_compiled.struct_layouts != s.active_struct_layouts;
+		const bool migrate = job->defer_schema && world && world->Running() &&
+			s.last_compiled.class_variables != s.active_variables;
+		if ((layout_changed || migrate) && Paused())
+			return;
 		std::unique_lock<std::mutex> migration_gate;
-		if (migrate)
+		if (migrate || layout_changed)
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
 			if (s.invocation_count.load() != 0)
 				return; // Retry this ready patch at the next owner-thread safe point.
-			if (world->backend.context != this)
+			if (world && world->Running() && world->backend.context != this)
 			{
 				s.error = {{}, "script fields cannot migrate with an incompatible play backend"};
 				Stop();
@@ -876,8 +962,12 @@ namespace bitforge::scripting
 			}
 		}
 		ScriptVariableDefinitions next_variables;
-		if (native_only)
+		StructLayouts next_layouts;
+		if (job->defer_schema)
+		{
 			next_variables = s.last_compiled.class_variables;
+			next_layouts = s.last_compiled.struct_layouts;
+		}
 		auto published = std::make_shared<Targets>(*job->candidate);
 		for (const auto id : job->functions)
 		{
@@ -890,8 +980,16 @@ namespace bitforge::scripting
 			Stop();
 			return;
 		}
-		if (native_only)
-			s.native_variables = std::move(next_variables);
+		if (job->defer_schema)
+		{
+			s.active_variables = std::move(next_variables);
+			s.active_struct_layouts = std::move(next_layouts);
+			if (s.mode == DebugMode::Hybrid)
+			{
+				s.debugger_code = job->candidate->at(*job->functions.begin()).bytecode;
+				s.debug_routes_dirty = true;
+			}
+		}
 		s.reused_native_object = job->module->ReusedObject();
 		s.active.store(std::move(published), std::memory_order_release);
 		s.Retire();
@@ -907,6 +1005,15 @@ namespace bitforge::scripting
 
 	bool DebugSession::Running() const { return state->running; }
 	bool DebugSession::WaitingForNative() const { return state->latest != nullptr; }
+	bool DebugSession::NativeBuildReady() const noexcept
+	{
+		return state->latest && state->latest->ready.load(std::memory_order_acquire);
+	}
+	bool DebugSession::WaitingForStructuralReload() const
+	{
+		return state->latest && state->latest->defer_schema && state->active.load(std::memory_order_acquire) &&
+			(state->mode == DebugMode::Hybrid || state->last_compiled.struct_layouts != state->active_struct_layouts);
+	}
 	bool DebugSession::LastNativeBuildReusedObject() const noexcept { return state->reused_native_object; }
 
 	void DebugSession::StartProfiling(bool include_nodes)
@@ -1034,8 +1141,8 @@ namespace bitforge::scripting
 		auto* script = world.scene.actor_scripts.GetComponent(entity);
 		if (!script || script->asset != world.entries[state->update_actor].asset)
 			return std::nullopt;
-		const auto schema = state->ActiveVariables().find(script->asset);
-		if (schema == state->ActiveVariables().end())
+		const auto schema = state->active_variables.find(script->asset);
+		if (schema == state->active_variables.end())
 			return std::nullopt;
 		const auto field = std::ranges::find(schema->second, watch.member, &ScriptVariableDefinition::member);
 		if (field == schema->second.end())
@@ -1132,7 +1239,7 @@ namespace bitforge::scripting
 				for (const auto& property : type->properties)
 					append(DebugActorWatch::Kind::NativeProperty, property.id, property.name);
 			}
-		if (const auto schema = state->ActiveVariables().find(asset); schema != state->ActiveVariables().end())
+		if (const auto schema = state->active_variables.find(asset); schema != state->active_variables.end())
 			for (const auto& field : schema->second)
 				append(DebugActorWatch::Kind::ScriptField, field.member);
 		return result;
@@ -1279,7 +1386,7 @@ namespace bitforge::scripting
 			[](void* context, Id asset, VariableInitializer initializer) noexcept
 			{
 				auto& session = *static_cast<DebugSession*>(context);
-				const auto& variables = session.state->ActiveVariables();
+				const auto& variables = session.state->active_variables;
 				const auto found = variables.find(asset);
 				if (found == variables.end())
 					return true;
