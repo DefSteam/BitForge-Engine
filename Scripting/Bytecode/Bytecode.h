@@ -3,6 +3,7 @@
 #include "Compiler.h"
 #include "DebugOperation.h"
 
+#include <atomic>
 #include <memory>
 
 namespace bitforge::scripting
@@ -70,6 +71,7 @@ namespace bitforge::scripting
 		std::size_t instructions = 1000000;
 		std::size_t frames = 256;
 		std::size_t live_slots = 1024 * 1024;
+		const std::atomic_bool* cancellation = nullptr;
 	};
 
 	// Debug routing is internal to a captured play-session snapshot.

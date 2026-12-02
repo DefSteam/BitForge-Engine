@@ -649,6 +649,8 @@ namespace bitforge::scripting
 			{
 				auto& frame = stack.back();
 				location = frame.fn->source[frame.ip];
+				if (limits.cancellation && limits.cancellation->load(std::memory_order_acquire))
+					return finish({Fault::Cancelled, 0, location});
 				if (remaining == 0)
 					return finish({Fault::InstructionLimit, 0, location});
 				if (count == quantum)

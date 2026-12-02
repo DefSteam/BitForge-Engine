@@ -5,6 +5,7 @@
 #include "ScriptStructs.h"
 #include "SourceId.h"
 
+#include <atomic>
 #include <compare>
 #include <cstddef>
 #include <span>
@@ -119,7 +120,7 @@ namespace bitforge::scripting
 
 	enum class Fault
 	{
-		None, InvalidEntry, InvalidArguments, InstructionLimit, StackLimit, Arithmetic, Native, Runtime
+		None, InvalidEntry, InvalidArguments, InstructionLimit, StackLimit, Arithmetic, Native, Runtime, Cancelled
 	};
 
 	struct RunResult

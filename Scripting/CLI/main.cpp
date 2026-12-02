@@ -340,6 +340,7 @@ namespace
 		case Fault::Arithmetic: return "arithmetic";
 		case Fault::Native: return "native binding";
 		case Fault::Runtime: return "runtime";
+		case Fault::Cancelled: return "cancelled";
 		}
 		return "unknown";
 	}

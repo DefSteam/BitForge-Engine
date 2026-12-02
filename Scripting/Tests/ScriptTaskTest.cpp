@@ -1,0 +1,162 @@
+#include "ScriptTask.h"
+
+#include "wiJobSystem.h"
+
+#include <array>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <thread>
+
+using namespace bitforge::scripting;
+
+namespace
+{
+	void Require(bool condition, std::string_view message)
+	{
+		if (!condition)
+			throw std::runtime_error(std::string(message));
+	}
+
+	struct JobScope
+	{
+		JobScope() { wi::jobsystem::Initialize(4); }
+		~JobScope() { wi::jobsystem::ShutDown(); }
+	};
+
+	Source Load(const std::filesystem::path& path)
+	{
+		std::ifstream input(path, std::ios::binary);
+		Require(bool(input), "open task test graph");
+		Source source;
+		Diagnostic diagnostic;
+		Require(ReadSource(input, source, diagnostic), diagnostic.message);
+		return source;
+	}
+
+	std::shared_ptr<const VerifiedBytecode> Compile(const Source& source)
+	{
+		const Source* assets[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(assets, {}, ir, error), error.message);
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), error.message);
+		return std::make_shared<const VerifiedBytecode>(std::move(*verified));
+	}
+
+	void CheckValueTasks(const std::shared_ptr<const VerifiedBytecode>& program)
+	{
+		std::string error;
+		auto first = ScriptTask::Start(program, {200, 201}, {4}, {}, error);
+		Require(first.has_value(), error);
+		auto second = ScriptTask::Start(program, {200, 201}, {100}, {}, error);
+		Require(second.has_value(), error);
+		Require(!first->Ready() || !second->Ready() || first->Result()->value == 6,
+			"task handles publish results only after invocation completion");
+		first->Wait();
+		second->Wait();
+		const auto a = first->Result();
+		const auto b = second->Result();
+		Require(a && a->fault == Fault::None && a->value == 6 &&
+			b && b->fault == Fault::None && b->value == 4950,
+			"independent script tasks execute on the shared engine job system");
+
+		const auto invalid = ScriptTask::Start(program, {200, 999}, {}, {}, error);
+		Require(!invalid && error == "script task entry does not exist", "reject a missing task entry");
+		const auto wrong_arity = ScriptTask::Start(program, {200, 201}, {}, {}, error);
+		Require(!wrong_arity && error == "script task argument count does not match its entry",
+			"reject task arguments before scheduling work");
+	}
+
+	void CheckBindingBoundary()
+	{
+		const FunctionId entry{900, 901};
+		const BindingId binding{900, 902};
+		BytecodeFunction function;
+		function.signature = {{}, ValueType::Void};
+		function.blocks = {0};
+		function.code = {{.opcode = Opcode::Native, .binding = binding}, {.opcode = Opcode::Return}};
+		function.source = {{entry, 903, 0}, {entry, 904, 0}};
+		CompileError error;
+		auto verified = VerifiedBytecode::Verify({{entry, std::move(function)}},
+			{{binding, Signature{{}, ValueType::Void}}}, error);
+		Require(verified.has_value(), error.message);
+		std::string diagnostic;
+		const auto task = ScriptTask::Start(std::make_shared<const VerifiedBytecode>(std::move(*verified)),
+			entry, {}, {}, diagnostic);
+		Require(!task && diagnostic == "script task call graphs cannot access engine bindings",
+			"reject worker tasks that could cross into engine thread-affine bindings");
+	}
+
+	void CheckCancellation(const Source& original)
+	{
+		auto source = original;
+		auto& graph = source.graphs.at(201);
+		const std::set<Id> removed_nodes{220, 228};
+		const std::set<Id> removed_pins{221, 222, 223, 229, 230, 231};
+		for (const auto id : removed_nodes)
+			graph.nodes.erase(id);
+		std::erase_if(graph.edges, [&](Edge edge) {
+			return removed_pins.contains(edge.source) || removed_pins.contains(edge.destination) ||
+				edge == Edge{210, 238};
+		});
+		graph.edges.push_back({214, 233});
+		graph.edges.push_back({207, 238});
+		const auto program = Compile(source);
+
+		Limits limits;
+		limits.instructions = 2'000'000'000;
+		std::string error;
+		auto task = ScriptTask::Start(program, {200, 201}, {1'000'000'000}, limits, error);
+		Require(task.has_value(), error);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (!task->Running() && !task->Ready() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		Require(task->Running(), "long task entered bytecode execution");
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		task->Cancel();
+		task->Wait();
+		const auto result = task->Result();
+		Require(result && result->fault == Fault::Cancelled && result->location.node != 202,
+			"cancellation stops a running VM task at an instruction boundary with its source location");
+
+		auto after_cancel = ScriptTask::Start(program, {200, 201}, {10}, {}, error);
+		Require(after_cancel.has_value(), error);
+		after_cancel->Wait();
+		Require(after_cancel->Result()->fault == Fault::None && after_cancel->Result()->value == 10,
+			"a cancelled task does not poison later invocations");
+
+		{
+			auto dropped = ScriptTask::Start(program, {200, 201}, {1'000'000'000}, limits, error);
+			Require(dropped.has_value(), error);
+			const auto drop_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+			while (!dropped->Running() && !dropped->Ready() && std::chrono::steady_clock::now() < drop_deadline)
+				std::this_thread::yield();
+			Require(dropped->Running(), "drop test task entered bytecode execution");
+		}
+	}
+}
+
+int main(int argc, char** argv)
+{
+	try
+	{
+		Require(argc == 2, "expected the flow graph path");
+		JobScope jobs;
+		auto source = Load(argv[1]);
+		const auto program = Compile(source);
+		CheckValueTasks(program);
+		CheckBindingBoundary();
+		CheckCancellation(source);
+	}
+	catch (const std::exception& error)
+	{
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+	return 0;
+}

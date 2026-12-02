@@ -46,12 +46,23 @@ target_link_libraries(BitForgeScriptVM PUBLIC BitForgeScriptCompiler)
 bitforge_enable_exceptions(BitForgeScriptVM)
 target_link_libraries(bitforge PRIVATE BitForgeScriptVM)
 
+add_library(BitForgeScriptTasks STATIC EXCLUDE_FROM_ALL Runtime/ScriptTask.cpp)
+target_include_directories(BitForgeScriptTasks PUBLIC Runtime)
+target_link_libraries(BitForgeScriptTasks PUBLIC BitForgeScriptVM WickedEngine)
+bitforge_enable_exceptions(BitForgeScriptTasks)
+
 if(WICKED_TESTS)
     add_executable(BitForgeScriptCompilerVMTest Tests/CompilerVMTest.cpp)
     target_link_libraries(BitForgeScriptCompilerVMTest PRIVATE BitForgeScriptVM BitForgeScriptValues WickedEngine)
     bitforge_enable_exceptions(BitForgeScriptCompilerVMTest)
     add_test(NAME BitForgeScriptCompilerVMTest COMMAND BitForgeScriptCompilerVMTest
         "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")
+
+    add_executable(BitForgeScriptTaskTest Tests/ScriptTaskTest.cpp)
+    target_link_libraries(BitForgeScriptTaskTest PRIVATE BitForgeScriptTasks)
+    bitforge_enable_exceptions(BitForgeScriptTaskTest)
+    add_test(NAME BitForgeScriptTaskTest COMMAND BitForgeScriptTaskTest
+        "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting/ControlFlow/Flow.bf")
 endif()
 
 set(bitforge_sample_dir "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")

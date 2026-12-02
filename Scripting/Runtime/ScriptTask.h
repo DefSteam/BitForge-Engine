@@ -1,0 +1,33 @@
+#pragma once
+
+#include "Bytecode.h"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace bitforge::scripting
+{
+	// A detached, value-only bytecode invocation on the engine's shared job system.
+	// It holds verified code and arguments until completion, but has no engine host
+	// bindings, world references, strings, or struct storage. Dropping the last task
+	// handle requests cancellation and waits for its job to release the owned state.
+	class ScriptTask
+	{
+	public:
+		static std::optional<ScriptTask> Start(std::shared_ptr<const VerifiedBytecode> program,
+			FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error);
+
+		void Cancel() noexcept;
+		bool Running() const noexcept;
+		bool Ready() const noexcept;
+		void Wait() const;
+		std::optional<RunResult> Result() const noexcept;
+
+	private:
+		struct State;
+		explicit ScriptTask(std::shared_ptr<State> state) : state(std::move(state)) {}
+		std::shared_ptr<State> state;
+	};
+}
