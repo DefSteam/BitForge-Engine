@@ -161,6 +161,54 @@ namespace
 			"renamed label and stable graph ID round trip");
 	}
 
+	void CheckRemoveGraphTransaction(const std::filesystem::path& path)
+	{
+		Diagnostic diagnostic;
+		auto loaded = GraphDocument::Open(path, diagnostic);
+		Require(loaded.has_value(), "open graph asset for graph deletion");
+		auto& document = *loaded;
+		const auto original = document.Snapshot();
+		Require(!document.RemoveGraph(101, {}, diagnostic) && document.Snapshot() == original,
+			"deletion cannot leave an asset without graphs");
+		Require(document.AddGraph(130, GraphKind::Function, "Disposable", diagnostic), "add a disposable function");
+		Require(document.AddNode(130, 131, Node{"comment"}, {64, 96}, diagnostic), "place a node in the disposable graph");
+		const auto before_delete = document.Snapshot();
+
+		Source external;
+		external.id = 1400;
+		external.kind = AssetKind::Library;
+		Graph caller;
+		caller.kind = GraphKind::Function;
+		caller.name = "Caller";
+		caller.nodes.emplace(1402, Node{"call", {}, {{"asset", "100"}, {"graph", "130"}}});
+		external.graphs.emplace(1401, std::move(caller));
+		const Source* external_assets[]{&external};
+		Require(!document.RemoveGraph(130, external_assets, diagnostic) && document.Snapshot() == before_delete &&
+			diagnostic.message.find("asset #1400 graph #1401") != std::string::npos,
+			"cross-asset callers prevent deleting a referenced function");
+		Require(document.AddGraph(160, GraphKind::Function, "Local caller", diagnostic) &&
+			document.AddNode(160, 161, Node{"call", {}, {{"graph", "130"}}}, {32, 48}, diagnostic),
+			"author a local reference to the disposable function");
+		const auto before_local_reference_check = document.Snapshot();
+		Require(!document.RemoveGraph(130, {}, diagnostic) && document.Snapshot() == before_local_reference_check &&
+			diagnostic.message.find("graph #160") != std::string::npos,
+			"local callers prevent deleting a referenced function");
+		Require(document.RemoveGraph(160, {}, diagnostic), "remove the now-unused local caller");
+
+		Require(document.AddGraph(150, GraphKind::Event, "Attached event", diagnostic), "add an event graph");
+		const auto before_event_delete = document.Snapshot();
+		Require(!document.RemoveGraph(150, {}, diagnostic) && document.Snapshot() == before_event_delete,
+			"event graphs cannot be deleted while scene hooks are outside the graph index");
+
+		Require(document.RemoveGraph(130, {}, diagnostic) &&
+			!document.Current().logic.graphs.contains(130) && !document.Current().layout.nodes.contains(130),
+			"deleting an unreferenced function removes its graph and layout together");
+		const auto deleted = document.Snapshot();
+		Require(document.Undo() && document.Snapshot() == before_event_delete &&
+			document.Redo() && document.Snapshot() == deleted,
+			"graph deletion is one undoable document transaction");
+	}
+
 	void CheckDefaultBatch(const std::filesystem::path& path)
 	{
 		Diagnostic diagnostic;
@@ -432,6 +480,7 @@ int main(int argc, char** argv)
 		CheckExpandedPins(std::filesystem::path(argv[1]).parent_path().parent_path() / "ControlFlow" / "Structs.bf");
 		CheckMergeTransaction(argv[1]);
 		CheckRenameTransaction(argv[1]);
+		CheckRemoveGraphTransaction(argv[1]);
 		CheckDefaultBatch(argv[1]);
 		CheckFunctionAuthoring(argv[1]);
 		CheckMacroAuthoring(argv[1]);

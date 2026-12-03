@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace bitforge::scripting
@@ -43,6 +44,7 @@ namespace bitforge::scripting
 		bool UpdateVariable(Id id, std::string name, std::string type, std::string default_value,
 			Diagnostic& diagnostic);
 		bool AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic);
+		bool RemoveGraph(Id id, std::span<const Source* const> project_assets, Diagnostic& diagnostic);
 		bool RenameGraphs(const std::map<Id, std::string>& names, Diagnostic& diagnostic);
 		std::optional<GraphPinAddress> AddParameter(Id graph, std::string name, std::string type,
 			std::string default_value, Diagnostic& diagnostic);

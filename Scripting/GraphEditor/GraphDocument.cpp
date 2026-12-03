@@ -316,6 +316,41 @@ namespace bitforge::scripting
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
+	bool GraphDocument::RemoveGraph(Id id, std::span<const Source* const> project_assets,
+		Diagnostic& diagnostic)
+	{
+		const auto target = Current().logic.graphs.find(id);
+		if (target == Current().logic.graphs.end())
+			return Fail(diagnostic, "unknown graph #" + std::to_string(id));
+		if (target->second.kind != GraphKind::Function && target->second.kind != GraphKind::Macro)
+			return Fail(diagnostic, "only function and macro graphs can be deleted safely");
+		if (Current().logic.graphs.size() <= 1)
+			return Fail(diagnostic, "an asset must keep at least one graph");
+
+		const GraphSymbol symbol{GraphSymbolKind::Graph, Current().logic.id, id};
+		const auto local_refs = FindGraphReferences(Current().logic, symbol, 1);
+		if (!local_refs.empty())
+			return Fail(diagnostic, "cannot delete graph #" + std::to_string(id) +
+				"; it is referenced by graph #" + std::to_string(local_refs.front().location.function.graph));
+		for (const auto* asset : project_assets)
+		{
+			if (asset == nullptr)
+				return Fail(diagnostic, "project graph reference scan is incomplete");
+			if (asset->id == Current().logic.id)
+				continue;
+			const auto refs = FindGraphReferences(*asset, symbol, 1);
+			if (!refs.empty())
+				return Fail(diagnostic, "cannot delete graph #" + std::to_string(id) +
+					"; it is referenced by asset #" + std::to_string(asset->id) + " graph #" +
+					std::to_string(refs.front().location.function.graph));
+		}
+
+		auto revision = Current();
+		revision.logic.graphs.erase(id);
+		revision.layout.nodes.erase(id);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	bool GraphDocument::RenameGraphs(const std::map<Id, std::string>& names, Diagnostic& diagnostic)
 	{
 		const auto& graphs = Current().logic.graphs;

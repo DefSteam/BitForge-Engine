@@ -207,7 +207,7 @@ namespace bitforge::editor
 
 	struct GraphWorkspace::State
 	{
-		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, AddNode, DeleteNode,
+		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, DeleteGraph, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, InspectObject, GoToChange, CloseDiff,
@@ -490,7 +490,8 @@ namespace bitforge::editor
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
 			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
-				10,99,rail-20,29,true);
+				10,99,160,29,true);
+			Button("Delete",Action::DeleteGraph,174,99,70,true);
 			Button("Add event",Action::AddGraph,10,134,112,true);
 			Button("Add function",Action::AddFunction,128,134,116,true);
 			Place(ui.create_button(controls,"Parameters and calls",[this] { action = Action::ToggleFunctions; }),
@@ -3502,6 +3503,42 @@ namespace bitforge::editor
 							Status("Macro created. Select a boundary and open Parameters and calls to add ports.");
 					}
 					RefreshGraphs();
+				}
+				break;
+			case Action::DeleteGraph:
+				if (!document)
+					break;
+				if (project_file.empty())
+				{
+					Status("Open this graph through a project before deleting it, so references can be checked.");
+					break;
+				}
+				if (play_scene)
+				{
+					Status("Stop play before deleting a graph.");
+					break;
+				}
+				{
+					GraphAssetRegistry refreshed;
+					if (!ReadProjectFile(project_file, refreshed))
+						break;
+					project_assets = std::move(refreshed);
+					std::vector<const Source*> references;
+					const auto asset_id = document->Current().logic.id;
+					for (const auto& [id, asset] : project_assets.Assets())
+						if (id != asset_id)
+							references.push_back(&asset.source);
+					if (!document->RemoveGraph(graph, references, diag))
+						Status(diag.message);
+					else
+					{
+						graph = document->Current().logic.graphs.begin()->first;
+						canvas.Reset();
+						SetSelection({});
+						RefreshGraphs();
+						RefreshMembers();
+						Status("Unreferenced graph deleted. Save to persist the change.");
+					}
 				}
 				break;
 			case Action::AddNode: AddNode(); break;
