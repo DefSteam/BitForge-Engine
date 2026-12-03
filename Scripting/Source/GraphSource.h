@@ -121,6 +121,10 @@ namespace bitforge::scripting
 	{
 		std::size_t line = 0;
 		std::string message;
+		Id asset = 0;
+		Id graph = 0;
+		Id node = 0;
+		Id pin = 0;
 	};
 
 	// The caller supplies a writable diagnostic. On failure the output model

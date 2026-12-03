@@ -34,6 +34,50 @@ using namespace bitforge::scripting;
 
 namespace
 {
+	bool json_diagnostics = false;
+
+	void WriteJsonString(std::ostream& output, std::string_view value)
+	{
+		static constexpr char hex[] = "0123456789abcdef";
+		output << '"';
+		for (const unsigned char character : value)
+		{
+			switch (character)
+			{
+			case '"': output << "\\\""; break;
+			case '\\': output << "\\\\"; break;
+			case '\b': output << "\\b"; break;
+			case '\f': output << "\\f"; break;
+			case '\n': output << "\\n"; break;
+			case '\r': output << "\\r"; break;
+			case '\t': output << "\\t"; break;
+			default:
+				if (character < 0x20)
+					output << "\\u00" << hex[character >> 4] << hex[character & 0x0f];
+				else
+					output << static_cast<char>(character);
+				break;
+			}
+		}
+		output << '"';
+	}
+
+	std::string PathUtf8(const std::filesystem::path& path)
+	{
+		const auto value = path.u8string();
+		return {reinterpret_cast<const char*>(value.data()), value.size()};
+	}
+
+	Diagnostic LocatedDiagnostic(std::string message, SourceLocation location)
+	{
+		Diagnostic diagnostic{0, std::move(message)};
+		diagnostic.asset = location.function.asset;
+		diagnostic.graph = location.function.graph;
+		diagnostic.node = location.node;
+		diagnostic.pin = location.pin;
+		return diagnostic;
+	}
+
 	std::filesystem::path PathFromUtf8(std::string_view text)
 	{
 		std::u8string encoded;
@@ -45,6 +89,23 @@ namespace
 
 	int Report(const std::filesystem::path& path, Diagnostic diagnostic)
 	{
+		if (json_diagnostics)
+		{
+			std::cout << "{\"severity\":\"error\",\"message\":";
+			WriteJsonString(std::cout, diagnostic.message);
+			if (!path.empty())
+			{
+				std::cout << ",\"path\":";
+				WriteJsonString(std::cout, PathUtf8(path));
+			}
+			if (diagnostic.line)
+				std::cout << ",\"line\":" << diagnostic.line;
+			if (diagnostic.asset || diagnostic.graph || diagnostic.node || diagnostic.pin)
+				std::cout << ",\"asset_id\":" << diagnostic.asset << ",\"graph_id\":" << diagnostic.graph
+					<< ",\"node_id\":" << diagnostic.node << ",\"pin_id\":" << diagnostic.pin;
+			std::cout << ",\"exit_code\":1}\n";
+			return 1;
+		}
 		if (!path.empty())
 			std::cerr << path.string();
 		if (diagnostic.line)
@@ -91,7 +152,7 @@ namespace
 		CompileError error;
 		if (!Compile(sources, bindings, program, error))
 		{
-			diagnostic = {0, CompileMessage(error)};
+			diagnostic = LocatedDiagnostic(CompileMessage(error), error.location);
 			return false;
 		}
 		if (program.functions.empty())
@@ -628,7 +689,8 @@ namespace
 		CompileError verification_error;
 		auto verified = VerifiedBytecode::Verify(Encode(program), bindings, verification_error);
 		if (!verified)
-			return Report(path, {0, "bytecode verification failed: " + CompileMessage(verification_error)});
+			return Report(path, LocatedDiagnostic("bytecode verification failed: " + CompileMessage(verification_error),
+				verification_error.location));
 		ActorBinding native_host{objects, actor, registry};
 		native_host.objects = MakeObjectAccess(objects);
 		native_host.strings = access;
@@ -640,8 +702,8 @@ namespace
 		host.strong_objects = strong_access;
 		const auto result = Execute(*verified, entry, arguments, host);
 		if (result.fault != Fault::None)
-			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
-				" fault at node " + std::to_string(result.location.node)});
+			return Report(path, LocatedDiagnostic("test execution failed with " + std::string(FaultName(result.fault)) +
+				" fault at node " + std::to_string(result.location.node), result.location));
 		if (signature.result == ValueType::String)
 		{
 			std::string_view actual;
@@ -768,7 +830,13 @@ namespace
 
 	void Usage()
 	{
-		std::cerr << "Usage: bitforge create <new-directory> [name]\n"
+		if (json_diagnostics)
+		{
+			std::cout << "{\"severity\":\"error\",\"message\":\"invalid command arguments\",\"exit_code\":2}\n";
+			return;
+		}
+		std::cerr << "Usage: bitforge [--json] <command> [arguments...]\n"
+			"       bitforge create <new-directory> [name]\n"
 			"       bitforge move-asset <project.bfproj> <asset-id> <new-project-relative-path>\n"
 			"       bitforge validate <asset.bf> [layout.bflayout]\n"
 			"       bitforge validate <project.bfproj>\n"
@@ -782,7 +850,8 @@ namespace
 			"       bitforge diff <base.bf> <edited.bf>\n"
 			"       bitforge merge <base.bf> <ours.bf> <theirs.bf> [--favor ours|theirs]\n"
 			"       bitforge search <asset.bf|project.bfproj> <text>\n"
-			"       bitforge references <asset.bf|project.bfproj> <asset-id> <graph|member> <id>\n";
+			"       bitforge references <asset.bf|project.bfproj> <asset-id> <graph|member> <id>\n"
+			"       bitforge --json <command> [arguments...]  (emit structured error diagnostics)\n";
 	}
 }
 
@@ -790,6 +859,12 @@ int main(int argc, char** argv)
 {
 	try
 	{
+		if (argc > 1 && std::string_view(argv[1]) == "--json")
+		{
+			json_diagnostics = true;
+			++argv;
+			--argc;
+		}
 		const std::string_view command = argc > 1 ? argv[1] : "";
 		if (command == "create")
 		{

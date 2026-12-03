@@ -23,7 +23,10 @@ Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 
 Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 300 member 350
 Build/Scripting/bitforge create /tmp/NewBitForgeProject "My Game"
 Build/Scripting/bitforge move-asset Project.bfproj 777001 Content/Models/renamed.mesh
+Build/Scripting/bitforge --json validate Samples/BitForgeScripting/NativeDemo.bfproj
 ```
+
+Prefix any CLI command with `--json` to emit structured failure diagnostics on standard output, including path, stable graph/node/pin IDs when available, and the returned exit code. Success output and default text diagnostics are unchanged.
 
 `search` matches asset, graph, member and pin names and node operations. ASCII letters match without case. `references` finds local and cross-asset calls to a graph and accesses to a class member. Both accept a single `.bf` or a `.bfproj`, read saved source without compiling it, and exit successfully with no output when nothing matches. Output is tab-separated with one hit per line. Columns are kind, asset ID, graph ID, node ID, pin ID, member ID, label, and source path. Unused IDs are zero. In labels and paths, backslash, tab, carriage return, and newline use the escapes `\\`, `\t`, `\r`, and `\n`.
 

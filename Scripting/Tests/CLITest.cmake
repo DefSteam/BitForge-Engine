@@ -1,6 +1,7 @@
 if(NOT DEFINED CLI OR NOT DEFINED WORK_DIR OR NOT DEFINED SAMPLE_DIR)
     message(FATAL_ERROR "CLI, WORK_DIR and SAMPLE_DIR are required")
 endif()
+cmake_policy(SET CMP0054 NEW)
 
 file(REMOVE_RECURSE "${WORK_DIR}")
 set(created "${WORK_DIR}/Created")
@@ -12,6 +13,44 @@ endif()
 
 set(project "${created}/Project.bfproj")
 set(source "${created}/Source/Main.bf")
+
+file(READ "${source}" invalid_source)
+string(REPLACE "\"42\"" "\"not-a-number\"" invalid_source "${invalid_source}")
+set(invalid_source_path "${WORK_DIR}/Invalid source.bf")
+file(WRITE "${invalid_source_path}" "${invalid_source}")
+execute_process(COMMAND "${CLI}" --json validate "${invalid_source_path}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 1 OR NOT error STREQUAL "")
+    message(FATAL_ERROR "JSON validation diagnostic returned the wrong streams or exit code: ${output}${error}")
+endif()
+string(JSON severity ERROR_VARIABLE json_error GET "${output}" severity)
+if(NOT "${json_error}" STREQUAL "NOTFOUND" OR NOT "${severity}" STREQUAL "error")
+    message(FATAL_ERROR "validation diagnostic is not valid JSON: ${output} (${json_error})")
+endif()
+string(JSON diagnostic_path ERROR_VARIABLE json_error GET "${output}" path)
+string(JSON asset_id ERROR_VARIABLE json_error GET "${output}" asset_id)
+string(JSON graph_id ERROR_VARIABLE json_error GET "${output}" graph_id)
+string(JSON node_id ERROR_VARIABLE json_error GET "${output}" node_id)
+string(JSON pin_id ERROR_VARIABLE json_error GET "${output}" pin_id)
+string(JSON exit_code ERROR_VARIABLE json_error GET "${output}" exit_code)
+if(NOT "${diagnostic_path}" STREQUAL "${invalid_source_path}" OR "${asset_id}" STREQUAL "0" OR
+    "${graph_id}" STREQUAL "0" OR "${node_id}" STREQUAL "0" OR "${pin_id}" STREQUAL "0" OR
+    NOT "${exit_code}" STREQUAL "1")
+    message(FATAL_ERROR "JSON diagnostic lost its source or graph location: ${output}")
+endif()
+
+execute_process(COMMAND "${CLI}" --json unknown-command
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 2 OR NOT error STREQUAL "")
+    message(FATAL_ERROR "JSON usage error returned the wrong streams or exit code: ${output}${error}")
+endif()
+string(JSON exit_code ERROR_VARIABLE json_error GET "${output}" exit_code)
+string(JSON severity ERROR_VARIABLE json_error GET "${output}" severity)
+if(NOT "${json_error}" STREQUAL "NOTFOUND" OR NOT "${exit_code}" STREQUAL "2" OR
+    NOT "${severity}" STREQUAL "error")
+    message(FATAL_ERROR "usage diagnostic is not valid JSON with exit code 2: ${output} (${json_error})")
+endif()
+
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 4900 4901 18446744073709551615
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 4900/4901 returned 18446744073709551615")
