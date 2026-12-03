@@ -192,7 +192,7 @@ bitforge_enable_exceptions(BitForgeScriptTasks)
 
 if(WICKED_TESTS)
     add_executable(BitForgeScriptCompilerVMTest Tests/CompilerVMTest.cpp)
-    target_link_libraries(BitForgeScriptCompilerVMTest PRIVATE BitForgeScriptVM BitForgeScriptValues WickedEngine)
+    target_link_libraries(BitForgeScriptCompilerVMTest PRIVATE BitForgeScriptVM BitForgeScriptCppBackend BitForgeScriptValues WickedEngine)
     bitforge_enable_exceptions(BitForgeScriptCompilerVMTest)
     add_test(NAME BitForgeScriptCompilerVMTest COMMAND BitForgeScriptCompilerVMTest
         "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")

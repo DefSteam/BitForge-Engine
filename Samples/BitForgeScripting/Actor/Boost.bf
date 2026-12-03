@@ -270,3 +270,30 @@ graph 560 function "Write enabled"
   edge 563 566
   edge 567 569
 endgraph
+graph 580 function "Try boost speed"
+  node 581 "entry"
+    pin 582 exec-out "then" "" ""
+    endpin
+  endnode
+  node 583 "try_native"
+    meta "member" "1159628644098354033"
+    meta "type" "15242933076416261847"
+    pin 584 exec-in "in" "" ""
+    endpin
+    pin 585 exec-out "success" "" ""
+    endpin
+    pin 586 exec-out "failure" "" ""
+    endpin
+  endnode
+  node 587 "return"
+    pin 588 exec-in "in" "" ""
+    endpin
+  endnode
+  node 589 "return"
+    pin 590 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 582 584
+  edge 585 588
+  edge 586 590
+endgraph

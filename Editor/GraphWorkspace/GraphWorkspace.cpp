@@ -76,7 +76,7 @@ namespace bitforge::editor
 		constexpr std::size_t search_limit = 100;
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
-			"multiply", "divide", "equal", "less", "native", "property_get", "property_set", "member_get", "member_set",
+			"multiply", "divide", "equal", "less", "native", "try_native", "property_get", "property_set", "member_get", "member_set",
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
 			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right",
 			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
@@ -2494,7 +2494,7 @@ namespace bitforge::editor
 						(type == "object" || type == "strong_object") ? "null" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
-			else if (op == "native" || op == "property_get" || op == "property_set")
+			else if (op == "native" || op == "try_native" || op == "property_get" || op == "property_set")
 			{
 				const auto native_choice = ui.selected_index(native_member_list);
 				if (!native_choice || native_choice.value() >= native_member_options.size())
@@ -2504,9 +2504,9 @@ namespace bitforge::editor
 				}
 				const auto& option = native_member_options[native_choice.value()];
 				const bool function_option = option.kind == NativeMemberOption::Kind::Function;
-				if ((op == "native") != function_option)
+				if ((op == "native" || op == "try_native") != function_option)
 				{
-					Status(op == "native" ? "Choose a registered function for a native call." :
+					Status((op == "native" || op == "try_native") ? "Choose a registered function for a native call." :
 						"Choose a registered property for property access.");
 					return;
 				}
@@ -2520,7 +2520,7 @@ namespace bitforge::editor
 						});
 					});
 				};
-				if (op == "native")
+				if (op == "native" || op == "try_native")
 				{
 					const auto* function = registry.FindFunction(option.type, option.member);
 					if (!function)
@@ -2593,7 +2593,14 @@ namespace bitforge::editor
 						add(DataIn, "arg0", pin_type.c_str(), default_value.c_str());
 					}
 				}
-				exec();
+				if (op == "try_native")
+				{
+					add(ExecIn, "in");
+					add(ExecOut, "success");
+					add(ExecOut, "failure");
+				}
+				else
+					exec();
 				node.metadata["type"] = std::to_string(option.type);
 				node.metadata["member"] = std::to_string(option.member);
 			}

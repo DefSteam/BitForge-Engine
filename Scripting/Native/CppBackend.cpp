@@ -598,6 +598,64 @@ namespace bitforge::scripting
 					output << ";\n    goto b" << end.first << ";\n  }\n";
 					break;
 				}
+				case Terminator::Kind::TryNative:
+				{
+					for (Slot argument : end.arguments)
+					{
+						const auto type = fn.registers[argument];
+						if (IsEnumType(type))
+							output << "  if (!IsCase_" << EnumTypeId(type) << "(static_cast<std::uint64_t>(r" << argument << "))) goto b"
+								<< end.second << ";\n";
+						else if (IsStructType(type))
+						{
+							output << "  if (!IsStruct(host.structs,host.strings,host.objects,host.strong_objects,";
+							WriteType(output, type);
+							output << ",r" << argument << ")) goto b" << end.second << ";\n";
+						}
+						else
+						{
+							output << "  if (!ValidValue(static_cast<ValueType>(" << static_cast<unsigned>(type) << "),";
+							WritePacked(output, type, "r" + std::to_string(argument));
+							output << ",host.strings,host.objects,host.strong_objects)) goto b" << end.second << ";\n";
+						}
+					}
+					output << "  { Scalar value = 0; const std::array<Scalar," << end.arguments.size() << "> args{";
+					for (Slot argument : end.arguments)
+					{
+						WritePacked(output, fn.registers[argument], "r" + std::to_string(argument));
+						output << ',';
+					}
+					output << "}; bool success = ";
+					if (patch)
+						output << "host.native(host.context,{" << end.binding.type << "ULL," << end.binding.member
+							<< "ULL},args.data(),args.size(),&value)";
+					else
+						output << "host.call && host.call(host.context,{" << end.binding.type << "ULL,"
+							<< end.binding.member << "ULL},args,value)";
+					output << "; if (!success) goto b" << end.second << ";\n";
+					if (end.destination_local != NoSlot)
+					{
+						const auto type = fn.locals[end.destination_local].type;
+						if (IsEnumType(type))
+							output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(value))) goto b" << end.second << ";\n";
+						else if (IsStructType(type))
+						{
+							output << "    if (!IsStruct(host.structs,host.strings,host.objects,host.strong_objects,";
+							WriteType(output, type);
+							output << ",value)) goto b" << end.second << ";\n";
+						}
+						else
+						{
+							output << "    if (!ValidValue(static_cast<ValueType>(" << static_cast<unsigned>(type)
+								<< "),value,host.strings,host.objects,host.strong_objects)) goto b" << end.second << ";\n";
+						}
+						output << "    l" << end.destination_local << " = ";
+						WriteFromScalar(output, type, "value");
+						output << ";\n";
+					}
+					output << "    goto b" << end.first << "; }\n";
+					break;
+				}
 				case Terminator::Kind::Return:
 					if (end.value != NoSlot && IsObjectType(fn.registers[end.value]))
 					{

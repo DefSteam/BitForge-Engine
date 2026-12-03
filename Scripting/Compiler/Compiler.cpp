@@ -343,7 +343,7 @@ namespace bitforge::scripting
 		{
 			enum class Kind
 			{
-				Entry, Local, Store, Binary, Branch, Return, Call, Native, Convert, TryConvert,
+				Entry, Local, Store, Binary, Branch, Return, Call, Native, TryNative, Convert, TryConvert,
 				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField,
 				Reroute, ExecReroute
 			} kind;
@@ -822,10 +822,10 @@ namespace bitforge::scripting
 					if (!incoming() || !arguments(target->second.signature, target->second.parameter_defaults) || !next("then"))
 						return false;
 				}
-				else if (op == "native" || op == "property_get" || op == "property_set" ||
+				else if (op == "native" || op == "try_native" || op == "property_get" || op == "property_set" ||
 					op == "member_get" || op == "member_set")
 				{
-					info.kind = Kind::Native;
+					info.kind = op == "try_native" ? Kind::TryNative : Kind::Native;
 					if (op == "member_get" || op == "member_set")
 					{
 						const Id member_id = ReadNodeReference(node, "member");
@@ -855,7 +855,14 @@ namespace bitforge::scripting
 					const auto target = bindings.find(info.binding);
 					if (target == bindings.end())
 						return Fail("unregistered native or property binding", id);
-					if (!incoming() || !arguments(target->second) || !next("then"))
+					if (!incoming() || !arguments(target->second))
+						return false;
+					if (op == "try_native")
+					{
+						if (!next("success") || !next("failure"))
+							return false;
+					}
+					else if (!next("then"))
 						return false;
 				}
 				else if (op == "try_convert")
@@ -1271,6 +1278,15 @@ namespace bitforge::scripting
 					block.end.second = successor(1);
 					block.end.source = Location(id, node.inputs.front().id);
 				}
+				else if (node.kind == Kind::TryNative)
+				{
+					block.end.kind = Terminator::Kind::TryNative;
+					block.end.destination_local = node.local;
+					block.end.binding = node.binding;
+					block.end.arguments = std::move(values);
+					block.end.first = successor(0);
+					block.end.second = successor(1);
+				}
 				else
 				{
 					block.end.kind = Terminator::Kind::Jump;
@@ -1681,6 +1697,14 @@ namespace bitforge::scripting
 				case Terminator::Kind::TryConvert:
 					output << "try_convert %" << end.value << " -> local " << end.destination_local <<
 						" success " << end.first << " failure " << end.second;
+					break;
+				case Terminator::Kind::TryNative:
+					output << "try_native " << end.binding.type << '/' << end.binding.member;
+					for (const auto argument : end.arguments)
+						output << " %" << argument;
+					if (end.destination_local != NoSlot)
+						output << " -> local " << end.destination_local;
+					output << " success " << end.first << " failure " << end.second;
 					break;
 				case Terminator::Kind::Return:
 					output << "return";

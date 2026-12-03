@@ -47,6 +47,8 @@ The CLI test runner reads each argument type from the selected function signatur
 
 `ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
+`Actor/Boost.bf` graph 580 demonstrates `try_native` with the registered `BoostSpeed` binding. The DebugSession compiler/VM test supplies successful and rejected native callbacks and checks that bytecode and generated C++ take the same execution branch.
+
 `ControlFlow/Predicates.bf` demonstrates Boolean logic and numeric comparisons. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3700 3921 true true 2` to evaluate a Boolean AND and a numeric comparison. The CLI accepts `true`, `false`, `1`, and `0` for Boolean arguments and expected results, and prints Boolean results as `1` or `0`. The same graph with arguments `false 0` reports a division fault from the right input.
 
 `ControlFlow/Strings.bf` forwards a quoted UTF-8 default through a function call and a local. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4400 4401 'Café' 'Café'` for a string argument and return. The native demo checks the same string storage path using a default containing quotes and a backslash.

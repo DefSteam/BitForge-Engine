@@ -1,4 +1,5 @@
 #include "Bytecode.h"
+#include "CppBackend.h"
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
@@ -1579,6 +1580,97 @@ namespace
 		Require(!Compile(inputs, {}, ir, error) && error.location.pin == 3312, "compiler requires a wired failure output");
 	}
 
+	void CheckRecoverableNativeCall(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Recover.bf");
+		auto& call = source.graphs.at(3301).nodes.at(3308);
+		call.operation = "try_native";
+		call.metadata["type"] = "9001";
+		call.metadata["member"] = "9002";
+		call.metadata["result"] = "3305";
+		call.pins.at(3310).name = "arg0";
+		const Source* inputs[]{&source};
+		BindingSignatures bindings{{BindingId{9001, 9002}, Signature{{ValueType::F64}, ValueType::I32}}};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, bindings, ir, error), error.message);
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("try_native 9001/9002 %0 -> local 0 success 2 failure 3") != std::string_view::npos,
+			"IR records native binding, result local and both control-flow targets");
+		const auto encoded = Encode(ir);
+		auto verified = VerifiedBytecode::Verify(encoded, bindings, error);
+		Require(verified.has_value(), error.message);
+		struct NativeState { std::size_t calls = 0; } state;
+		NativeHost host{&state, [](void* context, BindingId binding, std::span<const Scalar> arguments,
+			Scalar& result) noexcept {
+			auto& state = *static_cast<NativeState*>(context);
+			++state.calls;
+			if (binding != BindingId{9001, 9002} || arguments.size() != 1 || DecodeF64(arguments[0]) < 0)
+				return false;
+			result = 42;
+			return true;
+		}};
+		const auto success = Execute(*verified, {3300, 3301}, std::array{EncodeF64(2.0)}, host);
+		const auto failure = Execute(*verified, {3300, 3301}, std::array{EncodeF64(-1.0)}, host);
+		Require(success.fault == Fault::None && success.value == 42 && success.location.node == 3313 &&
+			failure.fault == Fault::None && failure.value == -17 && failure.location.node == 3316 &&
+			state.calls == 2, "VM routes a failed native binding to recovery and commits results only on success");
+
+		std::ostringstream generated;
+		WriteCpp(generated, ir, false);
+		const auto binding_call = generated.view().find("host.call && host.call(host.context,{9001ULL,9002ULL},args,value)");
+		const auto failure_branch = generated.view().find("if (!success) goto b", binding_call);
+		const auto result_commit = generated.view().find("l0 = ", failure_branch);
+		Require(binding_call != std::string_view::npos && failure_branch != std::string_view::npos &&
+			result_commit != std::string_view::npos,
+			"native C++ emission branches on binding failure before committing the result local");
+
+		auto invalid = encoded;
+		for (auto& op : invalid.at({3300, 3301}).code)
+			if (op.opcode == Opcode::TryNative)
+				op.z = NoSlot;
+		Require(!VerifiedBytecode::Verify(std::move(invalid), bindings, error),
+			"bytecode verifier rejects a missing recoverable-call failure target");
+		auto missing_failure = source;
+		std::erase(missing_failure.graphs.at(3301).edges, Edge{3312, 3317});
+		const Source* malformed_inputs[]{&missing_failure};
+		Require(!Compile(malformed_inputs, bindings, ir, error) && error.location.pin == 3312,
+			"compiler requires a wired native-call failure output");
+	}
+
+	void CheckRecoverableNativeBackends(const std::filesystem::path& samples, const wi::gameplay::TypeRegistry& registry)
+	{
+		auto source = Load(samples / "Actor" / "Boost.bf");
+		const Source* inputs[]{&source};
+		const std::array receivers{wi::gameplay::ACTOR_COMPONENT_TYPE};
+		auto bindings = ExportActorBindings(registry, receivers);
+		Require(ExtendScriptVariableBindings(inputs, bindings), "export script-variable bindings for native recovery fixture");
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, bindings, ir, error), error.message);
+		auto verified = VerifiedBytecode::Verify(Encode(ir), bindings, error);
+		Require(verified.has_value(), error.message);
+		struct NativeState { bool succeeds = false; } state;
+		const NativeHost host{&state, [](void* context, BindingId binding, std::span<const Scalar> arguments,
+			Scalar&) noexcept {
+			const auto& state = *static_cast<const NativeState*>(context);
+			return binding == BindingId{wi::gameplay::ACTOR_COMPONENT_TYPE,
+				wi::gameplay::ACTOR_BOOST_SPEED_FUNCTION} && arguments.empty() &&
+				state.succeeds;
+		}};
+		for (const bool succeeds : {false, true})
+		{
+			state.succeeds = succeeds;
+			const auto vm = Execute(*verified, {300, 580}, {}, host);
+			const auto native = generated::graph_300_580(host);
+			const Id expected_node = succeeds ? 587 : 589;
+			Require(vm.fault == Fault::None && native.fault == Fault::None && vm.location == native.location &&
+				vm.location.node == expected_node,
+				"registered native call failure and success agree between bytecode and generated C++");
+		}
+	}
+
 	void CheckWidening(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "WideInteger" / "Widen.bf");
@@ -1875,6 +1967,7 @@ namespace
 		Require(!VerifiedBytecode::Verify(Encode(ir), {}, error), "reject unregistered binding in bytecode");
 		const auto verified = VerifiedBytecode::Verify(Encode(ir), signatures, error);
 		Require(verified.has_value(), "verify engine bytecode");
+		CheckRecoverableNativeBackends(samples, registry);
 
 		auto derived_boost = boost;
 		const auto base_type_text = std::to_string(ACTOR_COMPONENT_TYPE);
@@ -2314,6 +2407,7 @@ int main(int argc, char** argv)
 		CheckWideIntegers(samples);
 		CheckWidening(samples);
 		CheckRecoverableConversion(samples);
+		CheckRecoverableNativeCall(samples);
 		CheckIntegerBits(samples);
 		CheckRemainderAndNegation(samples);
 		CheckStrings(samples);

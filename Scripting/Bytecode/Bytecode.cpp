@@ -267,6 +267,12 @@ namespace bitforge::scripting
 						read(op.x, fn.registers[op.x]) &&
 						CanConvertNumeric(fn.registers[op.x], fn.locals[op.destination_local].type) &&
 						starts.contains(op.y) && starts.contains(op.z);
+				case Opcode::TryNative:
+				{
+					const auto target = bindings.find(op.binding);
+					return target != bindings.end() && call(target->second) &&
+						starts.contains(op.y) && starts.contains(op.z);
+				}
 				case Opcode::Return:
 					return fn.signature.result == ValueType::Void ? op.x == NoSlot : read(op.x, fn.signature.result);
 				default: return false;
@@ -505,6 +511,14 @@ namespace bitforge::scripting
 					op.y = body.blocks[block.end.first];
 					op.z = body.blocks[block.end.second];
 					op.destination_local = block.end.destination_local;
+					break;
+				case Terminator::Kind::TryNative:
+					op.opcode = Opcode::TryNative;
+					op.x = block.end.destination_local;
+					op.y = body.blocks[block.end.first];
+					op.z = body.blocks[block.end.second];
+					op.binding = block.end.binding;
+					op.arguments = block.end.arguments;
 					break;
 				case Terminator::Kind::Return:
 					op.opcode = Opcode::Return;
@@ -793,6 +807,28 @@ namespace bitforge::scripting
 						frame.fn->locals[op.destination_local].type, r[op.x],
 						frame.locals[op.destination_local]) ? op.y : op.z;
 					break;
+				case Opcode::TryNative:
+				{
+					bool valid = true;
+					for (const auto slot : op.arguments)
+						valid = valid && ValidArgument(*frame.fn, frame.fn->registers[slot], r[slot], strings, structs,
+							object_access, strong_access);
+					Scalar value = 0;
+					if (valid)
+					{
+						marshal();
+						valid = host.call && host.call(host.context, op.binding, call_arguments, value);
+					}
+					if (valid && op.x != NoSlot)
+					{
+						const auto type = frame.fn->locals[op.x].type;
+						valid = ValidArgument(*frame.fn, type, value, strings, structs, object_access, strong_access);
+						if (valid)
+							frame.locals[op.x] = value;
+					}
+					frame.ip = valid ? op.y : op.z;
+					break;
+				}
 				case Opcode::Call:
 					for (std::size_t i = 0; i < op.arguments.size(); ++i)
 					{
