@@ -229,6 +229,24 @@ namespace
 		Require(!MoveProjectAsset(move_project, 777, "../outside.txt", reference_problem, diagnostic) &&
 			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt"),
 			"project asset move rejects paths outside the project content root");
+		Id duplicate_id = 0;
+		Require(DuplicateProjectAsset(move_project, 777, "ContentAssets/New/duplicate.txt", duplicate_id,
+			reference_problem, diagnostic) && duplicate_id == 778 &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "duplicate.txt") &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt"),
+			"project asset duplication preserves the original and creates a new referenced copy");
+		{
+			std::ifstream duplicated_project(move_project, std::ios::binary);
+			Project duplicated;
+			Require(ReadProject(duplicated_project, duplicated, diagnostic) && duplicated.assets.size() == 2 &&
+				duplicated.assets[0].id == 777 && duplicated.assets[0].path == "ContentAssets/New/renamed.txt" &&
+				duplicated.assets[1].id == 778 && duplicated.assets[1].path == "ContentAssets/New/duplicate.txt",
+				"project asset duplication appends a distinct stable ID without changing the original reference");
+		}
+		Require(!DuplicateProjectAsset(move_project, 777, "../outside.txt", duplicate_id,
+			reference_problem, diagnostic) && duplicate_id == 0 &&
+			!std::filesystem::exists(move_root / "outside.txt"),
+			"project asset duplication rejects paths outside the content root");
 		std::filesystem::remove_all(move_root);
 
 		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"

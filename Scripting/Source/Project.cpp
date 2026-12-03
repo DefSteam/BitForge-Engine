@@ -6,6 +6,7 @@
 #include <ostream>
 #include <set>
 #include <chrono>
+#include <limits>
 
 namespace bitforge::scripting
 {
@@ -275,6 +276,153 @@ namespace bitforge::scripting
 			return fail(project, "could not publish project update: " + update_error);
 		}
 		std::filesystem::remove(backup, error);
+		problem_file.clear();
+		diagnostic = {};
+		return true;
+	}
+
+	bool DuplicateProjectAsset(const std::filesystem::path& project_file, Id asset_id,
+		const std::filesystem::path& destination, Id& duplicate_id,
+		std::filesystem::path& problem_file, Diagnostic& diagnostic)
+	{
+		duplicate_id = 0;
+		problem_file = project_file;
+		diagnostic = {};
+		const auto fail = [&](const std::filesystem::path& path, std::string message)
+		{
+			problem_file = path;
+			diagnostic = {0, std::move(message)};
+			return false;
+		};
+		if (asset_id == 0 || destination.empty() || destination.is_absolute() || destination.has_root_name() ||
+			std::ranges::any_of(destination, [](const auto& part) { return part == ".."; }))
+			return fail(destination, "asset destination must be a project-relative path without '..'");
+
+		std::error_code error;
+		const auto project = std::filesystem::canonical(project_file, error);
+		if (error)
+			return fail(project_file, "could not resolve project file: " + error.message());
+		std::ifstream input(project, std::ios::binary);
+		Project configuration;
+		if (!input || !ReadProject(input, configuration, diagnostic))
+		{
+			problem_file = project;
+			return false;
+		}
+		const auto reference = std::ranges::find(configuration.assets, asset_id, &ProjectAssetReference::id);
+		if (reference == configuration.assets.end())
+			return fail(project, "project does not reference asset ID " + std::to_string(asset_id));
+		const auto source_requested = project.parent_path() / reference->path;
+		const auto source = std::filesystem::canonical(source_requested, error);
+		if (error || !std::filesystem::is_regular_file(source, error) || error)
+			return fail(source_requested, "referenced asset is not a regular file");
+		const auto destination_requested = project.parent_path() / destination;
+		const auto destination_parent = std::filesystem::canonical(destination_requested.parent_path(), error);
+		if (error || !std::filesystem::is_directory(destination_parent, error) || error)
+			return fail(destination_requested.parent_path(), "asset destination parent must already exist");
+		const auto destination_file = destination_parent / destination_requested.filename();
+		if (destination_file.extension() != source.extension())
+			return fail(destination_file, "duplicated asset must keep its original file extension");
+		if (std::filesystem::exists(destination_file, error) || error)
+			return fail(destination_file, "asset destination already exists or cannot be checked");
+
+		std::vector<std::filesystem::path> content_roots;
+		for (const auto& relative_root : configuration.content_roots)
+		{
+			const auto root = std::filesystem::canonical(project.parent_path() / relative_root, error);
+			if (error || !std::filesystem::is_directory(root, error) || error)
+				return fail(project.parent_path() / relative_root, "could not resolve configured content root");
+			content_roots.push_back(root);
+		}
+		const auto content_root = std::ranges::find_if(content_roots,
+			[&](const auto& root) { return IsWithin(source, root) && IsWithin(destination_file, root); });
+		if (content_root == content_roots.end())
+			return fail(destination_file, "duplicated asset must remain inside the same configured content root");
+
+		Id highest = 0;
+		for (const auto& item : configuration.assets)
+			highest = std::max(highest, item.id);
+		for (const auto& relative_root : configuration.source_roots)
+		{
+			const auto root = std::filesystem::canonical(project.parent_path() / relative_root, error);
+			if (error || !std::filesystem::is_directory(root, error) || error)
+				return fail(project.parent_path() / relative_root, "could not resolve configured source root");
+			std::filesystem::recursive_directory_iterator it(root,
+				std::filesystem::directory_options::skip_permission_denied, error);
+			const std::filesystem::recursive_directory_iterator end;
+			for (; !error && it != end; it.increment(error))
+			{
+				if (!it->is_regular_file(error) || error || it->path().extension() != ".bf")
+					continue;
+				const auto file = std::filesystem::canonical(it->path(), error);
+				if (error || !IsWithin(file, root))
+					return fail(it->path(), "source graph resolves outside its configured source root");
+				std::ifstream source_input(file, std::ios::binary);
+				Source source_asset;
+				Diagnostic source_diagnostic;
+				if (!source_input || !ReadSource(source_input, source_asset, source_diagnostic))
+					return fail(file, source_diagnostic.message.empty() ? "could not read graph source ID" : source_diagnostic.message);
+				highest = std::max(highest, source_asset.id);
+			}
+			if (error)
+				return fail(root, "could not enumerate source root: " + error.message());
+		}
+		if (highest == std::numeric_limits<Id>::max())
+			return fail(project, "no stable asset IDs remain for a duplicate");
+		const Id new_id = highest + 1;
+
+		const auto temp = project.string() + ".bitforge-tmp-" +
+			std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+		const auto backup = project.string() + ".bitforge-backup";
+		if (std::filesystem::exists(temp, error) || error || std::filesystem::exists(backup, error) || error)
+			return fail(project, "temporary project update path is unavailable");
+		std::filesystem::copy_file(source, destination_file, std::filesystem::copy_options::none, error);
+		if (error)
+			return fail(destination_file, "could not duplicate asset: " + error.message());
+		const auto remove_duplicate = [&]() { std::error_code ignored; std::filesystem::remove(destination_file, ignored); };
+		configuration.assets.push_back({new_id, std::filesystem::relative(destination_file, project.parent_path(), error)});
+		if (error)
+		{
+			remove_duplicate();
+			return fail(destination_file, "could not record duplicate asset path: " + error.message());
+		}
+		{
+			std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+			if (!output)
+			{
+				remove_duplicate();
+				return fail(project, "could not create temporary project update");
+			}
+			WriteProject(output, configuration);
+			output.flush();
+			if (!output)
+			{
+				output.close();
+				std::filesystem::remove(temp, error);
+				remove_duplicate();
+				return fail(project, "could not write temporary project update");
+			}
+		}
+		std::filesystem::rename(project, backup, error);
+		if (error)
+		{
+			const auto update_error = error.message();
+			std::filesystem::remove(temp, error);
+			remove_duplicate();
+			return fail(project, "could not stage project update: " + update_error);
+		}
+		std::filesystem::rename(temp, project, error);
+		if (error)
+		{
+			const auto update_error = error.message();
+			std::error_code ignored;
+			std::filesystem::rename(backup, project, ignored);
+			std::filesystem::remove(temp, ignored);
+			remove_duplicate();
+			return fail(project, "could not publish project update: " + update_error);
+		}
+		std::filesystem::remove(backup, error);
+		duplicate_id = new_id;
 		problem_file.clear();
 		diagnostic = {};
 		return true;

@@ -54,4 +54,7 @@ namespace bitforge::scripting
 	// preserving the stable ID. Destinations must remain under a configured content root.
 	bool MoveProjectAsset(const std::filesystem::path& project_file, Id asset_id,
 		const std::filesystem::path& destination, std::filesystem::path& problem_file, Diagnostic& diagnostic);
+	bool DuplicateProjectAsset(const std::filesystem::path& project_file, Id asset_id,
+		const std::filesystem::path& destination, Id& duplicate_id,
+		std::filesystem::path& problem_file, Diagnostic& diagnostic);
 }

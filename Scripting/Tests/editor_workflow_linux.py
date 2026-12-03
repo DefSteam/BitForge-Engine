@@ -1432,19 +1432,19 @@ with log.open("w") as output:
             click(450,674) # Enter a new project folder name.
             type_text("CreatedDuringSmoke")
             capture("project-content-folder-name.png")
-            click(585,674) # Create the folder in the active content root.
+            click(540,674) # Create the folder in the active content root.
             time.sleep(.25)
             capture("project-content-created-folder.png")
             assert (work / "ProjectContent" / "CreatedDuringSmoke").is_dir(), \
                 "content browser did not create the requested project folder"
-            click(850,674) # Arm stable-ID-preserving project file rename.
+            click(765,674) # Arm stable-ID-preserving project file rename.
             click(510,360) # Select Answer.bf as the rename target.
             capture("project-content-rename-target.png")
-            click(700,674)
+            click(650,674)
             keyboard("a", control=True)
             type_text("RenamedAnswer.bf")
             capture("project-content-rename-name.png")
-            click(850,674)
+            click(765,674)
             time.sleep(.5)
             assert not (work / "ProjectContent" / "Answer.bf").exists() and \
                 (work / "ProjectContent" / "RenamedAnswer.bf").is_file(), \
@@ -1456,18 +1456,38 @@ with log.open("w") as output:
             type_text("Referenced.jpg")
             keyboard("Return")
             time.sleep(.25)
-            click(850,674) # Arm rename for the stable-ID referenced content asset.
+            click(765,674) # Arm rename for the stable-ID referenced content asset.
             click(510,200) # Select the filtered Referenced.jpg item.
-            click(700,674)
+            click(650,674)
             keyboard("a", control=True)
             type_text("RenamedReferenced.jpg")
-            click(850,674)
+            click(765,674)
             time.sleep(.5)
             assert not (work / "ProjectContent" / "Referenced.jpg").exists() and \
                 (work / "ProjectContent" / "RenamedReferenced.jpg").is_file(), \
                 "content browser did not rename the referenced project asset"
             assert 'asset 777001 "ProjectContent/RenamedReferenced.jpg"' in entry.read_text(), \
                 "renaming a referenced asset changed or lost its stable project ID"
+            click(700,108)
+            keyboard("a", control=True)
+            type_text("RenamedReferenced.jpg")
+            keyboard("Return")
+            time.sleep(.25)
+            click(850,674) # Arm duplication for the referenced content asset.
+            click(510,200) # Select the filtered image asset.
+            click(850,674)
+            time.sleep(.5)
+            duplicates = list((work / "ProjectContent").glob("RenamedReferenced Copy*.jpg"))
+            assert len(duplicates) == 1 and \
+                (work / "ProjectContent" / "RenamedReferenced.jpg").is_file(), \
+                "content browser did not duplicate the referenced asset"
+            project_records = entry.read_text()
+            duplicate_reference = next((line for line in project_records.splitlines()
+                if line.endswith('"ProjectContent/' + duplicates[0].name + '"')), "")
+            duplicate_id = int(re.match(r"asset (\d+)", duplicate_reference).group(1)) if duplicate_reference else 0
+            assert 'asset 777001 "ProjectContent/RenamedReferenced.jpg"' in project_records and \
+                duplicate_id > 900001, \
+                "duplicating a referenced asset did not assign a new stable project ID"
             click(700,108)
             keyboard("a", control=True)
             keyboard("BackSpace")

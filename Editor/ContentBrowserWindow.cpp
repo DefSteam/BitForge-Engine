@@ -230,23 +230,28 @@ void ContentBrowserWindow::ResizeLayout()
 
 	createFolderField.Detach();
 	createFolderField.SetPos(XMFLOAT2(translation.x + separator + 10, translation.y + scale.y - 35));
-	createFolderField.SetSize(XMFLOAT2(120, 25));
+	createFolderField.SetSize(XMFLOAT2(100, 25));
 	createFolderField.AttachTo(this);
 
 	createFolderButton.Detach();
-	createFolderButton.SetPos(XMFLOAT2(translation.x + separator + 140, translation.y + scale.y - 35));
-	createFolderButton.SetSize(XMFLOAT2(110, 25));
+	createFolderButton.SetPos(XMFLOAT2(translation.x + separator + 115, translation.y + scale.y - 35));
+	createFolderButton.SetSize(XMFLOAT2(90, 25));
 	createFolderButton.AttachTo(this);
 
 	renameFileField.Detach();
-	renameFileField.SetPos(XMFLOAT2(translation.x + separator + 260, translation.y + scale.y - 35));
-	renameFileField.SetSize(XMFLOAT2(145, 25));
+	renameFileField.SetPos(XMFLOAT2(translation.x + separator + 210, translation.y + scale.y - 35));
+	renameFileField.SetSize(XMFLOAT2(130, 25));
 	renameFileField.AttachTo(this);
 
 	renameFileButton.Detach();
-	renameFileButton.SetPos(XMFLOAT2(translation.x + separator + 415, translation.y + scale.y - 35));
-	renameFileButton.SetSize(XMFLOAT2(95, 25));
+	renameFileButton.SetPos(XMFLOAT2(translation.x + separator + 345, translation.y + scale.y - 35));
+	renameFileButton.SetSize(XMFLOAT2(85, 25));
 	renameFileButton.AttachTo(this);
+
+	duplicateFileButton.Detach();
+	duplicateFileButton.SetPos(XMFLOAT2(translation.x + separator + 435, translation.y + scale.y - 35));
+	duplicateFileButton.SetSize(XMFLOAT2(85, 25));
+	duplicateFileButton.AttachTo(this);
 
 	size_t seli = 0;
 	for (auto& x : folderButtons)
@@ -424,8 +429,11 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 		RemoveWidget(&createFolderButton);
 		RemoveWidget(&renameFileField);
 		RemoveWidget(&renameFileButton);
+		RemoveWidget(&duplicateFileButton);
 		rename_file_target.clear();
 		rename_file_selecting = false;
+		duplicate_file_target.clear();
+		duplicate_file_selecting = false;
 		openFolderButton.Create(ICON_OPEN " Go to location");
 		openFolderButton.SetSize(XMFLOAT2(60, 60));
 
@@ -600,6 +608,8 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						if (rename_file_target.empty())
 						{
 							rename_file_selecting = true;
+							duplicate_file_selecting = false;
+							duplicate_file_target.clear();
 							wi::backlog::post("BitForge Content Browser: select a project file to rename");
 							return;
 						}
@@ -626,6 +636,31 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 							});
 					});
 					AddWidget(&renameFileButton, wi::gui::Window::AttachmentOptions::NONE);
+					duplicateFileButton.Create("Duplicate");
+					duplicateFileButton.SetTooltip("Duplicate a stable-ID referenced project asset.");
+					duplicateFileButton.SetLocalizationEnabled(false);
+					duplicateFileButton.OnClick([this](wi::gui::EventArgs args) {
+						if (duplicate_file_target.empty())
+						{
+							duplicate_file_selecting = true;
+							rename_file_selecting = false;
+							rename_file_target.clear();
+							wi::backlog::post("BitForge Content Browser: select a referenced project asset to duplicate");
+							return;
+						}
+						wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+							[this](uint64_t userdata) {
+								std::filesystem::path duplicate;
+								if (!editor->graphWorkspace.DuplicateProjectContentAsset(duplicate_file_target, duplicate))
+								{
+									wi::backlog::post("BitForge Content Browser: only indexed project assets can be duplicated", wi::backlog::LogLevel::Error);
+									return;
+								}
+								duplicate_file_target.clear();
+								SetSelection(SELECTION_PROJECT_CONTENT);
+							});
+					});
+					AddWidget(&duplicateFileButton, wi::gui::Window::AttachmentOptions::NONE);
 					importButton.Create("Import file");
 					importButton.SetSize(XMFLOAT2(60, 60));
 					importButton.SetTooltip("Copy a file from disk into the current project content folder");
@@ -950,6 +985,28 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
 	button.OnClick([this, fileName, is_folder](wi::gui::EventArgs args) {
+		if (duplicate_file_selecting && !is_folder)
+		{
+			std::error_code error;
+			const auto file = std::filesystem::canonical(fileName, error);
+			if (!error)
+			{
+				for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+				{
+					const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+					if (!error && IsPathWithin(file, root))
+					{
+						duplicate_file_target = file;
+						duplicate_file_selecting = false;
+						return;
+					}
+					error.clear();
+				}
+			}
+			duplicate_file_selecting = false;
+			wi::backlog::post("BitForge Content Browser: selected file is outside project content", wi::backlog::LogLevel::Error);
+			return;
+		}
 		if (rename_file_selecting && !is_folder)
 		{
 			std::error_code error;

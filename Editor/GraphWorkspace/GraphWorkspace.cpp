@@ -4285,6 +4285,72 @@ namespace bitforge::editor
 		}
 	}
 
+	bool GraphWorkspace::DuplicateProjectContentAsset(const std::filesystem::path& source,
+		std::filesystem::path& duplicate) noexcept
+	{
+		duplicate.clear();
+		try
+		{
+			if (!state || state->project_file.empty() || !state->CanReplace())
+				return false;
+			std::error_code error;
+			const auto source_file = std::filesystem::canonical(source, error);
+			if (error || !std::filesystem::is_regular_file(source_file, error) || error)
+				return false;
+			const auto asset = std::ranges::find_if(state->project_assets.ContentAssets(),
+				[&](const auto& entry) { return entry.second.file == source_file; });
+			if (asset == state->project_assets.ContentAssets().end())
+				return false;
+			const auto parent = source_file.parent_path();
+			std::filesystem::path destination;
+			for (std::uint32_t suffix = 1; suffix != 10000; ++suffix)
+			{
+				const auto stem = source_file.stem().string() + " Copy" +
+					(suffix == 1 ? std::string{} : " " + std::to_string(suffix));
+				destination = parent / (stem + source_file.extension().string());
+				if (!std::filesystem::exists(destination, error) && !error)
+					break;
+				if (error)
+					return false;
+				destination.clear();
+			}
+			if (destination.empty())
+				return false;
+			const auto relative_destination = std::filesystem::relative(destination,
+				state->project_file.parent_path(), error);
+			if (error)
+				return false;
+			Diagnostic diagnostic;
+			std::filesystem::path problem_file;
+			Id duplicate_id = 0;
+			if (!DuplicateProjectAsset(state->project_file, asset->first, relative_destination,
+				duplicate_id, problem_file, diagnostic))
+			{
+				state->Status(diagnostic.message.empty() ? "Could not duplicate project asset." : diagnostic.message);
+				return false;
+			}
+			GraphAssetRegistry refreshed;
+			if (!state->ReadProjectFile(state->project_file, refreshed))
+				return false;
+			state->project_assets = std::move(refreshed);
+			state->RefreshAssets();
+			duplicate = std::move(destination);
+			return true;
+		}
+		catch (const std::exception& e)
+		{
+			if (state)
+				state->Status(e.what());
+			return false;
+		}
+		catch (...)
+		{
+			if (state)
+				state->Status("Could not duplicate project asset.");
+			return false;
+		}
+	}
+
 	std::size_t GraphWorkspace::ProjectContentRootCount() const noexcept
 	{
 		return state ? state->project_assets.Configuration().content_roots.size() : 0;

@@ -35,6 +35,8 @@ namespace bitforge::editor
 		std::filesystem::path ProjectAssetPath(std::size_t index) const;
 		bool RenameProjectContentFile(const std::filesystem::path& source,
 			const std::filesystem::path& destination) noexcept;
+		bool DuplicateProjectContentAsset(const std::filesystem::path& source,
+			std::filesystem::path& duplicate) noexcept;
 		std::size_t ProjectContentRootCount() const noexcept;
 		std::filesystem::path ProjectContentRootPath(std::size_t index) const;
 		void Release() noexcept;
