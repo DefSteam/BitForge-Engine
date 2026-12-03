@@ -22,6 +22,9 @@ namespace bitforge::scripting
 			std::filesystem::path compiler;
 			std::filesystem::path runtime_headers;
 			std::filesystem::path debug_headers;
+			// Optional persistent object-cache directory. Empty selects the
+			// per-user cache below the system temporary directory.
+			std::filesystem::path cache_directory;
 		};
 
 		static std::shared_ptr<const NativePatch> Build(const Toolchain& toolchain,

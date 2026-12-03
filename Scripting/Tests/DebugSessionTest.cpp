@@ -18,13 +18,19 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
+
+extern char** environ;
 
 using namespace bitforge::scripting;
 using namespace wi::gameplay;
 
 namespace
 {
+	std::filesystem::path test_executable;
 	constexpr FunctionId answer{100, 101};
 	constexpr FunctionId caller{100, 150};
 	constexpr FunctionId boost{300, 301};
@@ -581,6 +587,7 @@ namespace
 			std::filesystem::copy_file(toolchain.runtime_headers / name, workspace.path / name);
 		std::filesystem::copy_file(toolchain.debug_headers / "PatchABI.h", workspace.path / "PatchABI.h");
 		toolchain.runtime_headers = toolchain.debug_headers = workspace.path;
+		toolchain.cache_directory = workspace.path / "process-cache";
 
 		auto source = Read(samples / "Source" / "Answer.bf");
 		source.id = 990001;
@@ -613,7 +620,46 @@ namespace
 		DebugSession changed_headers(toolchain, {});
 		compile(changed_headers, false);
 		CheckValue(changed_headers, function, 42);
-		std::cout << "Patch cache fixture activation: cold " << cold << " ms, cached " << warm << " ms\n";
+
+		toolchain.cache_directory = workspace.path / "persistent-cache";
+		const auto child_samples = samples.string();
+		const auto compiler = toolchain.compiler.string();
+		const auto runtime_headers = toolchain.runtime_headers.string();
+		const auto debug_headers = toolchain.debug_headers.string();
+		const auto cache_directory = toolchain.cache_directory.string();
+		std::array<std::string, 7> child_arguments{
+			test_executable.string(), "--cache-fill", child_samples, compiler, runtime_headers, debug_headers, cache_directory};
+		std::array<char*, 8> child_argv{};
+		for (std::size_t i = 0; i < child_arguments.size(); ++i)
+			child_argv[i] = child_arguments[i].data();
+		pid_t process = 0;
+		const int spawn_result = posix_spawn(&process, child_arguments.front().c_str(), nullptr, nullptr,
+			child_argv.data(), environ);
+		Require(spawn_result == 0, "start a separate cache writer process");
+		int status = 0;
+		pid_t waited;
+		do
+		{
+			waited = waitpid(process, &status, 0);
+		} while (waited < 0 && errno == EINTR);
+		Require(waited == process && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+			"a fresh process compiles and stores a native object in the persistent cache");
+		auto persistent_source = Read(samples / "Source" / "Answer.bf");
+		persistent_source.id = 990002;
+		const FunctionId persistent_function{persistent_source.id, answer.graph};
+		const Source* persistent_input[]{&persistent_source};
+		DebugSession persistent_session(toolchain, {});
+		const auto persistent_start = std::chrono::steady_clock::now();
+		Require(persistent_session.ManualCompile(persistent_input), "compile the persistent cache fixture");
+		WaitForPatch(persistent_session);
+		const auto persistent = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - persistent_start).count();
+		Require(persistent_session.Running() && persistent_session.Target(persistent_function) == TargetKind::Native &&
+			persistent_session.LastNativeBuildReusedObject(),
+			"a second process reuses the content-addressed native object");
+		CheckValue(persistent_session, persistent_function, 42);
+		std::cout << "Patch cache fixture activation: cold " << cold << " ms, memory " << warm
+			<< " ms, persistent " << persistent << " ms\n";
 	}
 
 	void CheckFaultTrace(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -2261,6 +2307,25 @@ int main(int argc, char** argv)
 {
 	try
 	{
+		if (argc == 7 && std::string_view(argv[1]) == "--cache-fill")
+		{
+			struct JobScope
+			{
+				JobScope() { wi::jobsystem::Initialize(2); }
+				~JobScope() { wi::jobsystem::ShutDown(); }
+			} jobs;
+			NativePatch::Toolchain toolchain{argv[3], argv[4], argv[5], argv[6]};
+			auto source = Read(std::filesystem::path(argv[2]) / "Source" / "Answer.bf");
+			source.id = 990002;
+			const Source* assets[]{&source};
+			DebugSession session(toolchain, {});
+			Require(session.ManualCompile(assets), "compile native object in the cache writer process");
+			WaitForPatch(session);
+			Require(session.Target({source.id, answer.graph}) == TargetKind::Native &&
+				!session.LastNativeBuildReusedObject(), "the first process writes a cold object cache entry");
+			return 0;
+		}
+		test_executable = std::filesystem::absolute(argv[0]);
 		Require(argc == 5, "expected samples directory, compiler and include paths");
 		const std::filesystem::path samples = argv[1];
 		const NativePatch::Toolchain toolchain{argv[2], argv[3], argv[4]};

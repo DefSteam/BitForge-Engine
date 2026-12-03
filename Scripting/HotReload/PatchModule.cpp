@@ -1,5 +1,7 @@
 #include "PatchModule.h"
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -14,6 +16,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 extern char** environ;
@@ -24,6 +27,9 @@ namespace bitforge::scripting
 	{
 		constexpr std::size_t ObjectCacheBytes = 32 * 1024 * 1024;
 		constexpr std::size_t ObjectCacheEntries = 32;
+		constexpr std::size_t PersistentCacheBytes = 256 * 1024 * 1024;
+		constexpr std::size_t PersistentCacheEntries = 128;
+		constexpr std::string_view PersistentCacheMagic{"BFPOBJ1\0", 8};
 
 		// Store object files only. An entry never owns a mapped module or a
 		// patch generation and is bounded by bytes and entry count.
@@ -75,6 +81,207 @@ namespace bitforge::scripting
 
 		ObjectCache object_cache;
 
+		std::filesystem::path PersistentCacheDirectory(const NativePatch::Toolchain& toolchain)
+		{
+			if (!toolchain.cache_directory.empty())
+				return toolchain.cache_directory;
+			std::error_code error;
+			const auto temporary = std::filesystem::temp_directory_path(error);
+			if (error)
+				return {};
+			return temporary / ("bitforge-script-object-cache-v1-" + std::to_string(getuid()));
+		}
+
+		bool PreparePersistentCacheDirectory(const std::filesystem::path& directory)
+		{
+			if (directory.empty())
+				return false;
+			std::error_code error;
+			const auto parent = directory.parent_path();
+			if (!parent.empty())
+				std::filesystem::create_directories(parent, error);
+			if (error)
+				return false;
+			if (mkdir(directory.c_str(), S_IRWXU) != 0 && errno != EEXIST)
+				return false;
+			struct stat info{};
+			if (lstat(directory.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || S_ISLNK(info.st_mode) ||
+				info.st_uid != getuid() || (info.st_mode & (S_IRWXG | S_IRWXO)) != 0)
+				return false;
+			return true;
+		}
+
+		std::uint64_t PersistentCacheHash(std::string_view value) noexcept
+		{
+			std::uint64_t hash = 14695981039346656037ull;
+			for (const unsigned char byte : value)
+			{
+				hash ^= byte;
+				hash *= 1099511628211ull;
+			}
+			return hash;
+		}
+
+		std::filesystem::path PersistentCacheFile(const std::filesystem::path& directory, std::string_view key)
+		{
+			return directory / ("object-" + std::to_string(PersistentCacheHash(key)) + ".bfobj");
+		}
+
+		void AppendCacheU64(std::string& output, std::uint64_t value)
+		{
+			for (unsigned shift = 0; shift < 64; shift += 8)
+				output.push_back(static_cast<char>(value >> shift));
+		}
+
+		bool ReadCacheU64(std::string_view input, std::size_t& offset, std::uint64_t& value)
+		{
+			if (offset > input.size() || input.size() - offset < 8)
+				return false;
+			value = 0;
+			for (unsigned shift = 0; shift < 64; shift += 8)
+				value |= static_cast<std::uint64_t>(static_cast<unsigned char>(input[offset++])) << shift;
+			return true;
+		}
+
+		void PrunePersistentCache(const std::filesystem::path& directory)
+		{
+			struct Entry
+			{
+				std::filesystem::path path;
+				std::filesystem::file_time_type time;
+				std::uintmax_t size;
+			};
+			std::vector<Entry> entries;
+			std::uintmax_t bytes = 0;
+			std::error_code error;
+			for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+			{
+				const auto status = it->symlink_status(error);
+				if (error)
+					break;
+				const auto name = it->path().filename().string();
+				if (!std::filesystem::is_regular_file(status) || !name.starts_with("object-") ||
+					it->path().extension() != ".bfobj")
+					continue;
+				const auto size = it->file_size(error);
+				if (error)
+				{
+					error.clear();
+					continue;
+				}
+				const auto time = it->last_write_time(error);
+				if (error)
+				{
+					error.clear();
+					continue;
+				}
+				entries.push_back({it->path(), time, size});
+				bytes += size;
+			}
+			std::ranges::sort(entries, {}, &Entry::time);
+			while (!entries.empty() && (bytes > PersistentCacheBytes || entries.size() > PersistentCacheEntries))
+			{
+				std::filesystem::remove(entries.front().path, error);
+				if (!error)
+					bytes -= entries.front().size;
+				else
+					error.clear();
+				entries.erase(entries.begin());
+			}
+		}
+
+		std::string ReadPersistentObject(const NativePatch::Toolchain& toolchain, std::string_view key)
+		{
+			if (key.empty() || key.size() > ObjectCacheBytes)
+				return {};
+			const auto directory = PersistentCacheDirectory(toolchain);
+			if (!PreparePersistentCacheDirectory(directory))
+				return {};
+			const auto file = PersistentCacheFile(directory, key);
+			const int descriptor = open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+			if (descriptor < 0)
+				return {};
+			struct stat info{};
+			if (fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != getuid() ||
+				info.st_size < static_cast<off_t>(PersistentCacheMagic.size() + 8) ||
+				info.st_size > static_cast<off_t>(ObjectCacheBytes * 2 + PersistentCacheMagic.size() + 8))
+			{
+				close(descriptor);
+				return {};
+			}
+			std::string bytes(static_cast<std::size_t>(info.st_size), '\0');
+			std::size_t read = 0;
+			while (read < bytes.size())
+			{
+				const auto count = ::read(descriptor, bytes.data() + read, bytes.size() - read);
+				if (count < 0 && errno == EINTR)
+					continue;
+				if (count <= 0)
+				{
+					close(descriptor);
+					return {};
+				}
+				read += static_cast<std::size_t>(count);
+			}
+			close(descriptor);
+
+			std::string_view content(bytes);
+			if (content.substr(0, PersistentCacheMagic.size()) != PersistentCacheMagic)
+				return {};
+			std::size_t offset = PersistentCacheMagic.size();
+			std::uint64_t stored_key_size = 0;
+			if (!ReadCacheU64(content, offset, stored_key_size) || stored_key_size != key.size() ||
+				stored_key_size > content.size() - offset ||
+				content.substr(offset, static_cast<std::size_t>(stored_key_size)) != key)
+				return {};
+			offset += static_cast<std::size_t>(stored_key_size);
+			if (offset == content.size() || content.size() - offset > ObjectCacheBytes)
+				return {};
+			std::error_code ignored;
+			std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ignored);
+			return std::string(content.substr(offset));
+		}
+
+		void WritePersistentObject(const NativePatch::Toolchain& toolchain, std::string_view key,
+			std::string_view object)
+		{
+			if (key.empty() || key.size() > ObjectCacheBytes || object.empty() || object.size() > ObjectCacheBytes)
+				return;
+			const auto directory = PersistentCacheDirectory(toolchain);
+			if (!PreparePersistentCacheDirectory(directory))
+				return;
+			std::string content(PersistentCacheMagic);
+			AppendCacheU64(content, key.size());
+			content.append(key);
+			content.append(object);
+			auto temporary = (directory / ".object-XXXXXX").string();
+			const int descriptor = mkstemp(temporary.data());
+			if (descriptor < 0)
+				return;
+			bool success = fchmod(descriptor, S_IRUSR | S_IWUSR) == 0;
+			std::size_t written = 0;
+			while (success && written < content.size())
+			{
+				const auto count = ::write(descriptor, content.data() + written, content.size() - written);
+				if (count < 0 && errno == EINTR)
+					continue;
+				if (count <= 0)
+					success = false;
+				else
+					written += static_cast<std::size_t>(count);
+			}
+			if (close(descriptor) != 0)
+				success = false;
+			const auto destination = PersistentCacheFile(directory, key);
+			if (success && rename(temporary.c_str(), destination.c_str()) == 0)
+				PrunePersistentCache(directory);
+			else
+			{
+				std::error_code ignored;
+				std::filesystem::remove(temporary, ignored);
+			}
+		}
+
 		bool WriteFile(const std::filesystem::path& file, std::string_view bytes)
 		{
 			std::ofstream output(file, std::ios::binary);
@@ -120,6 +327,21 @@ namespace bitforge::scripting
 		{
 			key += std::to_string(value.size()) + ':';
 			key += value;
+		}
+
+		bool PersistentCompilerEnvironment(std::string_view entry)
+		{
+			constexpr std::array names{
+				std::string_view{"PATH"}, std::string_view{"CPATH"}, std::string_view{"C_INCLUDE_PATH"},
+				std::string_view{"CPLUS_INCLUDE_PATH"}, std::string_view{"OBJC_INCLUDE_PATH"},
+				std::string_view{"GCC_EXEC_PREFIX"}, std::string_view{"COMPILER_PATH"},
+				std::string_view{"GCC_SPECS"}, std::string_view{"LIBRARY_PATH"},
+				std::string_view{"LD_LIBRARY_PATH"}, std::string_view{"LD_PRELOAD"},
+				std::string_view{"SOURCE_DATE_EPOCH"},
+			};
+			const auto separator = entry.find('=');
+			return separator != std::string_view::npos &&
+				std::ranges::find(names, entry.substr(0, separator)) != names.end();
 		}
 
 		std::string CompilerError(const std::filesystem::path& log)
@@ -279,6 +501,7 @@ namespace bitforge::scripting
 			return {};
 
 		std::string key;
+		std::string persistent_key;
 		if (!identity.empty() && identity == CompilerIdentity(toolchain.compiler))
 		{
 			auto text = ReadCacheFile(preprocessed);
@@ -290,9 +513,26 @@ namespace bitforge::scripting
 				for (const auto& entry : environment)
 					AppendKey(key, entry);
 				AppendKey(key, text);
+
+				AppendKey(persistent_key, identity);
+				for (const auto& flag : flags)
+					AppendKey(persistent_key, flag);
+				for (const auto& entry : environment)
+					if (PersistentCompilerEnvironment(entry))
+						AppendKey(persistent_key, entry);
+				AppendKey(persistent_key, text);
 			}
 		}
-		const auto cached = key.empty() ? nullptr : object_cache.Find(key);
+		auto cached = key.empty() ? nullptr : object_cache.Find(key);
+		if (!cached && !persistent_key.empty())
+		{
+			auto object_bytes = ReadPersistentObject(toolchain, persistent_key);
+			if (!object_bytes.empty())
+			{
+				cached = std::make_shared<const std::string>(std::move(object_bytes));
+				object_cache.Store(key, *cached);
+			}
+		}
 		patch->reused_object = cached && WriteFile(object, *cached);
 		if (!patch->reused_object && !RunCompiler(toolchain, patch->directory, environment, flags,
 			{"-c", preprocessed.string(), "-o", object.string()}, {}, cancelled, error))
@@ -328,7 +568,14 @@ namespace bitforge::scripting
 		if (cancelled.load(std::memory_order_acquire))
 			return {};
 		if (!patch->reused_object && !key.empty() && identity == CompilerIdentity(toolchain.compiler))
-			object_cache.Store(std::move(key), ReadCacheFile(object));
+		{
+			auto object_bytes = ReadCacheFile(object);
+			if (!object_bytes.empty())
+			{
+				object_cache.Store(key, object_bytes);
+				WritePersistentObject(toolchain, persistent_key, object_bytes);
+			}
+		}
 		return patch;
 	}
 }
