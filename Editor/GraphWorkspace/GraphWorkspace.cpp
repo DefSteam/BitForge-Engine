@@ -1607,6 +1607,19 @@ namespace bitforge::editor
 
 		bool OpenFile(const fs::path& file)
 		{
+			if (file.extension() == ".bf" && !project_file.empty())
+			{
+				std::error_code error;
+				const fs::path canonical_file = fs::canonical(file, error);
+				if (!error)
+				{
+					for (const auto& [id, asset] : project_assets.Assets())
+					{
+						if (asset.file == canonical_file)
+							return OpenProjectAsset(id);
+					}
+				}
+			}
 			if (!CanReplace())
 				return false;
 			GraphAssetRegistry index;
@@ -4161,6 +4174,20 @@ namespace bitforge::editor
 		{
 		}
 		return false;
+	}
+
+	std::size_t GraphWorkspace::ProjectAssetCount() const noexcept
+	{
+		return state ? state->project_assets.Size() : 0;
+	}
+
+	std::filesystem::path GraphWorkspace::ProjectAssetPath(std::size_t index) const
+	{
+		if (!state || index >= state->project_assets.Size())
+			return {};
+		auto asset = state->project_assets.Assets().begin();
+		std::advance(asset, index);
+		return asset->second.file;
 	}
 
 	void GraphWorkspace::Release() noexcept { state.reset(); }

@@ -255,6 +255,22 @@ void ContentBrowserWindow::RefreshContent()
 			current_selection = SELECTION_SCRIPTS;
 		}
 	}
+	if (editor->graphWorkspace.ProjectAssetCount() != 0)
+	{
+		wi::gui::Button& button = folderButtons[SELECTION_GRAPHS];
+		button.Create("Graphs");
+		button.SetTooltip("Graph assets in the open BitForge project");
+		button.SetLocalizationEnabled(false);
+		button.SetSize(XMFLOAT2(wid, hei));
+		button.OnClick([this](wi::gui::EventArgs args) {
+			SetSelection(SELECTION_GRAPHS);
+		});
+		AddWidget(&button, wi::gui::Window::AttachmentOptions::NONE);
+		if (current_selection == SELECTION_COUNT)
+		{
+			current_selection = SELECTION_GRAPHS;
+		}
+	}
 
 	for (size_t i = 0; i < editor->recentFolders.size(); ++i)
 	{
@@ -328,6 +344,14 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 				wi::helper::OpenUrl(content_folder + "models/");
 				});
 			AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+			break;
+		case SELECTION_GRAPHS:
+			for (size_t i = 0; i < editor->graphWorkspace.ProjectAssetCount(); ++i)
+			{
+				const std::filesystem::path path = editor->graphWorkspace.ProjectAssetPath(i);
+				if (!path.empty())
+					AddItem(path.string(), ICON_SCRIPT);
+			}
 			break;
 		case SELECTION_ALL:
 			for (size_t i = 0; i < editor->recentFilenames.size(); ++i)

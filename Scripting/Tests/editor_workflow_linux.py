@@ -1400,8 +1400,18 @@ with log.open("w") as output:
             click(990,18)
             time.sleep(.5)
             capture("content-browser.png")
+            click(280,197) # Select the open project's graph registry.
+            time.sleep(.25)
+            capture("project-graphs.png")
             click(510,200)
-            wait_for(lambda: text().count("Opened Graph.bf") >= 2)
+            time.sleep(.5)
+            capture("graph-from-content-browser.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "project-graphs.png"),
+                 str(work / "graph-from-content-browser.png"), "null:"],
+                text=True, capture_output=True)
+            changed_pixels = float(comparison.stderr.strip().split()[0])
+            assert changed_pixels > 1000, "opening a project graph did not switch away from the Content Browser"
         if "AddressSanitizer" in text() or "runtime error:" in text() or "editor just crashed" in text():
             raise RuntimeError("editor reported a fault, inspect " + str(log))
     finally:

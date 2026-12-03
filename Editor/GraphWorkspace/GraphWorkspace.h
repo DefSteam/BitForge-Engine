@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -29,6 +31,8 @@ namespace bitforge::editor
 		bool UpdatesScene() const noexcept;
 		bool Text(std::string_view utf8) noexcept;
 		bool CanExit() noexcept;
+	std::size_t ProjectAssetCount() const noexcept;
+	std::filesystem::path ProjectAssetPath(std::size_t index) const;
 		void Release() noexcept;
 		struct Placement
 		{
