@@ -48,6 +48,14 @@ int main()
 	const auto verified_actor = generated::graph_6187382519971469249_6187382519971469350(binding.Host());
 	if (verified_actor.fault != Fault::None || verified_actor.value != 1)
 		return 12;
+	const auto self_object = EncodeU64(runtime.ObjectValue(actor));
+	const auto supplied_actor = generated::graph_6187382519971469249_6187382519971469400(
+		binding.Host(), self_object);
+	const auto supplied_null = generated::graph_6187382519971469249_6187382519971469400(
+		binding.Host(), EncodeU64(0));
+	if (supplied_actor.fault != Fault::None || supplied_actor.value != 1 ||
+		supplied_null.fault != Fault::None || supplied_null.value != 0)
+		return 13;
 	if (!runtime.DestroyActor(actor))
 		return 4;
 	return 0;

@@ -342,6 +342,12 @@ if(BITFORGE_PROJECT_FILE)
         add_test(NAME BitForgeProjectNativeModuleObjectBindingVM
             COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
                 6187382519971469249 6187382519971469350 true)
+        add_test(NAME BitForgeProjectNativeModuleObjectNullArgumentVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469400 false null)
+        add_test(NAME BitForgeProjectNativeModuleObjectSelfArgumentVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469400 true self)
         add_test(NAME BitForgeProjectNativeModuleGame COMMAND BitForgeProjectGame)
     endif()
 endif()

@@ -216,3 +216,39 @@ graph 6187382519971469350 function "Verify queried campaign actor"
   edge 6187382519971469362 6187382519971469368
   edge 6187382519971469365 6187382519971469369
 endgraph
+graph 6187382519971469400 function "Check supplied campaign actor"
+  node 6187382519971469401 "entry"
+    pin 6187382519971469402 exec-out "then" "" ""
+    endpin
+    pin 6187382519971469403 data-out "actor" "object" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 6187382519971469404 "native"
+    meta "member" "11538539477638006069"
+    meta "result" "6187382519971469410"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469405 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469406 data-in "arg0" "object" ""
+    endpin
+    pin 6187382519971469407 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469410 "local"
+    pin 6187382519971469411 data-in "initial" "bool" "false"
+    endpin
+    pin 6187382519971469412 data-out "value" "bool" ""
+    endpin
+  endnode
+  node 6187382519971469408 "return"
+    pin 6187382519971469409 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469413 data-in "value" "bool" ""
+    endpin
+  endnode
+  edge 6187382519971469402 6187382519971469405
+  edge 6187382519971469403 6187382519971469406
+  edge 6187382519971469407 6187382519971469409
+  edge 6187382519971469412 6187382519971469413
+endgraph

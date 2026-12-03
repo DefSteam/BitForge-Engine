@@ -380,16 +380,35 @@ namespace
 				return IsStructType(type) || type == ValueType::StrongObject;
 			}))
 			return Report(path, {0, "test requires scalar, enum, string, or nullable object inputs and a supported result"});
+		wi::scene::Scene scene;
+		wi::gameplay::ObjectRuntime objects(scene, registry);
+		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
+		if (const auto class_type = program.class_native_types.find(entry.asset);
+			class_type != program.class_native_types.end() && class_type->second != 0)
+			actor_type = class_type->second;
+		const auto actor = objects.CreateActor(actor_type, "BitForge CLI test actor");
+		if (!actor)
+			return Report(path, {0, "could not create a native test actor"});
 		StructStorage structs;
 		StringStorage strings;
 		const auto access = strings.Access();
 		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
 			if (type == ValueType::Object)
 			{
-				if (text != "null")
-					return false;
-				value = 0;
-				return true;
+				if (text == "null")
+				{
+					value = 0;
+					return true;
+				}
+				if (text == "self")
+				{
+					const auto token = objects.ObjectValue(actor);
+					if (token == 0)
+						return false;
+					value = EncodeU64(token);
+					return true;
+				}
+				return false;
 			}
 			if (type == ValueType::String)
 				return access.Intern(text, value);
@@ -473,15 +492,6 @@ namespace
 		auto verified = VerifiedBytecode::Verify(Encode(program), bindings, verification_error);
 		if (!verified)
 			return Report(path, {0, "bytecode verification failed: " + CompileMessage(verification_error)});
-		wi::scene::Scene scene;
-		wi::gameplay::ObjectRuntime objects(scene, registry);
-		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
-		if (const auto class_type = program.class_native_types.find(entry.asset);
-			class_type != program.class_native_types.end() && class_type->second != 0)
-			actor_type = class_type->second;
-		const auto actor = objects.CreateActor(actor_type, "BitForge CLI test actor");
-		if (!actor)
-			return Report(path, {0, "could not create a native test actor"});
 		ActorBinding native_host{objects, actor, registry};
 		native_host.objects = MakeObjectAccess(objects);
 		auto host = native_host.Host();
