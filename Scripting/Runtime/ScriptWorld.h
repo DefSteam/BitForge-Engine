@@ -11,6 +11,9 @@ namespace bitforge::scripting
 	class ScriptWorld
 	{
 	public:
+		using StopHandler = void (*)(void*) noexcept;
+		using StopHandlerId = std::uint64_t;
+
 		ScriptWorld(wi::scene::Scene& scene, const wi::gameplay::TypeRegistry& registry);
 		~ScriptWorld();
 		ScriptWorld(const ScriptWorld&) = delete;
@@ -23,6 +26,11 @@ namespace bitforge::scripting
 		// Borrowed owner-thread access for engine hosts that create or resolve actors
 		// in this play world. The pointer is null before Start and after Stop.
 		wi::gameplay::ObjectRuntime* Objects() noexcept { return objects.get(); }
+		// Owner-thread registrations run once at the start of Stop(), before script
+		// stop events and ObjectRuntime teardown. The context must remain valid until
+		// Stop() runs or the handler is removed. Stop clears all remaining handlers.
+		StopHandlerId AddStopHandler(void* context, StopHandler handler);
+		bool RemoveStopHandler(StopHandlerId id) noexcept;
 		bool Update(float delta_seconds);
 		void Stop();
 		bool Running() const noexcept { return running; }
@@ -46,11 +54,19 @@ namespace bitforge::scripting
 
 		bool Run(wi::gameplay::ObjectHandle actor, Id asset, Id graph);
 		bool RefreshPersistentStrongFields();
+		struct RegisteredStopHandler
+		{
+			StopHandlerId id;
+			void* context;
+			StopHandler handler;
+		};
 
 		wi::scene::Scene& scene;
 		const wi::gameplay::TypeRegistry& registry;
 		std::unique_ptr<wi::gameplay::ObjectRuntime> objects;
 		std::map<std::pair<wi::ecs::Entity, Id>, std::vector<wi::gameplay::StrongObjectRef>> persistent_strong_fields;
+		std::vector<RegisteredStopHandler> stop_handlers;
+		StopHandlerId next_stop_handler_id = 1;
 		LifecycleBackend backend;
 		std::vector<Entry> entries;
 		std::size_t started = 0;

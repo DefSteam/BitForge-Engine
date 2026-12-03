@@ -213,11 +213,36 @@ namespace bitforge::scripting
 		return true;
 	}
 
+	ScriptWorld::StopHandlerId ScriptWorld::AddStopHandler(void* context, StopHandler handler)
+	{
+		if (!running || !objects || !objects->IsOwnerThread() || !context || !handler ||
+			next_stop_handler_id == 0 || next_stop_handler_id == UINT64_MAX)
+			return 0;
+		const auto id = next_stop_handler_id++;
+		stop_handlers.push_back({id, context, handler});
+		return id;
+	}
+
+	bool ScriptWorld::RemoveStopHandler(StopHandlerId id) noexcept
+	{
+		if (!running || !objects || !objects->IsOwnerThread() || id == 0)
+			return false;
+		const auto found = std::ranges::find(stop_handlers, id, &RegisteredStopHandler::id);
+		if (found == stop_handlers.end())
+			return false;
+		stop_handlers.erase(found);
+		return true;
+	}
+
 	void ScriptWorld::Stop()
 	{
 		if (!running)
 			return;
 		running = false;
+		auto handlers = std::move(stop_handlers);
+		stop_handlers.clear();
+		for (const auto& registered : handlers)
+			registered.handler(registered.context);
 		while (started)
 		{
 			const auto& entry = entries[--started];

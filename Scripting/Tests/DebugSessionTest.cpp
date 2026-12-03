@@ -901,10 +901,28 @@ namespace
 		WaitForPatch(session);
 		Require(session.Target(boost) == TargetKind::Native && world.Update(1.0f / 60.0f) &&
 			play.gameplay_actors[0].move_speed == 3.0f, "same play world updates with native patch");
+		struct StopObservation
+		{
+			wi::scene::Scene* scene;
+			int calls = 0;
+			float speed_before_stop = 0;
+		};
+		StopObservation stop_observation{&play};
+		const auto stop_handler = +[](void* context) noexcept {
+			auto& observation = *static_cast<StopObservation*>(context);
+			++observation.calls;
+			observation.speed_before_stop = observation.scene->gameplay_actors[0].move_speed;
+		};
+		const auto stop_handler_id = world.AddStopHandler(&stop_observation, stop_handler);
+		const auto removed_handler_id = world.AddStopHandler(&stop_observation,
+			+[](void* context) noexcept { ++static_cast<StopObservation*>(context)->calls; });
+		Require(stop_handler_id != 0 && removed_handler_id != 0 && world.RemoveStopHandler(removed_handler_id),
+			"world stop handler registration and removal");
 		world.Stop();
 		world.Stop();
-		Require(play.gameplay_actors[0].move_speed == 4.0f && authored.gameplay_actors[0].move_speed == 1.0f,
-			"stop runs once and authored scene is unchanged by play");
+		Require(stop_observation.calls == 1 && stop_observation.speed_before_stop == 3.0f &&
+			play.gameplay_actors[0].move_speed == 4.0f && authored.gameplay_actors[0].move_speed == 1.0f,
+			"world handlers run once before script stop and authored scene remains unchanged by play");
 
 		play.actor_scripts[0].variables.clear();
 		uint64_t default_value = 0;
