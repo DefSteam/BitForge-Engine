@@ -73,6 +73,21 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 522
 if(result EQUAL 0 OR NOT error MATCHES "invalid struct:5290 argument at slot 0")
     message(FATAL_ERROR "incomplete struct CLI argument was accepted: ${output}${error}")
 endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 390 730 valid self
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 390/730 returned valid")
+    message(FATAL_ERROR "strong object retain test failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 390 740 valid self
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 390/740 returned valid")
+    message(FATAL_ERROR "strong object weaken test failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 390 740 null null
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 390/740 returned null")
+    message(FATAL_ERROR "null strong object test failed: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" validate "${project}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "1 graph\\(s\\) semantically validated")

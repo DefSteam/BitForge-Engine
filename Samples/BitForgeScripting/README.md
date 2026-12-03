@@ -69,6 +69,14 @@ ctest --test-dir Build -R 'BitForge(Script|Native)' --output-on-failure
 
 The native sample returns 42, sums the integers from 0 to 9, computes 10 factorial, and increments a scene actor's registered move speed at start, update, and stop. Its compiler/VM test also reads and writes a class-local `f32` through VM and generated C++ functions. `Actor/ObjectReferences.bf` demonstrates nullable `object` and `strong_object` actor fields, including a strong reference nested in a value struct, through both backends. Strong fields serialize remapped entity IDs, reattach managed ownership when a play world starts, and release that ownership when cleared. The sample saves event bindings and field values in an engine scene archive, loads a separate play scene, and leaves the authored scene unchanged. Building the package compiles every graph in the sample project. The package contains the headless executable with generated C++ gameplay and license notices. It uses the system SDL runtime. Use the corresponding build tree and configuration directory for Release.
 
+The CLI test host creates a managed actor for strong-reference checks. For `strong_object` inputs, `self` promotes that actor into the invocation's root storage; `null` remains a null strong value. Expected `object` and `strong_object` results are `valid` or `null`:
+
+```sh
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 390 730 valid self
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 390 740 valid self
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 390 740 null null
+```
+
 The typed macro sample puts two definitions in `ControlFlow/Macros.bf`. **Choose a path** calls the pure **Add offset** macro and exposes two execution inputs and two execution outputs. **Choose an amount** in `ControlFlow/MacroUse.bf` returns the amount plus the inherited offset on the accepted path, or −1 on either declined path.
 
 ```sh

@@ -9,6 +9,7 @@
 #include "GraphSearch.h"
 #include "NativeModule.h"
 #include "Project.h"
+#include "ScriptObjectStorage.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
 #include "wiScene.h"
@@ -379,20 +380,18 @@ namespace
 			return Report(path, {0, "test target is not a compiled function graph"});
 
 		const auto& signature = function->second.signature;
-		if (signature.result == ValueType::StrongObject ||
-			std::ranges::any_of(signature.parameters, [](ValueType type) {
-				return type == ValueType::StrongObject;
-			}))
-			return Report(path, {0, "test supports scalar, enum, string, nullable object, and struct inputs with a supported result"});
 		wi::scene::Scene scene;
 		wi::gameplay::ObjectRuntime objects(scene, registry);
 		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
 		if (const auto class_type = program.class_native_types.find(entry.asset);
 			class_type != program.class_native_types.end() && class_type->second != 0)
 			actor_type = class_type->second;
-		const auto actor = objects.CreateActor(actor_type, "BitForge CLI test actor");
-		if (!actor)
+		const auto actor_reference = objects.CreateManagedActor(actor_type, "BitForge CLI test actor");
+		const auto actor = actor_reference.Handle();
+		if (!actor_reference.IsValid() || !actor)
 			return Report(path, {0, "could not create a native test actor"});
+		StrongObjectStorage strong_objects(objects);
+		const auto strong_access = strong_objects.Access();
 		StructStorage structs;
 		StringStorage strings;
 		const auto access = strings.Access();
@@ -451,7 +450,7 @@ namespace
 						else if (character == '}')
 						{
 							if (depth == 0) return false;
-			--depth;
+							--depth;
 						}
 						else if (character == ',' && depth == 0) break;
 					}
@@ -476,7 +475,7 @@ namespace
 					fields[index].id = declaration.id;
 					fields[index].type = declaration.type;
 				}
-				return structs.Access().Create(type, {fields.data(), layout.size()}, value);
+				return structs.Access(strong_access).Create(type, {fields.data(), layout.size()}, value);
 			}
 			if (type == ValueType::String && quoted_string)
 			{
@@ -503,10 +502,19 @@ namespace
 				}
 				return false;
 			}
-			if (type == ValueType::StrongObject && text == "null")
+			if (type == ValueType::StrongObject)
 			{
-				value = 0;
-				return true;
+				if (text == "null")
+				{
+					value = 0;
+					return true;
+				}
+				if (text == "self")
+				{
+					const auto token = objects.ObjectValue(actor);
+					return token != 0 && strong_access.Create(EncodeU64(token), value);
+				}
+				return false;
 			}
 			if (type == ValueType::String)
 				return access.Intern(text, value);
@@ -551,7 +559,7 @@ namespace
 					" argument at slot " + std::to_string(i)});
 		Scalar expected = 0;
 		bool expected_object_valid = false;
-		if (signature.result == ValueType::Object)
+		if (signature.result == ValueType::Object || signature.result == ValueType::StrongObject)
 		{
 			if (expected_text == "valid")
 				expected_object_valid = true;
@@ -585,7 +593,7 @@ namespace
 		const auto format = [&](Scalar value) {
 			if (IsStructType(signature.result))
 				return std::string(TypeName(signature.result));
-			if (signature.result == ValueType::Object)
+			if (signature.result == ValueType::Object || signature.result == ValueType::StrongObject)
 				return DecodeU64(value) == 0 ? std::string("null") : std::string("valid");
 			if (signature.result == ValueType::F32)
 			{
@@ -617,9 +625,12 @@ namespace
 		ActorBinding native_host{objects, actor, registry};
 		native_host.objects = MakeObjectAccess(objects);
 		native_host.strings = access;
+		native_host.structs = structs.Access(strong_access);
+		native_host.strong_objects = strong_access;
 		auto host = native_host.Host();
 		host.strings = access;
-		host.structs = structs.Access();
+		host.structs = structs.Access(strong_access);
+		host.strong_objects = strong_access;
 		const auto result = Execute(*verified, entry, arguments, host);
 		if (result.fault != Fault::None)
 			return Report(path, {0, "test execution failed with " + std::string(FaultName(result.fault)) +
@@ -634,9 +645,17 @@ namespace
 			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << std::quoted(actual) << '\n';
 			return 0;
 		}
-		if (signature.result == ValueType::Object)
+		if (signature.result == ValueType::Object || signature.result == ValueType::StrongObject)
 		{
-			const bool actual_valid = objects.IsObjectValueValid(DecodeU64(result.value));
+			bool actual_valid = false;
+			if (signature.result == ValueType::Object)
+				actual_valid = objects.IsObjectValueValid(DecodeU64(result.value));
+			else
+			{
+				Scalar object = 0;
+				actual_valid = strong_access.ToObject(result.value, object) &&
+					objects.IsObjectValueValid(DecodeU64(object));
+			}
 			if (actual_valid != expected_object_valid)
 				return Report(path, {0, "expected " + std::string(expected_object_valid ? "valid" : "null") +
 					" object result, received " + format(result.value)});
