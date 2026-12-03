@@ -510,6 +510,7 @@ namespace bitforge::scripting
 					(128 * 1024 - fn.registers.size() - fn.locals.size()) << ") ";
 				FaultAt(output, "StackLimit", fn.blocks.front().end.source);
 			}
+			output << "  try {\n";
 			for (std::size_t i = 0; i < fn.signature.parameters.size(); ++i)
 			{
 				const auto type = fn.signature.parameters[i];
@@ -612,7 +613,8 @@ namespace bitforge::scripting
 				if (patch)
 					output << "  }\n";
 			}
-			output << "}\n";
+			output << "  } catch (...) { return {Fault::Runtime,0,{{" << id.asset << "ULL," << id.graph
+				<< "ULL},0,0}}; }\n}\n";
 		}
 		void Lifecycle(std::ostream& output, const ProgramIR& program, bool declarations)
 		{

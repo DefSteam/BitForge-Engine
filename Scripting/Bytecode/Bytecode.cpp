@@ -916,7 +916,15 @@ namespace bitforge::scripting
 	RunResult Execute(const VerifiedBytecode& program, FunctionId entry, std::span<const Scalar> arguments,
 		NativeHost host, Limits limits, ScriptDispatch dispatch)
 	{
-		Machine machine(&program, entry, arguments, limits, host.strings, host.structs, host.objects, host.strong_objects);
-		return machine.Run(host, SIZE_MAX, dispatch, {}).result;
+		try
+		{
+			Machine machine(&program, entry, arguments, limits, host.strings, host.structs, host.objects,
+				host.strong_objects);
+			return machine.Run(host, SIZE_MAX, dispatch, {}).result;
+		}
+		catch (...)
+		{
+			return {Fault::Runtime, 0, {entry, 0, 0}};
+		}
 	}
 }

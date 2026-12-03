@@ -578,7 +578,9 @@ namespace bitforge::scripting
 			return {};
 		}
 		const auto environment = CompilerEnvironment();
-		const std::vector<std::string> flags{"-std=c++20", "-fPIC", "-O1", "-fvisibility=hidden", "-fno-exceptions"};
+		// Script-generated code owns its exception-to-Fault boundary even when
+		// the surrounding legacy engine targets are built without exceptions.
+		const std::vector<std::string> flags{"-std=c++20", "-fPIC", "-O1", "-fvisibility=hidden", "-fexceptions"};
 		const auto identity = CompilerIdentity(toolchain.compiler);
 		// Read from stdin so source line markers do not contain a random
 		// workspace path. Preserve all transitive headers and macro effects.
