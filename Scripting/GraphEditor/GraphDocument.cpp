@@ -225,6 +225,20 @@ namespace bitforge::scripting
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
+	bool GraphDocument::SetBaseClass(Id base_class, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		if (revision.logic.kind != AssetKind::Class)
+			return Fail(diagnostic, "only class assets can inherit from a base class");
+		if (base_class == revision.logic.id)
+			return Fail(diagnostic, "a class cannot inherit from itself");
+		if (base_class == 0)
+			revision.logic.metadata.erase(BaseClassMetadataKey);
+		else
+			revision.logic.metadata[BaseClassMetadataKey] = std::to_string(base_class);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	bool GraphDocument::UpdateVariable(Id id, std::string name, std::string type,
 		std::string default_value, Diagnostic& diagnostic)
 	{

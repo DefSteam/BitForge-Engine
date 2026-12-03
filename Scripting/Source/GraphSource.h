@@ -15,6 +15,7 @@
 namespace bitforge::scripting
 {
 	inline constexpr std::size_t MaxSourceBytes = 32 * 1024 * 1024;
+	inline constexpr char BaseClassMetadataKey[] = "base_class";
 
 	enum class AssetKind { Class, Library };
 	enum class GraphKind { Event, Function, Macro, Construction, Collapsed };

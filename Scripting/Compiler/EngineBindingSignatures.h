@@ -2,6 +2,7 @@
 
 #include "Compiler.h"
 #include "EngineBindingTypes.h"
+#include "ClassInheritance.h"
 #include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
@@ -10,21 +11,22 @@ namespace bitforge::scripting
 	inline bool ExtendScriptVariableBindings(std::span<const Source* const> assets, BindingSignatures& bindings)
 	{
 		for (const auto* asset : assets)
-		{
-			if (asset == nullptr || asset->kind != AssetKind::Class)
-				continue;
-			if (asset->id == 0 || asset->members.size() > 65536)
+			if (asset == nullptr || asset->members.size() > 65536)
 				return false;
-			for (const auto& [member_id, member] : asset->members)
+		std::map<Id, std::vector<ClassVariableMember>> class_members;
+		ClassInheritanceError inheritance_error;
+		if (!ResolveClassInheritance(assets, class_members, inheritance_error))
+			return false;
+		for (const auto& [asset_id, members] : class_members)
+		{
+			for (const auto& inherited_member : members)
 			{
-				if (member.kind == MemberKind::Enum || member.kind == MemberKind::Struct)
-					continue;
-				if (member.kind != MemberKind::Variable)
-					return false;
+				const Id member_id = inherited_member.id;
+				const Member& member = *inherited_member.member;
 				const auto type = ParsePinType(member.type);
 				if (!type)
 					return false;
-				const auto binding_type = ScriptVariableBindingTypeId(asset->id);
+				const auto binding_type = ScriptVariableBindingTypeId(asset_id);
 				if (member_id == 0 || binding_type == 0 ||
 					!bindings.emplace(BindingId{binding_type, ScriptVariableReadBindingMemberId(member_id, *type)},
 						Signature{{}, *type}).second ||

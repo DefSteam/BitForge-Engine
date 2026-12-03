@@ -1801,7 +1801,9 @@ namespace
 		}
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		auto object_asset = Load(samples / "Actor" / "ObjectReferences.bf");
-		const Source* inputs[]{&boost, &object_asset};
+		auto armored = Load(samples / "Actor" / "ArmoredBoost.bf");
+		auto unsigned_asset = Load(samples / "Unsigned" / "Values.bf");
+		const Source* inputs[]{&boost, &object_asset, &armored, &unsigned_asset};
 		Require(ExtendScriptVariableBindings(inputs, signatures), "export stable script member accessors");
 		ProgramIR ir;
 		CompileError error;
@@ -1809,13 +1811,17 @@ namespace
 		Require(Compile(inputs, signatures, ir, error), "compile registered native binding");
 		const auto boost_defaults = ir.class_variables.find(boost.id);
 		const auto object_defaults = ir.class_variables.find(object_asset.id);
+		const auto armored_defaults = ir.class_variables.find(armored.id);
 		Require(boost_defaults != ir.class_variables.end() && boost_defaults->second.size() == 1 &&
 			boost_defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)} &&
 			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 3 &&
 			object_defaults->second[0] == ScriptVariableDefinition{391, ValueType::Object, 0} &&
 			object_defaults->second[1] == ScriptVariableDefinition{392, ValueType::StrongObject, 0} &&
-			object_defaults->second[2].member == 393 && object_defaults->second[2].type == StructType(5394),
-			"compiler retains validated class defaults for native and VM lifecycle setup");
+			object_defaults->second[2].member == 393 && object_defaults->second[2].type == StructType(5394) &&
+			armored_defaults != ir.class_variables.end() && armored_defaults->second.size() == 2 &&
+			armored_defaults->second[0] == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)} &&
+			armored_defaults->second[1] == ScriptVariableDefinition{8500, ValueType::I32, 3},
+			"compiler retains base-to-derived class defaults for native and VM lifecycle setup");
 		std::ostringstream default_ir;
 		WriteIR(default_ir, ir);
 		Require(default_ir.view().find("class 300\n  variable 350 f32 = 1.5\n") != std::string_view::npos,
@@ -1823,6 +1829,40 @@ namespace
 		Require(!VerifiedBytecode::Verify(Encode(ir), {}, error), "reject unregistered binding in bytecode");
 		const auto verified = VerifiedBytecode::Verify(Encode(ir), signatures, error);
 		Require(verified.has_value(), "verify engine bytecode");
+
+		const auto expect_invalid_inheritance = [&](Source changed_boost, Source changed_armored,
+			std::string_view reason) {
+			const Source* changed[]{&changed_boost, &object_asset, &changed_armored, &unsigned_asset};
+			ProgramIR ignored;
+			CompileError failure;
+			Require(!Compile(changed, signatures, ignored, failure), reason);
+		};
+		{
+			auto changed = armored;
+			changed.metadata[BaseClassMetadataKey] = "999999";
+			expect_invalid_inheritance(boost, std::move(changed), "reject a missing base class");
+		}
+		{
+			auto changed = armored;
+			changed.metadata[BaseClassMetadataKey] = std::to_string(unsigned_asset.id);
+			expect_invalid_inheritance(boost, std::move(changed), "reject a non-class base asset");
+		}
+		{
+			auto changed_base = boost;
+			changed_base.metadata[BaseClassMetadataKey] = std::to_string(armored.id);
+			expect_invalid_inheritance(std::move(changed_base), armored, "reject class inheritance cycles");
+		}
+		{
+			auto changed = armored;
+			changed.members.at(8500).name = "boost_amount";
+			expect_invalid_inheritance(boost, std::move(changed), "reject inherited variable name shadowing");
+		}
+		{
+			auto changed_base = boost;
+			changed_base.members.emplace(8010, Member{MemberKind::Variable, "event_collision", "i32", "0", {}});
+			expect_invalid_inheritance(std::move(changed_base), armored,
+				"reject inherited member IDs that collide with child graph IDs");
+		}
 
 		wi::scene::Scene scene;
 		ObjectRuntime runtime(scene, registry);
@@ -1929,6 +1969,25 @@ namespace
 			instance.ReadVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32, stored_member) &&
 			std::bit_cast<float>(static_cast<uint32_t>(stored_member)) == 3.25f,
 			"script member write updates serialized instance storage in both backends");
+		wi::gameplay::ActorScriptComponent armored_instance;
+		armored_instance.asset = armored.id;
+		Require(armored_instance.InitializeVariable(350,
+			wi::gameplay::ActorScriptComponent::VariableType::F32, static_cast<uint32_t>(EncodeF32(1.5f))) &&
+			armored_instance.InitializeVariable(8500,
+				wi::gameplay::ActorScriptComponent::VariableType::I32, 3),
+			"initialize inherited and local variables for a derived class");
+		ActorBinding armored_context{runtime, original, registry, &armored_instance, armored.id};
+		const auto inherited_read = Execute(*verified, {armored.id, 8020}, {}, armored_context.Host());
+		const auto inherited_read_native = generated::graph_8000_8020(armored_context.Host());
+		const std::array<Scalar, 1> inherited_update{EncodeF32(4.25f)};
+		const auto inherited_write = Execute(*verified, {armored.id, 8040}, inherited_update, armored_context.Host());
+		const auto inherited_write_native = generated::graph_8000_8040(armored_context.Host(), 4.25f);
+		const auto inherited_after = Execute(*verified, {armored.id, 8020}, {}, armored_context.Host());
+		Require(inherited_read.fault == Fault::None && inherited_read.value == EncodeF32(1.5f) &&
+			inherited_read_native.fault == inherited_read.fault && inherited_read_native.value == inherited_read.value &&
+			inherited_write.fault == Fault::None && inherited_write_native.fault == Fault::None &&
+			inherited_after.fault == Fault::None && inherited_after.value == EncodeF32(4.25f),
+			"inherited variable access matches verified bytecode and generated C++");
 		wi::gameplay::ActorScriptComponent object_instance;
 		object_instance.asset = object_asset.id;
 		Require(object_instance.InitializeObject(391, wi::ecs::INVALID_ENTITY), "initialize nullable object field");

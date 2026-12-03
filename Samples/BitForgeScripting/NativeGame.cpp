@@ -15,6 +15,39 @@
 
 namespace
 {
+	bool CheckInheritedClassDefaults(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Inherited script actor"));
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto& script = scene.actor_scripts.Create(entity);
+		script.asset = 8000;
+		script.start = script.update = 8010;
+		ScriptWorld world(scene, registry);
+		if (!world.Start(generated::ActorLifecycle()))
+			return false;
+		uint64_t inherited = 0, local = 0;
+		auto* runtime = world.Objects();
+		auto* instance = scene.actor_scripts.GetComponent(entity);
+		if (runtime == nullptr || instance == nullptr ||
+			!instance->ReadVariable(350, ActorScriptComponent::VariableType::F32, inherited) ||
+			!instance->ReadVariable(8500, ActorScriptComponent::VariableType::I32, local))
+		{
+			world.Stop();
+			return false;
+		}
+		ActorBinding binding{*runtime, runtime->TrackActor(entity), registry, instance, 8000};
+		const auto read = generated::graph_8000_8020(binding.Host());
+		const bool valid = read.fault == Fault::None && read.value == inherited &&
+			inherited == EncodeF32(1.5f) && local == 3;
+		world.Stop();
+		return valid;
+	}
+
 	bool CheckActorField(const wi::gameplay::TypeRegistry& registry, bitforge::scripting::FunctionId event,
 		bitforge::scripting::Id field, wi::gameplay::ActorScriptComponent::VariableType type,
 		uint64_t default_value, uint64_t override_value)
@@ -454,6 +487,7 @@ int main()
 		!CheckActorField(registry, {2600, 2621}, 2651, FieldType::I64, uint64_t{1} << 63,
 			DecodeU64(-INT64_C(9007199254740993))) ||
 		!CheckStrongActorField(registry) ||
+		!CheckInheritedClassDefaults(registry) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||

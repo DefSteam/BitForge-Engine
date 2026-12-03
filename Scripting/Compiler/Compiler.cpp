@@ -1,4 +1,5 @@
 #include "Compiler.h"
+#include "ClassInheritance.h"
 #include "GraphSearch.h"
 #include "MacroExpansion.h"
 
@@ -408,6 +409,7 @@ namespace bitforge::scripting
 			std::map<FunctionId, Graph> expanded_graphs;
 			std::map<FunctionId, std::map<Id, Id>> synthetic_nodes;
 			std::map<FunctionId, std::map<Id, Id>> synthetic_pins;
+			std::map<Id, std::vector<ClassVariableMember>> class_member_lookup;
 			const EnumCases* enums = nullptr;
 			const StructLayouts* structs = nullptr;
 		};
@@ -827,11 +829,15 @@ namespace bitforge::scripting
 					if (op == "member_get" || op == "member_set")
 					{
 						const Id member_id = ReadNodeReference(node, "member");
-					const auto member = fn.source->members.find(member_id);
-						if (member_id == 0 || member == fn.source->members.end() ||
-							member->second.kind != MemberKind::Variable)
+						const auto class_members = class_member_lookup.find(current.asset);
+						const ClassVariableMember* member = nullptr;
+						if (class_members != class_member_lookup.end())
+							if (const auto found = std::ranges::find(class_members->second, member_id,
+								&ClassVariableMember::id); found != class_members->second.end())
+								member = &*found;
+						if (member_id == 0 || member == nullptr)
 							return Fail("unknown script variable member", id);
-						const auto value_type = ParsePinType(member->second.type);
+						const auto value_type = ParsePinType(member->member->type);
 						if (!value_type || *value_type == ValueType::Void)
 							return Fail("unsupported script variable type", id);
 						info.binding = {ScriptVariableBindingTypeId(current.asset),
@@ -1421,6 +1427,12 @@ namespace bitforge::scripting
 				current = {};
 				return Fail("struct layouts must be acyclic, declared, and within depth and field limits");
 			}
+			ClassInheritanceError inheritance_error;
+			if (!ResolveClassInheritance(assets, class_member_lookup, inheritance_error))
+			{
+				current = {inheritance_error.asset, 0};
+				return Fail(std::move(inheritance_error.message));
+			}
 			detail::MacroDefinitions macros;
 			if (!detail::LoadMacros(assets, macros, error))
 				return false;
@@ -1448,6 +1460,19 @@ namespace bitforge::scripting
 						continue;
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
+				}
+				if (class_members)
+				{
+					for (const auto& inherited_member : class_member_lookup.at(asset->id))
+						if (inherited_member.declaring_asset != asset->id &&
+							!ids.insert(inherited_member.id).second)
+							return Fail("inherited variable ID conflicts with a source declaration");
+				}
+				if (class_members)
+				for (const auto& inherited_member : class_member_lookup.at(asset->id))
+				{
+					const Id member_id = inherited_member.id;
+					const Member& member = *inherited_member.member;
 					const auto type = ParsePinType(member.type);
 					if (type && IsStructType(*type))
 					{

@@ -2,6 +2,7 @@
 
 #include "GraphCanvas.h"
 #include "../ActorScriptValues.h"
+#include "ClassInheritance.h"
 #include "Compiler.h"
 #include "EngineBindingSignatures.h"
 #include "GraphAssetRegistry.h"
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <charconv>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -494,9 +496,9 @@ namespace bitforge::editor
 			play_stats = Place(ui.create_text_box(controls,""),10,510,rail-20,30,true);
 			member_list = Place(ui.create_dropdown(controls,{"New variable"},0,[this] { SelectMember(); }),
 				10,547,rail-20,29,true);
-			member_spec = Place(ui.create_editable_text(controls,"variable:i32=0"),
+			member_spec = Place(ui.create_editable_text(controls,"variable:i32=0 or base:<class name/ID>"),
 				10,582,rail-20,29,true);
-			Button("Add / save variable",Action::ApplyVariable,10,616,rail-20,true);
+			Button("Apply variable / base",Action::ApplyVariable,10,616,rail-20,true);
 			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
 			built = true;
 			RefreshAssets();
@@ -551,6 +553,46 @@ namespace bitforge::editor
 			ChooseGraph();
 		}
 
+		std::vector<const Source*> ClassSources(const Source* replacement = nullptr) const
+		{
+			std::vector<const Source*> sources;
+			const Id current_id = document ? document->Current().logic.id : 0;
+			if (replacement)
+				sources.push_back(replacement);
+			else if (document)
+				sources.push_back(&document->Current().logic);
+			for (const auto& [id, asset] : project_assets.Assets())
+				if (id != current_id && (!replacement || id != replacement->id))
+					sources.push_back(&asset.source);
+			return sources;
+		}
+
+		bool CurrentClassMembers(std::map<Id, std::vector<ClassVariableMember>>& members,
+			ClassInheritanceError& error) const
+		{
+			const auto sources = ClassSources();
+			return ResolveClassInheritance(sources, members, error);
+		}
+
+		const Member* FindClassVariable(Id member_id) const
+		{
+			if (!document || member_id == 0)
+				return nullptr;
+			std::map<Id, std::vector<ClassVariableMember>> members;
+			ClassInheritanceError error;
+			if (CurrentClassMembers(members, error))
+			{
+				const auto asset = members.find(document->Current().logic.id);
+				if (asset != members.end())
+					if (const auto found = std::ranges::find(asset->second, member_id, &ClassVariableMember::id);
+						found != asset->second.end())
+						return found->member;
+			}
+			const auto direct = document->Current().logic.members.find(member_id);
+			return direct != document->Current().logic.members.end() && direct->second.kind == MemberKind::Variable ?
+				&direct->second : nullptr;
+		}
+
 		void SelectMember()
 		{
 			const auto index = ui.selected_index(member_list);
@@ -558,9 +600,8 @@ namespace bitforge::editor
 			std::string value = "variable:i32=0";
 			if (document && selected_member != 0)
 			{
-				const auto found = document->Current().logic.members.find(selected_member);
-				if (found != document->Current().logic.members.end() && found->second.kind == MemberKind::Variable)
-					value = found->second.name + ":" + found->second.type + "=" + found->second.default_value;
+				if (const Member* member = FindClassVariable(selected_member))
+					value = member->name + ":" + member->type + "=" + member->default_value;
 			}
 			(void)ui.set_text(member_spec,std::move(value));
 		}
@@ -691,17 +732,22 @@ namespace bitforge::editor
 			bool selection_found = selected_member == 0;
 			if (document)
 			{
-				for (const auto& [id,member] : document->Current().logic.members)
+				std::map<Id, std::vector<ClassVariableMember>> class_members;
+				ClassInheritanceError inheritance_error;
+				if (CurrentClassMembers(class_members, inheritance_error))
 				{
-					if (member.kind != MemberKind::Variable)
-						continue;
-					if (id == selected_member)
+					if (const auto asset = class_members.find(document->Current().logic.id); asset != class_members.end())
+					for (const auto& inherited : asset->second)
 					{
-						index = labels.size();
-						selection_found = true;
+						if (inherited.id == selected_member)
+						{
+							index = labels.size();
+							selection_found = true;
+						}
+						members_in_ui.push_back(inherited.id);
+						const bool is_inherited = inherited.declaring_asset != document->Current().logic.id;
+						labels.push_back((is_inherited ? "[inherited] " : "") + inherited.member->name);
 					}
-					members_in_ui.push_back(id);
-					labels.push_back(member.name);
 				}
 			}
 			if (!selection_found)
@@ -739,6 +785,64 @@ namespace bitforge::editor
 				return true;
 			const auto parsed = ParsePinType(type);
 			return parsed && (!IsStructType(*parsed) || default_value.empty());
+		}
+
+		bool ApplyBaseClassSpec(std::string_view text, Diagnostic& diagnostic)
+		{
+			if (!text.starts_with("base:"))
+				return false;
+			if (!document || document->Current().logic.kind != AssetKind::Class)
+			{
+				diagnostic.message = "only class assets can inherit from a base class";
+				return true;
+			}
+			const std::string_view target = text.substr(5);
+			Id base_class = 0;
+			if (target != "none" && target != "0")
+			{
+				Id numeric_id = 0;
+				const auto parsed = std::from_chars(target.data(), target.data() + target.size(), numeric_id);
+				if (!target.empty() && parsed.ec == std::errc{} && parsed.ptr == target.data() + target.size() &&
+					std::to_string(numeric_id) == target)
+				{
+					base_class = numeric_id;
+				}
+				else
+				{
+					for (const Source* source : ClassSources())
+					{
+						if (source->kind != AssetKind::Class || source->name != target)
+							continue;
+						if (base_class != 0)
+						{
+							diagnostic.message = "base class name is ambiguous; use its stable asset ID";
+							return true;
+						}
+						base_class = source->id;
+					}
+				}
+				if (base_class == 0)
+				{
+					diagnostic.message = "base class must be a project class name or stable asset ID";
+					return true;
+				}
+			}
+
+			Source candidate = document->Current().logic;
+			if (base_class == 0)
+				candidate.metadata.erase(BaseClassMetadataKey);
+			else
+				candidate.metadata[BaseClassMetadataKey] = std::to_string(base_class);
+			const auto sources = ClassSources(&candidate);
+			std::map<Id, std::vector<ClassVariableMember>> members;
+			ClassInheritanceError inheritance_error;
+			if (!ResolveClassInheritance(sources, members, inheritance_error))
+			{
+				diagnostic.message = std::move(inheritance_error.message);
+				return true;
+			}
+			(void)document->SetBaseClass(base_class, diagnostic);
+			return true;
 		}
 
 		void ChooseGraph()
@@ -3124,14 +3228,31 @@ namespace bitforge::editor
 				}
 				if (const auto value = ui.text(member_spec))
 				{
+					if (ApplyBaseClassSpec(value.value(),diag))
+					{
+						if (diag.message.empty())
+						{
+							selected_member = 0;
+							RefreshMembers();
+							Status("Base class updated");
+						}
+						else
+							Status(diag.message);
+						break;
+					}
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value. Leave the value empty for a declared struct.");
+						Status("Use name:type=value, or base:<class name/ID> (base:none clears it).");
 						break;
 					}
 					if (selected_member != 0)
 					{
+						if (!document->Current().logic.members.contains(selected_member))
+						{
+							Status("Inherited variables are read-only here; edit them in the base class.");
+							break;
+						}
 						if (document->UpdateVariable(selected_member,std::move(name),std::move(type),
 							std::move(default_value),diag))
 						{
@@ -3142,7 +3263,33 @@ namespace bitforge::editor
 					}
 					else
 					{
-						const Id id = document->NewId();
+						std::map<Id, std::vector<ClassVariableMember>> class_members;
+						ClassInheritanceError inheritance_error;
+						if (!CurrentClassMembers(class_members, inheritance_error))
+						{
+							Status(inheritance_error.message);
+							break;
+						}
+						const auto asset = class_members.find(document->Current().logic.id);
+						if (asset != class_members.end())
+						{
+							if (std::ranges::any_of(asset->second,
+								[&](const ClassVariableMember& member) { return member.member->name == name; }))
+							{
+								Status("A class cannot reuse an existing or inherited variable name.");
+								break;
+							}
+						}
+						Id id = document->NewId();
+						while (id != 0 && asset != class_members.end() &&
+							std::ranges::any_of(asset->second,
+								[&](const ClassVariableMember& member) { return member.id == id; }))
+							id = document->NewId();
+						if (id == 0)
+						{
+							Status("No unused stable ID is available for this variable.");
+							break;
+						}
 						if (document->AddVariable(id,std::move(name),std::move(type),
 							std::move(default_value),diag))
 						{
