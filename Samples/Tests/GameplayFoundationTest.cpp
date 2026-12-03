@@ -8,6 +8,30 @@
 
 namespace
 {
+	constexpr wi::gameplay::TypeId INHERITANCE_BASE_TYPE = wi::gameplay::StableId("bitforge.tests.NativeBase");
+	constexpr wi::gameplay::TypeId INHERITANCE_DERIVED_TYPE = wi::gameplay::StableId("bitforge.tests.NativeDerived");
+	constexpr wi::gameplay::TypeId INHERITANCE_OTHER_TYPE = wi::gameplay::StableId("bitforge.tests.NativeOther");
+	constexpr wi::gameplay::MemberId INHERITED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeBase.value");
+	constexpr wi::gameplay::MemberId DERIVED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeDerived.value");
+	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
+	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
+	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
+	struct NativeBaseComponent
+	{
+		float value = 2.0f;
+		int inherited_calls = 0;
+		int overridden_calls = 0;
+	};
+	struct NativeDerivedComponent
+	{
+		uint64_t prefix = 0xB17F0A63ull;
+		NativeBaseComponent base;
+		float derived_value = 5.0f;
+	};
+	NativeDerivedComponent native_derived_component;
+	int native_lifecycle_events[6]{};
+	int native_lifecycle_event_count = 0;
+
 	int start_count = 0;
 	int update_count = 0;
 	int stop_count = 0;
@@ -40,11 +64,233 @@ namespace
 	{
 		++stop_count;
 	}
+
+	void* GetNativeBase(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
+	{
+		const auto* actor = scene.gameplay_actors.GetComponent(entity);
+		return actor != nullptr && actor->type_id == INHERITANCE_DERIVED_TYPE ? &native_derived_component.base : nullptr;
+	}
+
+	void* GetNativeDerived(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
+	{
+		const auto* actor = scene.gameplay_actors.GetComponent(entity);
+		return actor != nullptr && actor->type_id == INHERITANCE_DERIVED_TYPE ? &native_derived_component : nullptr;
+	}
+
+	void* CastNativeDerivedToBase(void* component) noexcept
+	{
+		return &static_cast<NativeDerivedComponent*>(component)->base;
+	}
+
+	void* GetNativeOther(wi::scene::Scene&, wi::ecs::Entity) noexcept
+	{
+		return nullptr;
+	}
+
+	bool ReadNativeBaseValue(void* component, uint64_t& value) noexcept
+	{
+		value = std::bit_cast<uint32_t>(static_cast<NativeBaseComponent*>(component)->value);
+		return true;
+	}
+
+	bool WriteNativeBaseValue(void* component, uint64_t value) noexcept
+	{
+		static_cast<NativeBaseComponent*>(component)->value = std::bit_cast<float>(static_cast<uint32_t>(value));
+		return true;
+	}
+
+	bool ReadNativeDerivedValue(void* component, uint64_t& value) noexcept
+	{
+		value = std::bit_cast<uint32_t>(static_cast<NativeDerivedComponent*>(component)->derived_value);
+		return true;
+	}
+
+	bool WriteNativeDerivedValue(void* component, uint64_t value) noexcept
+	{
+		static_cast<NativeDerivedComponent*>(component)->derived_value = std::bit_cast<float>(static_cast<uint32_t>(value));
+		return true;
+	}
+
+	bool CallNativeBase(void* component) noexcept
+	{
+		++static_cast<NativeBaseComponent*>(component)->inherited_calls;
+		return true;
+	}
+
+	bool CallNativeBaseLegacy(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
+	{
+		auto* component = static_cast<NativeBaseComponent*>(GetNativeBase(scene, entity));
+		if (component == nullptr)
+			return false;
+		++component->inherited_calls;
+		return true;
+	}
+
+	bool OverrideNativeCall(void* component) noexcept
+	{
+		++static_cast<NativeDerivedComponent*>(component)->base.overridden_calls;
+		return true;
+	}
+
+	void PushNativeLifecycleEvent(int event) noexcept
+	{
+		if (native_lifecycle_event_count < 6)
+			native_lifecycle_events[native_lifecycle_event_count++] = event;
+	}
+
+	void OnNativeBaseStart(wi::scene::Scene&, wi::ecs::Entity) noexcept { PushNativeLifecycleEvent(1); }
+	void OnNativeDerivedStart(wi::scene::Scene&, wi::ecs::Entity) noexcept { PushNativeLifecycleEvent(2); }
+	void OnNativeBaseUpdate(wi::scene::Scene&, wi::ecs::Entity, float) noexcept { PushNativeLifecycleEvent(3); }
+	void OnNativeDerivedUpdate(wi::scene::Scene&, wi::ecs::Entity, float) noexcept { PushNativeLifecycleEvent(4); }
+	void OnNativeBaseStop(wi::scene::Scene&, wi::ecs::Entity) noexcept { PushNativeLifecycleEvent(6); }
+	void OnNativeDerivedStop(wi::scene::Scene&, wi::ecs::Entity) noexcept { PushNativeLifecycleEvent(5); }
 }
 
 int main()
 {
 	using namespace wi::gameplay;
+
+	TypeRegistry inheritance_registry;
+	TypeDescriptor native_base;
+	native_base.id = INHERITANCE_BASE_TYPE;
+	native_base.name = "bitforge.tests.NativeBase";
+	native_base.get_component = GetNativeBase;
+	native_base.lifecycle = { OnNativeBaseStart, OnNativeBaseUpdate, OnNativeBaseStop };
+	TypeDescriptor native_orphan;
+	native_orphan.id = StableId("bitforge.tests.NativeOrphan");
+	native_orphan.name = "bitforge.tests.NativeOrphan";
+	native_orphan.get_component = GetNativeBase;
+	native_orphan.base_type = StableId("bitforge.tests.MissingBase");
+	native_orphan.cast_base = CastNativeDerivedToBase;
+	if (!Check(!inheritance_registry.RegisterType(native_orphan), "unregistered native base type was accepted") ||
+		!Check(inheritance_registry.RegisterType(native_base), "native base type registration failed"))
+		return 1;
+	PropertyDescriptor inherited_value;
+	inherited_value.id = INHERITED_VALUE_PROPERTY;
+	inherited_value.name = "value";
+	inherited_value.read = ReadNativeBaseValue;
+	inherited_value.write = WriteNativeBaseValue;
+	if (!Check(inheritance_registry.RegisterProperty(INHERITANCE_BASE_TYPE, inherited_value),
+		"native base property registration failed"))
+		return 1;
+	FunctionDescriptor inherited_call;
+	inherited_call.id = INHERITED_CALL;
+	inherited_call.name = "Call";
+	inherited_call.invoke_component = CallNativeBase;
+	FunctionDescriptor base_only_call;
+	base_only_call.id = INHERITED_BASE_ONLY_CALL;
+	base_only_call.name = "BaseOnlyCall";
+	base_only_call.invoke_component = CallNativeBase;
+	FunctionDescriptor legacy_base_call;
+	legacy_base_call.id = INHERITED_LEGACY_CALL;
+	legacy_base_call.name = "LegacyCall";
+	legacy_base_call.invoke = CallNativeBaseLegacy;
+	if (!Check(inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_call) &&
+		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, base_only_call) &&
+		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, legacy_base_call),
+		"native base function registration failed"))
+		return 1;
+	TypeDescriptor native_derived;
+	native_derived.id = INHERITANCE_DERIVED_TYPE;
+	native_derived.name = "bitforge.tests.NativeDerived";
+	native_derived.get_component = GetNativeDerived;
+	native_derived.lifecycle = { OnNativeDerivedStart, OnNativeDerivedUpdate, OnNativeDerivedStop };
+	native_derived.base_type = INHERITANCE_BASE_TYPE;
+	native_derived.cast_base = CastNativeDerivedToBase;
+	if (!Check(inheritance_registry.RegisterType(native_derived), "native derived type registration failed"))
+		return 1;
+	PropertyDescriptor shadowed_property = inherited_value;
+	PropertyDescriptor shadowed_property_id = inherited_value;
+	shadowed_property_id.name = "renamed_value";
+	PropertyDescriptor shadowed_property_name = inherited_value;
+	shadowed_property_name.id = StableId("bitforge.tests.NativeDerived.shadowedValue");
+	if (!Check(!inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, shadowed_property) &&
+		!inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, shadowed_property_id) &&
+		!inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, shadowed_property_name),
+		"native derived property shadowed an inherited member ID or name"))
+		return 1;
+	PropertyDescriptor derived_value;
+	derived_value.id = DERIVED_VALUE_PROPERTY;
+	derived_value.name = "derived_value";
+	derived_value.read = ReadNativeDerivedValue;
+	derived_value.write = WriteNativeDerivedValue;
+	FunctionDescriptor invalid_override = inherited_call;
+	invalid_override.name = "OtherCall";
+	invalid_override.invoke_component = OverrideNativeCall;
+	FunctionDescriptor invalid_override_name = inherited_call;
+	invalid_override_name.id = StableId("bitforge.tests.NativeDerived.OtherCall");
+	invalid_override_name.invoke_component = OverrideNativeCall;
+	FunctionDescriptor override_call = inherited_call;
+	override_call.invoke_component = OverrideNativeCall;
+	if (!Check(!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name),
+		"native override changed its stable identity") ||
+		!Check(inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, derived_value),
+			"native derived property registration failed") ||
+		!Check(inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, override_call),
+			"native function override registration failed") ||
+		!Check(inheritance_registry.IsA(INHERITANCE_DERIVED_TYPE, INHERITANCE_BASE_TYPE) &&
+			!inheritance_registry.IsA(INHERITANCE_BASE_TYPE, INHERITANCE_DERIVED_TYPE),
+			"native type ancestry check was incorrect"))
+		return 1;
+	TypeDescriptor unrelated_native;
+	unrelated_native.id = INHERITANCE_OTHER_TYPE;
+	unrelated_native.name = "bitforge.tests.NativeOther";
+	unrelated_native.get_component = GetNativeOther;
+	const TypeDescriptor* inherited_property_owner = inheritance_registry.FindPropertyOwner(
+		INHERITANCE_DERIVED_TYPE, INHERITED_VALUE_PROPERTY);
+	const TypeDescriptor* overridden_function_owner = inheritance_registry.FindFunctionOwner(
+		INHERITANCE_DERIVED_TYPE, INHERITED_CALL);
+	if (!Check(inheritance_registry.RegisterType(unrelated_native), "unrelated native type registration failed") ||
+		!Check(inherited_property_owner != nullptr && inherited_property_owner->id == INHERITANCE_BASE_TYPE &&
+			overridden_function_owner != nullptr && overridden_function_owner->id == INHERITANCE_DERIVED_TYPE,
+			"native inherited lookup or derived override resolution was incorrect") ||
+		!Check(inheritance_registry.Freeze(), "native inheritance registry freeze failed"))
+		return 1;
+	wi::scene::Scene inheritance_scene;
+	ObjectRuntime inheritance_runtime(inheritance_scene, inheritance_registry);
+	native_derived_component = {};
+	const ObjectHandle missing_native_component = inheritance_runtime.CreateActor(INHERITANCE_OTHER_TYPE,
+		"Missing Native Component");
+	if (!Check(!missing_native_component.IsValid() && inheritance_scene.gameplay_actors.GetCount() == 0,
+		"actor creation accepted a registered type with no component instance"))
+		return 1;
+	const ObjectHandle derived_actor = inheritance_runtime.CreateActor(INHERITANCE_DERIVED_TYPE, "Derived Native Actor");
+	const wi::ecs::Entity derived_entity = inheritance_runtime.Resolve(derived_actor);
+	float inherited_read = 0;
+	float derived_read = 0;
+	if (!Check(derived_actor.IsValid() &&
+		inheritance_registry.GetComponentAs(inheritance_scene, derived_entity, INHERITANCE_DERIVED_TYPE,
+			INHERITANCE_BASE_TYPE) == &native_derived_component.base,
+		"native component pointer was not adjusted to the registered base") ||
+		!Check(inheritance_runtime.WriteFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, 7.25f) &&
+			inheritance_runtime.ReadFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, inherited_read) &&
+			inherited_read == 7.25f, "native inherited property dispatch failed") ||
+		!Check(inheritance_runtime.WriteFloat(derived_actor, DERIVED_VALUE_PROPERTY, 8.5f) &&
+			inheritance_runtime.ReadFloat(derived_actor, DERIVED_VALUE_PROPERTY, derived_read) && derived_read == 8.5f,
+			"native derived property dispatch failed") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_CALL) &&
+			native_derived_component.base.inherited_calls == 0 &&
+			native_derived_component.base.overridden_calls == 1,
+			"native inherited function override did not dispatch through the derived type") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
+			native_derived_component.base.inherited_calls == 1,
+			"native inherited base-only function did not receive an adjusted component pointer") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_LEGACY_CALL) &&
+			native_derived_component.base.inherited_calls == 2,
+			"inherited scene/entity callback compatibility failed") ||
+		!Check(!inheritance_runtime.ReadFloat(derived_actor, INHERITANCE_OTHER_TYPE,
+			INHERITED_VALUE_PROPERTY, inherited_read), "unrelated native receiver type was accepted"))
+		return 1;
+	inheritance_runtime.Start();
+	inheritance_runtime.Update(0.25f);
+	const bool destroyed_derived_actor = inheritance_runtime.DestroyActor(derived_actor);
+	if (!Check(destroyed_derived_actor && native_lifecycle_event_count == 6 &&
+		native_lifecycle_events[0] == 1 && native_lifecycle_events[1] == 2 &&
+		native_lifecycle_events[2] == 3 && native_lifecycle_events[3] == 4 &&
+		native_lifecycle_events[4] == 5 && native_lifecycle_events[5] == 6,
+		"native inherited lifecycle order was incorrect"))
+		return 1;
 
 	TypeRegistry registry;
 	if (!Check(RegisterExampleActorType(registry), "example actor registration failed"))

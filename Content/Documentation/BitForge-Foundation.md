@@ -64,6 +64,14 @@ Gameplay foundation ownership remains deliberately narrow:
 - The registry uses explicit stable FNV-1a IDs and rejects duplicate type/property/function IDs or names. Register the type first, then add properties and functions through the validating registration methods. Reflected scalar properties carry explicit type metadata for `bool`, `i32`, `f32`, `u32`, `f64`, `i64`, and `u64`, alongside native function callbacks. `ObjectRuntime` checks property type, handle generation, runtime identity, and thread affinity before access.
 - Runtime handles and lifecycle state are not serialized. Persist stable scene entity/component data, then recreate runtime handles after loading.
 
+### Native registered class inheritance prototype
+
+`TypeRegistry` supports a single registered native base type. Register the base first, then set the derived descriptor's `base_type` and `cast_base` adapter. The adapter converts the derived component pointer to its immediate base pointer. Inheritance is bounded to 64 registered types and registration rejects missing bases. Properties resolve derived-first and cannot shadow an inherited ID or name. Registered function overrides keep the same stable ID and name; lookup selects the nearest declaration. `ObjectRuntime` checks that an expected receiver type is an ancestor, obtains the owning component view through the adapter chain, and only then calls a property/function binding. Component-oriented functions receive that adjusted pointer; the existing scene/entity callback form remains supported.
+
+The registered descriptor is non-owning. The actual component must be owned by the `Scene` or by a scene-lifetime adapter, and each returned pointer is borrowed only for the synchronous owner-thread callback. `CreateActor()` and `TrackActor()` reject a type whose component getter fails. The callback code and cast adapters must outlive the frozen registry. Start and update callbacks run base-to-derived; stop runs derived-to-base. All three remain synchronous and nonthrowing. Do not retain component pointers or mutate/destroy an actor during a callback; queue structural changes for a safe point.
+
+This is an engine-side registration prototype. The graph compiler does not yet bind visual classes to native base IDs, generate visual C++ subclasses, or dispatch C++ virtual overrides. Interfaces and arbitrary C++-to-script calls remain unsupported. `GameplayFoundationTest` checks base pointer adjustment, inherited scalar access, inherited/overridden function dispatch, receiver validation, missing-component rejection, stable override identity, and lifecycle order.
+
 The focused test in `Samples/Tests/GameplayFoundationTest.cpp` covers explicit registration/freeze behavior, property reads/writes, native invocation, lifecycle callbacks, stale and cross-runtime handles, external scene removal, off-thread operation rejection, and component serialization. Development, Release, ASan/UBSan Debug, and a separate TSAN Debug configuration each passed `GameplayFoundationTest` 1/1 after adding the thread guard.
 
 ## Jobs, threads, and future script boundaries
@@ -98,7 +106,7 @@ The current CMake foundation keeps the legacy engine's exception policy target-l
 | Job system, resource manager, audio, animation, terrain, importers | Retain and extend | These provide broad existing functionality; audit threading and coordinate conversion as each feature is integrated. |
 | Editor | Retain and rebrand | The editor already exercises engine systems and import workflows; new scripting UI should wait for runtime semantics. |
 | Lua | Retain during transition | Existing scripts remain useful and must keep working until a later BitForge Scripting implementation reaches parity. |
-| Gameplay handles and native registration | Implemented as a small foundation | Adds safe generational runtime lookup and explicit native metadata without introducing a competing ECS or language runtime. |
+| Gameplay handles and native registration | Implemented as a small foundation; native single inheritance prototyped | Adds safe generational runtime lookup and explicit native metadata without introducing a competing ECS or language runtime. Graph-class binding, interfaces, generated subclasses, and cross-language virtual dispatch remain pending. |
 | BitForge Scripting compiler, VM, hot swapping, graph editor, VeyraUI | Defer | Explicitly outside this preparation scope. |
 
 ## Remaining verification

@@ -3,6 +3,7 @@
 #include "wiScene.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cassert>
@@ -14,6 +15,71 @@ namespace wi::gameplay
 {
 	namespace
 	{
+		constexpr size_t MAX_NATIVE_INHERITANCE_DEPTH = 64;
+
+		bool BuildNativeTypeChain(const TypeRegistry& registry, TypeId type,
+			std::array<const TypeDescriptor*, MAX_NATIVE_INHERITANCE_DEPTH>& chain, size_t& count) noexcept
+		{
+			count = 0;
+			while (type != 0 && count < chain.size())
+			{
+				const TypeDescriptor* descriptor = registry.FindType(type);
+				if (descriptor == nullptr)
+					return false;
+				chain[count++] = descriptor;
+				type = descriptor->base_type;
+			}
+			return type == 0;
+		}
+
+		void InvokeLifecycleStart(const TypeRegistry& registry, wi::scene::Scene& scene,
+			wi::ecs::Entity entity, TypeId actual_type) noexcept
+		{
+			std::array<const TypeDescriptor*, MAX_NATIVE_INHERITANCE_DEPTH> chain{};
+			size_t count = 0;
+			if (!BuildNativeTypeChain(registry, actual_type, chain, count))
+				return;
+			while (count > 0)
+			{
+				const TypeDescriptor* descriptor = chain[--count];
+				if (registry.GetComponentAs(scene, entity, actual_type, descriptor->id) != nullptr &&
+					descriptor->lifecycle.start != nullptr)
+					descriptor->lifecycle.start(scene, entity);
+			}
+		}
+
+		void InvokeLifecycleUpdate(const TypeRegistry& registry, wi::scene::Scene& scene,
+			wi::ecs::Entity entity, TypeId actual_type, float dt) noexcept
+		{
+			std::array<const TypeDescriptor*, MAX_NATIVE_INHERITANCE_DEPTH> chain{};
+			size_t count = 0;
+			if (!BuildNativeTypeChain(registry, actual_type, chain, count))
+				return;
+			for (size_t i = count; i > 0; --i)
+			{
+				const TypeDescriptor* descriptor = chain[i - 1];
+				if (registry.GetComponentAs(scene, entity, actual_type, descriptor->id) != nullptr &&
+					descriptor->lifecycle.update != nullptr)
+					descriptor->lifecycle.update(scene, entity, dt);
+			}
+		}
+
+		void InvokeLifecycleStop(const TypeRegistry& registry, wi::scene::Scene& scene,
+			wi::ecs::Entity entity, TypeId actual_type) noexcept
+		{
+			std::array<const TypeDescriptor*, MAX_NATIVE_INHERITANCE_DEPTH> chain{};
+			size_t count = 0;
+			if (!BuildNativeTypeChain(registry, actual_type, chain, count))
+				return;
+			for (size_t i = 0; i < count; ++i)
+			{
+				const TypeDescriptor* descriptor = chain[i];
+				if (registry.GetComponentAs(scene, entity, actual_type, descriptor->id) != nullptr &&
+					descriptor->lifecycle.stop != nullptr)
+					descriptor->lifecycle.stop(scene, entity);
+			}
+		}
+
 		std::atomic<uint64_t> next_object_value{ 1 };
 
 		uint64_t AllocateObjectValue() noexcept
@@ -611,11 +677,23 @@ namespace wi::gameplay
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
 	{
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr
-			|| !descriptor.properties.empty() || !descriptor.functions.empty())
+			|| !descriptor.properties.empty() || !descriptor.functions.empty() ||
+			(descriptor.base_type == 0) != (descriptor.cast_base == nullptr))
 			return false;
+		if (descriptor.base_type != 0)
+		{
+			if (FindType(descriptor.base_type) == nullptr)
+				return false;
+			// Base types must already be registered, which prevents inheritance cycles.
+			size_t depth = 1;
+			for (const TypeDescriptor* base = FindType(descriptor.base_type); base != nullptr && base->base_type != 0;
+				base = FindType(base->base_type))
+				if (++depth >= MAX_NATIVE_INHERITANCE_DEPTH)
+					return false;
+		}
 		for (const auto& entry : types)
 		{
-			if (entry.second.name == descriptor.name)
+			if (entry.first == descriptor.id || entry.second.name == descriptor.name)
 				return false;
 		}
 		return types.emplace(descriptor.id, std::move(descriptor)).second;
@@ -631,6 +709,23 @@ namespace wi::gameplay
 		auto it = types.find(type);
 		if (it == types.end())
 			return false;
+		if (it->second.base_type != 0)
+		{
+			const TypeDescriptor* inherited = FindPropertyOwner(it->second.base_type, descriptor.id);
+			const TypeDescriptor* inherited_name_owner = nullptr;
+			for (TypeId base = it->second.base_type; base != 0;)
+			{
+				const TypeDescriptor* base_descriptor = FindType(base);
+				if (base_descriptor == nullptr)
+					return false;
+				for (const PropertyDescriptor& property : base_descriptor->properties)
+					if (property.name == descriptor.name)
+						inherited_name_owner = base_descriptor;
+				base = base_descriptor->base_type;
+			}
+			if (inherited != nullptr || inherited_name_owner != nullptr)
+				return false;
+		}
 
 		for (const auto& property : it->second.properties)
 		{
@@ -643,12 +738,32 @@ namespace wi::gameplay
 
 	bool TypeRegistry::RegisterFunction(TypeId type, FunctionDescriptor descriptor)
 	{
-		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.invoke == nullptr)
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() ||
+			((descriptor.invoke == nullptr) == (descriptor.invoke_component == nullptr)))
 			return false;
 
 		auto it = types.find(type);
 		if (it == types.end())
 			return false;
+		if (it->second.base_type != 0)
+		{
+			const FunctionDescriptor* inherited_by_id = FindFunction(it->second.base_type, descriptor.id);
+			const FunctionDescriptor* inherited_by_name = nullptr;
+			for (TypeId base = it->second.base_type; base != 0;)
+			{
+				const TypeDescriptor* base_descriptor = FindType(base);
+				if (base_descriptor == nullptr)
+					return false;
+				for (const FunctionDescriptor& function : base_descriptor->functions)
+					if (function.name == descriptor.name)
+						inherited_by_name = &function;
+				base = base_descriptor->base_type;
+			}
+			if ((inherited_by_id != nullptr || inherited_by_name != nullptr) &&
+				(inherited_by_id == nullptr || inherited_by_name == nullptr ||
+					inherited_by_id->id != descriptor.id || inherited_by_id->name != descriptor.name))
+				return false;
+		}
 
 		for (const auto& function : it->second.functions)
 		{
@@ -673,28 +788,91 @@ namespace wi::gameplay
 		return it == types.end() ? nullptr : &it->second;
 	}
 
-	const PropertyDescriptor* TypeRegistry::FindProperty(TypeId type, MemberId property) const
+	bool TypeRegistry::IsA(TypeId actual_type, TypeId expected_base) const noexcept
 	{
-		const TypeDescriptor* descriptor = FindType(type);
+		if (actual_type == 0 || expected_base == 0)
+			return false;
+		for (size_t depth = 0; depth < MAX_NATIVE_INHERITANCE_DEPTH && actual_type != 0; ++depth)
+		{
+			if (actual_type == expected_base)
+				return FindType(actual_type) != nullptr;
+			const TypeDescriptor* descriptor = FindType(actual_type);
+			if (descriptor == nullptr)
+				return false;
+			actual_type = descriptor->base_type;
+		}
+		return false;
+	}
+
+	void* TypeRegistry::GetComponentAs(wi::scene::Scene& scene, wi::ecs::Entity entity,
+		TypeId actual_type, TypeId expected_type) const noexcept
+	{
+		if (!IsA(actual_type, expected_type))
+			return nullptr;
+		const TypeDescriptor* descriptor = FindType(actual_type);
 		if (descriptor == nullptr)
 			return nullptr;
-		for (const PropertyDescriptor& candidate : descriptor->properties)
+		void* component = descriptor->get_component(scene, entity);
+		while (component != nullptr && descriptor->id != expected_type)
 		{
+			if (descriptor->base_type == 0 || descriptor->cast_base == nullptr)
+				return nullptr;
+			component = descriptor->cast_base(component);
+			descriptor = FindType(descriptor->base_type);
+			if (descriptor == nullptr)
+				return nullptr;
+		}
+		return component;
+	}
+
+	const PropertyDescriptor* TypeRegistry::FindProperty(TypeId type, MemberId property) const
+	{
+		const TypeDescriptor* owner = FindPropertyOwner(type, property);
+		if (owner == nullptr)
+			return nullptr;
+		for (const PropertyDescriptor& candidate : owner->properties)
 			if (candidate.id == property)
 				return &candidate;
+		return nullptr;
+	}
+
+	const TypeDescriptor* TypeRegistry::FindPropertyOwner(TypeId type, MemberId property) const
+	{
+		for (size_t depth = 0; depth < MAX_NATIVE_INHERITANCE_DEPTH && type != 0; ++depth)
+		{
+			const TypeDescriptor* descriptor = FindType(type);
+			if (descriptor == nullptr)
+				return nullptr;
+			for (const PropertyDescriptor& candidate : descriptor->properties)
+				if (candidate.id == property)
+					return descriptor;
+			type = descriptor->base_type;
 		}
 		return nullptr;
 	}
 
 	const FunctionDescriptor* TypeRegistry::FindFunction(TypeId type, MemberId function) const
 	{
-		const TypeDescriptor* descriptor = FindType(type);
-		if (descriptor == nullptr)
+		const TypeDescriptor* owner = FindFunctionOwner(type, function);
+		if (owner == nullptr)
 			return nullptr;
-		for (const FunctionDescriptor& candidate : descriptor->functions)
-		{
+		for (const FunctionDescriptor& candidate : owner->functions)
 			if (candidate.id == function)
 				return &candidate;
+		return nullptr;
+	}
+
+	const TypeDescriptor* TypeRegistry::FindFunctionOwner(TypeId type, MemberId function) const
+	{
+		for (size_t depth = 0; depth < MAX_NATIVE_INHERITANCE_DEPTH && type != 0; ++depth)
+		{
+			const TypeDescriptor* descriptor = FindType(type);
+			if (descriptor == nullptr)
+				return nullptr;
+			for (const FunctionDescriptor& candidate : descriptor->functions)
+				if (candidate.id == function)
+					return descriptor;
+			type = descriptor->base_type;
 		}
 		return nullptr;
 	}
@@ -807,7 +985,7 @@ namespace wi::gameplay
 			return {};
 		const TypeId type = component->type_id;
 		const TypeDescriptor* descriptor = registry->FindType(type);
-		if (descriptor == nullptr)
+		if (descriptor == nullptr || registry->GetComponentAs(*scene, entity, type, type) == nullptr)
 			return {};
 
 		uint32_t index;
@@ -836,8 +1014,7 @@ namespace wi::gameplay
 
 		if (started)
 		{
-			if (descriptor->lifecycle.start != nullptr)
-				descriptor->lifecycle.start(*scene, entity);
+			InvokeLifecycleStart(*registry, *scene, entity, type);
 			slots[index].started = true;
 		}
 		return handle;
@@ -1192,8 +1369,8 @@ namespace wi::gameplay
 
 		Slot& slot = slots[handle.index];
 		const TypeDescriptor* descriptor = registry->FindType(slot.type);
-		if (slot.started && descriptor != nullptr && descriptor->lifecycle.stop != nullptr)
-			descriptor->lifecycle.stop(*scene, entity);
+		if (slot.started && descriptor != nullptr)
+			InvokeLifecycleStop(*registry, *scene, entity, slot.type);
 
 		scene->Entity_Remove(entity);
 		Invalidate(handle.index);
@@ -1213,13 +1390,13 @@ namespace wi::gameplay
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
-		if (expected_type != 0 && actor->type_id != expected_type)
+		if (expected_type != 0 && !registry->IsA(actor->type_id, expected_type))
 			return false;
 		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
-		const TypeDescriptor* type = registry->FindType(actor->type_id);
-		if (descriptor == nullptr || descriptor->type != expected_property_type || type == nullptr)
+		const TypeDescriptor* owner = registry->FindPropertyOwner(actor->type_id, property);
+		if (descriptor == nullptr || descriptor->type != expected_property_type || owner == nullptr)
 			return false;
-		void* component = type->get_component(*scene, entity);
+		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		if (component == nullptr)
 			return false;
 		uint64_t read_value = 0;
@@ -1244,13 +1421,13 @@ namespace wi::gameplay
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
-		if (expected_type != 0 && actor->type_id != expected_type)
+		if (expected_type != 0 && !registry->IsA(actor->type_id, expected_type))
 			return false;
 		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
-		const TypeDescriptor* type = registry->FindType(actor->type_id);
-		if (descriptor == nullptr || descriptor->type != expected_property_type || type == nullptr)
+		const TypeDescriptor* owner = registry->FindPropertyOwner(actor->type_id, property);
+		if (descriptor == nullptr || descriptor->type != expected_property_type || owner == nullptr)
 			return false;
-		void* component = type->get_component(*scene, entity);
+		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		return component != nullptr && descriptor->write(component, value);
 	}
 
@@ -1290,12 +1467,18 @@ namespace wi::gameplay
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
 		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
-		if (expected_type != 0 && actor->type_id != expected_type)
+		if (expected_type != 0 && !registry->IsA(actor->type_id, expected_type))
 			return false;
 		const FunctionDescriptor* descriptor = registry->FindFunction(actor->type_id, function);
-		const TypeDescriptor* type = registry->FindType(actor->type_id);
-		return descriptor != nullptr && type != nullptr && type->get_component(*scene, entity) != nullptr
-			&& descriptor->invoke(*scene, entity);
+		const TypeDescriptor* owner = registry->FindFunctionOwner(actor->type_id, function);
+		if (descriptor == nullptr || owner == nullptr)
+			return false;
+		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
+		if (component == nullptr)
+			return false;
+		if (descriptor->invoke_component != nullptr)
+			return descriptor->invoke_component(component);
+		return descriptor->invoke != nullptr && descriptor->invoke(*scene, entity);
 	}
 
 	void ObjectRuntime::Start()
@@ -1316,8 +1499,8 @@ namespace wi::gameplay
 				continue;
 			}
 			const TypeDescriptor* descriptor = registry->FindType(slot.type);
-			if (descriptor != nullptr && descriptor->lifecycle.start != nullptr)
-				descriptor->lifecycle.start(*scene, entity);
+			if (descriptor != nullptr)
+				InvokeLifecycleStart(*registry, *scene, entity, slot.type);
 			slots[i].started = true;
 		}
 	}
@@ -1341,8 +1524,8 @@ namespace wi::gameplay
 				continue;
 			}
 			const TypeDescriptor* descriptor = registry->FindType(slot.type);
-			if (descriptor != nullptr && descriptor->lifecycle.update != nullptr)
-				descriptor->lifecycle.update(*scene, entity, dt);
+			if (descriptor != nullptr)
+				InvokeLifecycleUpdate(*registry, *scene, entity, slot.type, dt);
 		}
 	}
 
@@ -1359,8 +1542,8 @@ namespace wi::gameplay
 			const wi::ecs::Entity entity = Resolve({ i, slot.generation, runtime_id });
 			const TypeDescriptor* descriptor = registry->FindType(slot.type);
 			slot.started = false;
-			if (entity != wi::ecs::INVALID_ENTITY && descriptor != nullptr && descriptor->lifecycle.stop != nullptr)
-				descriptor->lifecycle.stop(*scene, entity);
+			if (entity != wi::ecs::INVALID_ENTITY && descriptor != nullptr)
+				InvokeLifecycleStop(*registry, *scene, entity, slot.type);
 		}
 	}
 

@@ -216,6 +216,9 @@ namespace wi::gameplay
 		MemberId id = 0;
 		std::string name;
 		bool (*invoke)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
+		// Component-oriented bindings can share a base implementation safely
+		// after TypeRegistry adjusts the pointer through the declared base chain.
+		bool (*invoke_component)(void* component) noexcept = nullptr;
 	};
 
 	struct LifecycleCallbacks
@@ -233,6 +236,9 @@ namespace wi::gameplay
 		LifecycleCallbacks lifecycle;
 		std::vector<PropertyDescriptor> properties;
 		std::vector<FunctionDescriptor> functions;
+		TypeId base_type = 0;
+		// Converts this type's component pointer to its immediate native base.
+		void* (*cast_base)(void* component) noexcept = nullptr;
 	};
 
 	// Register types explicitly during startup, then Freeze() before runtime use.
@@ -246,8 +252,15 @@ namespace wi::gameplay
 		bool Freeze();
 		bool IsFrozen() const { return frozen; }
 		const TypeDescriptor* FindType(TypeId type) const;
+		bool IsA(TypeId actual_type, TypeId expected_base) const noexcept;
 		const PropertyDescriptor* FindProperty(TypeId type, MemberId property) const;
+		const TypeDescriptor* FindPropertyOwner(TypeId type, MemberId property) const;
 		const FunctionDescriptor* FindFunction(TypeId type, MemberId function) const;
+		const TypeDescriptor* FindFunctionOwner(TypeId type, MemberId function) const;
+		// Returns the component adjusted to a registered ancestor type. The view
+		// is borrowed from the Scene and must not outlive its component storage.
+		void* GetComponentAs(wi::scene::Scene& scene, wi::ecs::Entity entity,
+			TypeId actual_type, TypeId expected_type) const noexcept;
 
 	private:
 		bool frozen = false;
