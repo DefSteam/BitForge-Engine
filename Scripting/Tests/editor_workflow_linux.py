@@ -1428,6 +1428,14 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
+            click(480,674) # Enter a new project folder name.
+            type_text("CreatedDuringSmoke")
+            capture("project-content-folder-name.png")
+            click(650,674) # Create the folder in the active content root.
+            time.sleep(.25)
+            capture("project-content-created-folder.png")
+            assert (work / "ProjectContent" / "CreatedDuringSmoke").is_dir(), \
+                "content browser did not create the requested project folder"
             (work / "ProjectContent" / "NewWhileOpen.txt").write_text("refresh smoke")
             time.sleep(1.25)
             capture("project-content-refreshed.png")

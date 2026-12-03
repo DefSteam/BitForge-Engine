@@ -43,6 +43,8 @@ public:
 
 	wi::gui::Button openFolderButton;
 	wi::gui::Button importButton;
+	wi::gui::Button createFolderButton;
+	wi::gui::TextInputField createFolderField;
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;

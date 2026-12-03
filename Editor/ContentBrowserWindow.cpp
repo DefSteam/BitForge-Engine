@@ -16,6 +16,15 @@ namespace
 				return false;
 		return true;
 	}
+
+	std::filesystem::path PathFromUtf8(std::string_view text)
+	{
+		std::u8string encoded;
+		encoded.reserve(text.size());
+		for (const auto ch : text)
+			encoded.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
+		return std::filesystem::path(encoded);
+	}
 }
 
 void ContentBrowserWindow::Create(EditorComponent* _editor)
@@ -103,11 +112,17 @@ void ContentBrowserWindow::Update(const wi::Canvas& canvas, float dt)
 			openFolderButton.sprites[i].params.corners_rounding[1].radius = radius;
 			openFolderButton.sprites[i].params.corners_rounding[2].radius = radius;
 			openFolderButton.sprites[i].params.corners_rounding[3].radius = radius;
+			createFolderButton.sprites[i].params.enableCornerRounding();
+			createFolderButton.sprites[i].params.corners_rounding[0].radius = radius;
+			createFolderButton.sprites[i].params.corners_rounding[1].radius = radius;
+			createFolderButton.sprites[i].params.corners_rounding[2].radius = radius;
+			createFolderButton.sprites[i].params.corners_rounding[3].radius = radius;
 		}
 		else
 		{
 			sprites[i].params.disableCornerRounding();
 			openFolderButton.sprites[i].params.disableCornerRounding();
+			createFolderButton.sprites[i].params.disableCornerRounding();
 		}
 	}
 
@@ -212,6 +227,16 @@ void ContentBrowserWindow::ResizeLayout()
 	importButton.SetPos(XMFLOAT2(translation.x + width - separator + padding, translation.y + scale.y - importButton.GetSize().y - padding));
 	importButton.SetSize(XMFLOAT2(separator - padding * 2, importButton.GetSize().y));
 	importButton.AttachTo(this);
+
+	createFolderField.Detach();
+	createFolderField.SetPos(XMFLOAT2(translation.x + separator + 10, translation.y + scale.y - 35));
+	createFolderField.SetSize(XMFLOAT2(190, 25));
+	createFolderField.AttachTo(this);
+
+	createFolderButton.Detach();
+	createFolderButton.SetPos(XMFLOAT2(translation.x + separator + 210, translation.y + scale.y - 35));
+	createFolderButton.SetSize(XMFLOAT2(130, 25));
+	createFolderButton.AttachTo(this);
 
 	size_t seli = 0;
 	for (auto& x : folderButtons)
@@ -385,6 +410,8 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 
 		RemoveWidget(&openFolderButton);
 		RemoveWidget(&importButton);
+		RemoveWidget(&createFolderField);
+		RemoveWidget(&createFolderButton);
 		openFolderButton.Create(ICON_OPEN " Go to location");
 		openFolderButton.SetSize(XMFLOAT2(60, 60));
 
@@ -500,6 +527,53 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						SetSelection(SELECTION_PROJECT_CONTENT);
 					});
 					AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+					createFolderField.Create("");
+					createFolderField.SetTooltip("New folder name. Use one path component.");
+					createFolderField.SetLocalizationEnabled(false);
+					createFolderField.SetCancelInputEnabled(false);
+					AddWidget(&createFolderField, wi::gui::Window::AttachmentOptions::NONE);
+					createFolderButton.Create("Create folder");
+					createFolderButton.SetTooltip("Create a folder inside the current project content folder");
+					createFolderButton.SetLocalizationEnabled(false);
+					createFolderButton.OnClick([this, current](wi::gui::EventArgs args) {
+						const auto name = createFolderField.GetValue();
+						const auto relative_name = PathFromUtf8(name);
+						if (name.empty() || name.find_first_of("/\\:") != std::string::npos ||
+							relative_name.has_root_path() || relative_name.has_parent_path() ||
+							relative_name == "." || relative_name == "..")
+						{
+							wi::backlog::post("BitForge Content Browser: enter a single folder name", wi::backlog::LogLevel::Error);
+							return;
+						}
+						wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+							[this, current, relative_name](uint64_t userdata) {
+								if (project_content_root >= editor->graphWorkspace.ProjectContentRootCount())
+									return;
+								std::error_code error;
+								const auto root = std::filesystem::canonical(
+									editor->graphWorkspace.ProjectContentRootPath(project_content_root), error);
+								if (error)
+									return;
+								const auto active = std::filesystem::canonical(root / project_content_folder, error);
+								if (error)
+									return;
+								const auto selected = std::filesystem::canonical(current, error);
+								if (error || active != selected || !IsPathWithin(active, root))
+								{
+									wi::backlog::post("BitForge Content Browser: active project folder changed", wi::backlog::LogLevel::Error);
+									return;
+								}
+								if (!std::filesystem::create_directory(active / relative_name, error) || error)
+								{
+									wi::backlog::post("BitForge Content Browser: could not create folder" +
+										(error ? ": " + error.message() : ": folder already exists"), wi::backlog::LogLevel::Error);
+									return;
+								}
+								createFolderField.SetValue("");
+								SetSelection(SELECTION_PROJECT_CONTENT);
+							});
+					});
+					AddWidget(&createFolderButton, wi::gui::Window::AttachmentOptions::NONE);
 					importButton.Create("Import file");
 					importButton.SetSize(XMFLOAT2(60, 60));
 					importButton.SetTooltip("Copy a file from disk into the current project content folder");
