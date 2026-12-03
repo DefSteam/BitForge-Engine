@@ -70,7 +70,7 @@ namespace bitforge::editor
 			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
 			"remainder", "negate", "string_concat", "string_byte_length"
 		};
-		constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool", "string", "object"};
+	constexpr std::array scalar_types{"i32", "u32", "f32", "f64", "i64", "u64", "bool", "string", "object", "strong_object"};
 
 		void Require(bool valid)
 		{
@@ -2059,7 +2059,7 @@ namespace bitforge::editor
 			const auto selected_scalar = ParsePinType(scalar_type).value_or(ValueType::I32);
 			const char* zero = type_option ? type_option->second.c_str() :
 				selected_scalar == ValueType::String ? "" : selected_scalar == ValueType::Bool ? "false" :
-				selected_scalar == ValueType::Object ? "null" : "0";
+				IsObjectType(selected_scalar) ? "null" : "0";
 			const auto exec = [&] { add(ExecIn,"in"); add(ExecOut,"then"); };
 			const auto& op = node.operation;
 			if (struct_node)
@@ -2072,7 +2072,7 @@ namespace bitforge::editor
 					});
 					const char* initial = declared_default != declared_pin_options.end() ?
 						declared_default->second.c_str() : value_type == ValueType::String ? "" :
-						value_type == ValueType::Bool ? "false" : value_type == ValueType::Object ? "null" : "0";
+						value_type == ValueType::Bool ? "false" : IsObjectType(value_type) ? "null" : "0";
 					add(DataIn, name.c_str(), field_type.c_str(), initial);
 				};
 				if (struct_node->kind == StructNodeOption::Kind::Make)
@@ -2185,7 +2185,8 @@ namespace bitforge::editor
 				});
 				exec();
 				add(DataIn,"value",type.c_str(), declared_default != declared_pin_options.end() ? declared_default->second.c_str() :
-						type == "string" ? "" : type == "bool" ? "false" : type == "object" ? "null" : "0");
+						type == "string" ? "" : type == "bool" ? "false" :
+						(type == "object" || type == "strong_object") ? "null" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
 			else if (op == "native")
@@ -2484,7 +2485,7 @@ namespace bitforge::editor
 				else
 					output << "(unavailable)";
 			}
-			else if (type == ValueType::Object)
+			else if (IsObjectType(type))
 			{
 				if (owned_text)
 					output << *owned_text;
@@ -2651,11 +2652,11 @@ namespace bitforge::editor
 				return;
 			}
 			const auto value = debug->InspectWatch(watches[choice.value()], world.get());
-			const auto object = value && value->type == ValueType::Object ?
-				debug->InspectObject(*world, value->value) : std::nullopt;
+			const auto object = value && IsObjectType(value->type) ?
+				debug->InspectObject(*world, value->type, value->value) : std::nullopt;
 			if (!object)
 			{
-				Status(value && value->type == ValueType::Object && value->value == 0 ?
+				Status(value && IsObjectType(value->type) && value->value == 0 ?
 					"The selected object value is null." : "The selected watch is not a live object value.");
 				return;
 			}

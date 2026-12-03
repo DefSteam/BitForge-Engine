@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Compiler.h"
+#include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
 namespace bitforge::scripting
@@ -42,6 +43,11 @@ namespace bitforge::scripting
 		BindingSignatures result;
 		if (!registry.IsFrozen())
 			return result;
+		if (!result.emplace(BindingId{SCRIPT_OBJECT_REFERENCE_BINDING_TYPE, RETAIN_MANAGED_OBJECT_BINDING},
+			Signature{{ValueType::Object}, ValueType::StrongObject}).second ||
+			!result.emplace(BindingId{SCRIPT_OBJECT_REFERENCE_BINDING_TYPE, WEAKEN_MANAGED_OBJECT_BINDING},
+				Signature{{ValueType::StrongObject}, ValueType::Object}).second)
+			return {};
 		for (const auto id : receiver_types)
 		{
 			const auto* type = registry.FindType(id);

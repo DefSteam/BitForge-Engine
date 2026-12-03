@@ -1839,6 +1839,38 @@ namespace
 		Require(!strong_access.Valid(strong_token) && runtime.CollectManagedActors() == 1 &&
 			runtime.Resolve(managed_handle) == wi::ecs::INVALID_ENTITY,
 			"resetting invocation strong-object storage releases and invalidates its managed target");
+		StrongObjectStorage language_storage(runtime);
+		context.strong_objects = language_storage.Access();
+		auto language_target = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Typed strong script target");
+		const auto language_handle = language_target.Handle();
+		const auto language_weak = EncodeU64(runtime.ObjectValue(language_handle));
+		const std::array<Scalar, 1> language_argument{language_weak};
+		const auto retained_vm = Execute(*verified, {390, 730}, language_argument, context.Host());
+		const auto retained_native = generated::graph_390_730(context.Host(), language_weak);
+		Scalar retained_vm_weak = 0;
+		Scalar retained_native_weak = 0;
+		Require(retained_vm.fault == Fault::None && retained_native.fault == Fault::None &&
+			language_storage.Access().Valid(retained_vm.value) && language_storage.Access().Valid(retained_native.value) &&
+			retained_vm.value == retained_native.value &&
+			language_storage.Access().ToObject(retained_vm.value, retained_vm_weak) && retained_vm_weak == language_weak &&
+			language_storage.Access().ToObject(retained_native.value, retained_native_weak) && retained_native_weak == language_weak,
+			"strong_object retain binding returns validated managed values in VM and generated C++");
+		const std::array<Scalar, 1> retained_vm_argument{retained_vm.value};
+		const auto weakened_vm = Execute(*verified, {390, 740}, retained_vm_argument, context.Host());
+		const auto weakened_native = generated::graph_390_740(context.Host(), retained_native.value);
+		Require(weakened_vm.fault == Fault::None && weakened_vm.value == language_weak &&
+			weakened_native.fault == Fault::None && weakened_native.value == language_weak,
+			"strong_object weaken binding returns matching validated object values in both backends");
+		language_target.Reset();
+		Require(runtime.CollectManagedActors() == 0 && language_storage.Access().Valid(retained_vm.value) &&
+			language_storage.Access().Valid(retained_native.value),
+			"typed strong values root their managed actor for the invocation lifetime");
+		language_storage.Reset();
+		Require(!language_storage.Access().Valid(retained_vm.value) &&
+			!language_storage.Access().Valid(retained_native.value) && runtime.CollectManagedActors() == 1 &&
+			runtime.Resolve(language_handle) == wi::ecs::INVALID_ENTITY,
+			"discarding typed strong values releases their actor and invalidates their tokens");
+		context.strong_objects = {};
 		auto invalid_member = boost;
 		invalid_member.members.at(350).default_value = "nan";
 		const Source* invalid_member_inputs[]{&invalid_member};

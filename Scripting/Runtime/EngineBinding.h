@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Execution.h"
+#include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
 #include <array>
@@ -236,6 +237,7 @@ namespace bitforge::scripting
 		StringAccess strings{};
 		StructAccess structs{};
 		ObjectAccess objects{};
+		StrongObjectAccess strong_objects{};
 
 		NativeHost Host() noexcept;
 	};
@@ -247,6 +249,14 @@ namespace bitforge::scripting
 			auto& binding = *static_cast<ActorBinding*>(context);
 			if (!id.type || !id.member)
 				return false;
+			if (id.type == SCRIPT_OBJECT_REFERENCE_BINDING_TYPE)
+			{
+				if (id.member == RETAIN_MANAGED_OBJECT_BINDING)
+					return arguments.size() == 1 && binding.strong_objects.Create(arguments.front(), result);
+				if (id.member == WEAKEN_MANAGED_OBJECT_BINDING)
+					return arguments.size() == 1 && binding.strong_objects.ToObject(arguments.front(), result);
+				return false;
+			}
 			if (binding.script_instance && binding.script_asset != 0 &&
 				id.type == ScriptVariableBindingTypeId(binding.script_asset))
 			{
@@ -345,7 +355,7 @@ namespace bitforge::scripting
 				}
 			}
 			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);
-		}, strings, structs, objects};
+		}, strings, structs, objects, strong_objects};
 	}
 
 	inline ObjectAccess MakeObjectAccess(wi::gameplay::ObjectRuntime& runtime) noexcept

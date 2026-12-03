@@ -137,10 +137,13 @@ namespace bitforge::scripting
 		}
 	};
 
-	inline bool ValidValue(ValueType type, Scalar value, StringAccess strings, ObjectAccess objects = {}) noexcept
+	inline bool ValidValue(ValueType type, Scalar value, StringAccess strings, ObjectAccess objects = {},
+		StrongObjectAccess strong_objects = {}) noexcept
 	{
 		if (type == ValueType::Object)
 			return objects.Valid(value);
+		if (type == ValueType::StrongObject)
+			return strong_objects.Valid(value);
 		if (type != ValueType::String)
 			return ValidScalar(type, value);
 		std::string_view ignored;

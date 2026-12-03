@@ -9,7 +9,7 @@
 
 namespace bitforge::scripting
 {
-	// A detached, value-only bytecode invocation on the engine's shared job system.
+	// A detached scalar-only bytecode invocation on the engine's shared job system.
 	// It holds verified code and arguments until completion, but has no engine host
 	// bindings, world references, strings, or struct storage. Dropping the last task
 	// handle requests cancellation and waits for its job to release the owned state.

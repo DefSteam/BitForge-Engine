@@ -1,6 +1,7 @@
 #include "DebugSession.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
+#include "ScriptObjectStorage.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "ScriptWorld.h"
@@ -1927,9 +1928,37 @@ namespace
 		};
 		Require(target_value != 0 && target_entity != wi::ecs::INVALID_ENTITY && session.Target(read) == TargetKind::Bytecode &&
 			run(session), "object values cross the interpreted debug call path");
+		StrongObjectStorage strong_values(runtime);
+		binding.strong_objects = strong_values.Access();
+		auto managed_target = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Debug strong script target");
+		const auto managed_handle = managed_target.Handle();
+		const auto managed_value = EncodeU64(runtime.ObjectValue(managed_handle));
+		const std::array<Scalar, 1> managed_argument{managed_value};
+		const FunctionId retain{source.id, 730}, weaken{source.id, 740};
+		const auto run_strong = [&](DebugSession& debug)
+		{
+			const auto strong = debug.RunLifecycle(retain, managed_argument, binding.Host());
+			Scalar weak = 0;
+			const std::array<Scalar, 1> strong_argument{strong.value};
+			const auto weakened = debug.RunLifecycle(weaken, strong_argument, binding.Host());
+			return strong.fault == Fault::None && strong_values.Access().Valid(strong.value) &&
+				strong_values.Access().ToObject(strong.value, weak) && weak == managed_value &&
+				weakened.fault == Fault::None && weakened.value == managed_value;
+		};
+		Require(session.Target(retain) == TargetKind::Bytecode && run_strong(session),
+			"managed strong values round-trip through the interpreted debug call path");
 		WaitForPatch(session);
 		Require(session.Target(read) == TargetKind::Native && run(session),
-			"object values cross the v8 native patch host");
+			"object values cross the v9 native patch host");
+		Require(session.Target(retain) == TargetKind::Native && run_strong(session),
+			"managed strong values round-trip through the native patch host");
+		managed_target.Reset();
+		Require(runtime.CollectManagedActors() == 0,
+			"debug invocation storage roots a managed actor after its external owner releases it");
+		strong_values.Reset();
+		Require(runtime.CollectManagedActors() == 1 && runtime.Resolve(managed_handle) == wi::ecs::INVALID_ENTITY,
+			"releasing debug invocation storage allows managed actor collection");
+		binding.strong_objects = {};
 
 		const std::array<Scalar, 1> null_argument{0};
 		const auto null_write = session.RunLifecycle(write, null_argument, binding.Host());

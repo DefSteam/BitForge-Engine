@@ -40,7 +40,15 @@ namespace bitforge::scripting
 		if (!handle)
 			return false;
 		auto reference = runtime.Retain(handle);
-		if (!reference.IsValid() || values.size() >= max_values)
+		if (!reference.IsValid())
+			return false;
+		for (std::size_t index = 0; index < values.size(); ++index)
+			if (values[index].IsValid() && values[index].Handle() == handle)
+			{
+				strong = EncodeU64((domain << slot_bits) | index);
+				return true;
+			}
+		if (values.size() >= max_values)
 			return false;
 		if (domain == 0)
 		{

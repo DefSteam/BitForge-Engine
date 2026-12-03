@@ -27,6 +27,7 @@ namespace bitforge::scripting
 			case ValueType::I64: return "Scalar";
 			case ValueType::String: return "Scalar";
 			case ValueType::Object: return "Scalar";
+			case ValueType::StrongObject: return "Scalar";
 			default: return "std::int32_t";
 			}
 		}
@@ -417,9 +418,11 @@ namespace bitforge::scripting
 						CheckStruct(output, type, "result.value");
 						FaultAt(output, "Runtime", step.source);
 					}
-					if (patch && type == ValueType::Object)
+					if (patch && IsObjectType(type))
 					{
-						output << "    if (!ValidValue(ValueType::Object,result.value,host.strings,host.objects)) ";
+						output << "    if (!ValidValue(";
+						WriteType(output, type);
+						output << ",result.value,host.strings,host.objects,host.strong_objects)) ";
 						FaultAt(output, "Runtime", step.source);
 					}
 					output << "    l" << step.destination << " = ";
@@ -440,7 +443,7 @@ namespace bitforge::scripting
 					{
 						output << "  if (!ValidValue(static_cast<ValueType>(" << static_cast<unsigned>(type) << "),";
 						WritePacked(output, type, "r" + std::to_string(arg));
-						output << ",host.strings,host.objects)) ";
+						output << ",host.strings,host.objects,host.strong_objects)) ";
 					}
 					FaultAt(output, "Native", step.source);
 				}
@@ -467,7 +470,7 @@ namespace bitforge::scripting
 						CheckStruct(output, type, "value");
 					else
 						output << "    if (!ValidValue(static_cast<ValueType>("
-							<< static_cast<unsigned>(type) << "),value,host.strings,host.objects)) ";
+							<< static_cast<unsigned>(type) << "),value,host.strings,host.objects,host.strong_objects)) ";
 					FaultAt(output, "Native", step.source);
 					output << "    l" << step.destination << " = ";
 					WriteFromScalar(output, fn.locals[step.destination].type, "value");
@@ -514,8 +517,12 @@ namespace bitforge::scripting
 					output << "  if (!IsCase_" << EnumTypeId(type) << "(static_cast<std::uint64_t>(r" << i << "))) ";
 				else if (type == ValueType::String)
 					output << "  if (!ValidValue(ValueType::String,r" << i << ",host.strings)) ";
-				else if (type == ValueType::Object)
-					output << "  if (!ValidValue(ValueType::Object,r" << i << ",host.strings,host.objects)) ";
+				else if (IsObjectType(type))
+				{
+					output << "  if (!ValidValue(";
+					WriteType(output, type);
+					output << ",r" << i << ",host.strings,host.objects,host.strong_objects)) ";
+				}
 				else if (IsStructType(type))
 					CheckStruct(output, type, "r" + std::to_string(i));
 				else
@@ -583,11 +590,13 @@ namespace bitforge::scripting
 					break;
 				}
 				case Terminator::Kind::Return:
-					if (end.value != NoSlot && fn.registers[end.value] == ValueType::Object)
+					if (end.value != NoSlot && IsObjectType(fn.registers[end.value]))
 					{
-						output << "  if (!ValidValue(ValueType::Object,";
-						WritePacked(output, ValueType::Object, "r" + std::to_string(end.value));
-						output << ",host.strings,host.objects)) ";
+						output << "  if (!ValidValue(";
+						WriteType(output, fn.registers[end.value]);
+						output << ',';
+						WritePacked(output, fn.registers[end.value], "r" + std::to_string(end.value));
+						output << ",host.strings,host.objects,host.strong_objects)) ";
 						FaultAt(output, "Runtime", end.source);
 					}
 					output << "  return {Fault::None,";
@@ -713,7 +722,7 @@ namespace bitforge::scripting
 		output << "}};\n"
 			<< "extern \"C\" const unsigned long long bitforge_patch_generation;\n"
 			<< "extern \"C\" __attribute__((visibility(\"default\"))) const PatchManifest* "
-			<< "bitforge_script_patch_v8() noexcept {\n"
+			<< "bitforge_script_patch_v9() noexcept {\n"
 			<< "  static const PatchManifest manifest{PatchABI,bitforge_patch_generation,entries.size(),entries.data()};\n"
 			<< "  return &manifest;\n}\n";
 	}

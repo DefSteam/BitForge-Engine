@@ -105,6 +105,8 @@ namespace bitforge::scripting
 	{
 		if (name == "object")
 			return ValueType::Object;
+		if (name == "strong_object")
+			return ValueType::StrongObject;
 		if (name.starts_with("enum:"))
 		{
 			Id id = 0;
@@ -140,6 +142,8 @@ namespace bitforge::scripting
 			Extent extent{1, fields.size()};
 			for (const auto& field : fields)
 			{
+				if (field.type == ValueType::StrongObject)
+					return false;
 				if (!IsStructType(field.type))
 					continue;
 				if (!self(self, field.type, remaining - 1))
@@ -164,14 +168,14 @@ namespace bitforge::scripting
 			separator == 0 || separator == std::string_view::npos)
 			return std::nullopt;
 		const auto type = ParsePinType(spec.substr(separator + 1));
-		if (!type || *type == ValueType::Void)
+		if (!type || *type == ValueType::Void || *type == ValueType::StrongObject)
 			return std::nullopt;
 		return StructFieldDeclaration{id, spec.substr(0, separator), *type};
 	}
 
 	bool ValidPinLiteral(ValueType type, std::string_view text)
 	{
-		if (type == ValueType::Object)
+		if (IsObjectType(type))
 			return text == "null";
 		if (IsEnumType(type))
 		{
@@ -216,6 +220,7 @@ namespace bitforge::scripting
 		case ValueType::F64: return "f64";
 		case ValueType::String: return "string";
 		case ValueType::Object: return "object";
+		case ValueType::StrongObject: return "strong_object";
 		}
 		return "?";
 	}
@@ -316,7 +321,7 @@ namespace bitforge::scripting
 					return {};
 				value.text = text;
 			}
-			else if (type == ValueType::Object)
+			else if (IsObjectType(type))
 			{
 				if (text != "null")
 					return {};
@@ -1446,6 +1451,8 @@ namespace bitforge::scripting
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
 					const auto type = ParsePinType(member.type);
+					if (type && *type == ValueType::StrongObject)
+						return Fail("strong object values are invocation-local and cannot be class fields", member_id);
 					if (type && IsStructType(*type))
 					{
 						const auto schema = layouts.find(*type);

@@ -135,7 +135,7 @@ namespace bitforge::scripting
 	public:
 		BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 			std::span<const Scalar> arguments = {}, Limits limits = {}, StringAccess strings = {}, StructAccess structs = {},
-			ObjectAccess objects = {});
+			ObjectAccess objects = {}, StrongObjectAccess strong_objects = {});
 		~BytecodeExecution();
 		BytecodeExecution(const BytecodeExecution&) = delete;
 		BytecodeExecution& operator=(const BytecodeExecution&) = delete;

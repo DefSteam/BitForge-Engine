@@ -138,6 +138,7 @@ namespace bitforge::scripting
 		StringAccess strings{};
 		StructAccess structs{};
 		ObjectAccess objects{};
+		StrongObjectAccess strong_objects{};
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.

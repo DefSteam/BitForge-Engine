@@ -2,6 +2,7 @@
 #include "CppBackend.h"
 #include "EngineBindingSignatures.h"
 #include "EngineBinding.h"
+#include "ScriptObjectStorage.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
@@ -468,7 +469,8 @@ namespace bitforge::scripting
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
 					if (!IsEnumType(parameters[i]) && !IsStructType(parameters[i]) &&
-						!ValidValue(parameters[i], args[i], invocation.native.strings, invocation.native.objects))
+						!ValidValue(parameters[i], args[i], invocation.native.strings, invocation.native.objects,
+							invocation.native.strong_objects))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;
@@ -486,7 +488,8 @@ namespace bitforge::scripting
 					{
 						const auto entry = target.module->Find(id);
 						const PatchHost host{&invocation, Call, Native, invocation.Operations(true),
-							invocation.native.strings, invocation.native.structs, invocation.native.objects};
+							invocation.native.strings, invocation.native.structs, invocation.native.objects,
+							invocation.native.strong_objects};
 						result = entry ? entry(host, args, count) : fault(Fault::InvalidEntry);
 					}
 					else
@@ -646,6 +649,7 @@ namespace bitforge::scripting
 		std::size_t update_actor = 0;
 		StringStorage paused_strings;
 		StructStorage paused_structs;
+		std::unique_ptr<StrongObjectStorage> paused_objects;
 		std::unique_ptr<BytecodeExecution> paused_update;
 		wi::gameplay::ObjectHandle paused_actor;
 		std::atomic<std::shared_ptr<const Targets>> active;
@@ -1312,8 +1316,20 @@ namespace bitforge::scripting
 
 	std::optional<DebugActorInspection> DebugSession::InspectObject(const ScriptWorld& world, Scalar value) const
 	{
-		if (!value || !world.objects)
+		return InspectObject(world, ValueType::Object, value);
+	}
+
+	std::optional<DebugActorInspection> DebugSession::InspectObject(const ScriptWorld& world, ValueType value_type, Scalar value) const
+	{
+		if (!IsObjectType(value_type) || !value || !world.objects)
 			return std::nullopt;
+		if (value_type == ValueType::StrongObject)
+		{
+			Scalar weak = 0;
+			if (!Paused() || !state->paused_objects || !state->paused_objects->Access().ToObject(value, weak))
+				return std::nullopt;
+			value = weak;
+		}
 		const auto handle = world.objects->ResolveObjectValue(DecodeU64(value));
 		const auto entity = world.objects->Resolve(handle);
 		const auto* actor = entity != wi::ecs::INVALID_ENTITY ? world.scene.gameplay_actors.GetComponent(entity) : nullptr;
@@ -1385,6 +1401,7 @@ namespace bitforge::scripting
 		state->paused_update.reset();
 		state->paused_strings.Reset();
 		state->paused_structs.Reset();
+		state->paused_objects.reset();
 		state->resumable_profile.Clear();
 		state->paused_actor = {};
 		state->update_world = nullptr;
@@ -1450,13 +1467,16 @@ namespace bitforge::scripting
 				probe.skip = NodeVisit{resume->location, resume->instruction, resume->depth};
 			else
 			{
+				s.paused_objects = std::make_unique<StrongObjectStorage>(*world.objects);
 				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id,
-					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access(), s.paused_structs.Access());
+					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access(), s.paused_structs.Access(),
+					MakeObjectAccess(*world.objects), s.paused_objects->Access());
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
 				s.paused_strings.Access(), s.paused_structs.Access(), MakeObjectAccess(*world.objects)};
+			binding.strong_objects = s.paused_objects->Access();
 			const auto capture = s.profile;
 			Invocation observer;
 			observer.profile = capture.get();
@@ -1474,6 +1494,7 @@ namespace bitforge::scripting
 			s.paused_update.reset();
 			s.paused_strings.Reset();
 			s.paused_structs.Reset();
+			s.paused_objects.reset();
 			if (result.result.fault != Fault::None)
 				return fail(result.result, result.fault_callers_written);
 			action = DebugResume::Wait;

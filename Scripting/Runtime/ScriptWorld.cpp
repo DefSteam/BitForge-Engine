@@ -1,4 +1,5 @@
 #include "ScriptWorld.h"
+#include "ScriptObjectStorage.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
 
@@ -220,8 +221,10 @@ namespace bitforge::scripting
 		}
 		StringStorage strings;
 		StructStorage structs;
+		StrongObjectStorage strong_objects(*objects);
 		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access(),
 			MakeObjectAccess(*objects)};
+		receiver.strong_objects = strong_objects.Access();
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;

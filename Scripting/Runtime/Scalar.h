@@ -9,7 +9,7 @@
 
 namespace bitforge::scripting
 {
-	enum class ValueType : std::uint64_t { Void, Bool, I32, F32, U32, F64, I64, U64, String, Object };
+	enum class ValueType : std::uint64_t { Void, Bool, I32, F32, U32, F64, I64, U64, String, Object, StrongObject };
 	inline constexpr std::uint64_t EnumTypeBit = UINT64_C(1) << 63;
 	inline constexpr std::uint64_t StructTypeBit = UINT64_C(1) << 62;
 
@@ -26,6 +26,11 @@ namespace bitforge::scripting
 	constexpr ValueType StructType(std::uint64_t id) noexcept
 	{
 		return static_cast<ValueType>(StructTypeBit | id);
+	}
+
+	constexpr bool IsObjectType(ValueType type) noexcept
+	{
+		return type == ValueType::Object || type == ValueType::StrongObject;
 	}
 
 	constexpr bool IsEnumType(ValueType type) noexcept
@@ -169,7 +174,7 @@ namespace bitforge::scripting
 		switch (op)
 		{
 		case Binary::Equal: case Binary::NotEqual:
-			return type == ValueType::Bool || type == ValueType::String || type == ValueType::Object ||
+			return type == ValueType::Bool || type == ValueType::String || IsObjectType(type) ||
 				IsNumeric(type) || IsEnumType(type);
 		case Binary::Less: case Binary::LessEqual:
 		case Binary::Greater: case Binary::GreaterEqual: return IsNumeric(type);
@@ -258,7 +263,7 @@ namespace bitforge::scripting
 			return true;
 		if (type == ValueType::Bool)
 			return value == 0 || value == 1;
-		if (type == ValueType::Object)
+		if (IsObjectType(type))
 			return value == 0; // null is the only object value that can be validated without a runtime host
 		return IsNumeric(type) && value == static_cast<std::int32_t>(value);
 	}

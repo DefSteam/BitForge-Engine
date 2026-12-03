@@ -32,7 +32,7 @@ namespace bitforge::scripting
 	{
 		bool WorkerSafe(ValueType type)
 		{
-			return type != ValueType::String && type != ValueType::Object && !IsStructType(type);
+			return type != ValueType::String && !IsObjectType(type) && !IsStructType(type);
 		}
 
 		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, std::string& error)

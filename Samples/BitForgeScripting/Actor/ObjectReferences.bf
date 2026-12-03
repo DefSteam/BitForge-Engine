@@ -67,3 +67,75 @@ graph 720 event "Object reference update"
   endnode
   edge 7202 7204
 endgraph
+graph 730 function "Retain managed object"
+  node 7301 "entry"
+    pin 7302 exec-out "then" "" ""
+    endpin
+    pin 7303 data-out "target" "object" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 7304 "local"
+    pin 7305 data-in "initial" "strong_object" "null"
+    endpin
+    pin 7306 data-out "value" "strong_object" ""
+    endpin
+  endnode
+  node 7307 "native"
+    meta "member" "11439710825021432257"
+    meta "result" "7304"
+    meta "type" "17747688302879030458"
+    pin 7308 exec-in "in" "" ""
+    endpin
+    pin 7309 data-in "arg0" "object" ""
+    endpin
+    pin 7310 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7311 "return"
+    pin 7312 exec-in "in" "" ""
+    endpin
+    pin 7313 data-in "value" "strong_object" ""
+    endpin
+  endnode
+  edge 7302 7308
+  edge 7303 7309
+  edge 7306 7313
+  edge 7310 7312
+endgraph
+graph 740 function "Weaken strong object"
+  node 7401 "entry"
+    pin 7402 exec-out "then" "" ""
+    endpin
+    pin 7403 data-out "target" "strong_object" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 7404 "local"
+    pin 7405 data-in "initial" "object" "null"
+    endpin
+    pin 7406 data-out "value" "object" ""
+    endpin
+  endnode
+  node 7407 "native"
+    meta "member" "11012348760864452519"
+    meta "result" "7404"
+    meta "type" "17747688302879030458"
+    pin 7408 exec-in "in" "" ""
+    endpin
+    pin 7409 data-in "arg0" "strong_object" ""
+    endpin
+    pin 7410 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7411 "return"
+    pin 7412 exec-in "in" "" ""
+    endpin
+    pin 7413 data-in "value" "object" ""
+    endpin
+  endnode
+  edge 7402 7408
+  edge 7403 7409
+  edge 7406 7413
+  edge 7410 7412
+endgraph

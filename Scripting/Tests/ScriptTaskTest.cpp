@@ -114,6 +114,29 @@ namespace
 			"reject task arguments before scheduling work");
 	}
 
+	void CheckObjectTasksRejected()
+	{
+		for (const auto type : {ValueType::Object, ValueType::StrongObject})
+		{
+			const FunctionId id{910, static_cast<Id>(type) + 1};
+			BytecodeFunction function;
+			function.signature = {{type}, type};
+			function.registers = {type};
+			function.blocks = {0};
+			function.code.push_back({Opcode::Return, 0});
+			function.source.push_back({id, 1, 0});
+			Bytecode bytecode{{id, std::move(function)}};
+			CompileError compile_error;
+			auto verified = VerifiedBytecode::Verify(std::move(bytecode), {}, compile_error);
+			Require(verified.has_value(), compile_error.message);
+			std::string error;
+			auto task = ScriptTask::Start(std::make_shared<const VerifiedBytecode>(std::move(*verified)),
+				id, {0}, {}, error);
+			Require(!task && error == "script tasks currently support scalar values only",
+				"detached tasks reject weak and strong object values");
+		}
+	}
+
 	void CheckBindingBoundary()
 	{
 		const FunctionId entry{900, 901};
@@ -261,6 +284,7 @@ int main(int argc, char** argv)
 		auto source = Load(argv[1]);
 		const auto program = Compile(source);
 		CheckValueTasks(program);
+		CheckObjectTasksRejected();
 		CheckBindingBoundary();
 		CheckParallelLoopValidation(program);
 		CheckCancellation(source);
