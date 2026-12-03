@@ -1942,6 +1942,34 @@ namespace
 		Require(stale_write.fault == Fault::InvalidArguments &&
 			attachment.ReadObject(391, stored) && stored == wi::ecs::INVALID_ENTITY,
 			"debug patch rejects a stale object token before changing the field");
+
+		wi::scene::Scene inspect_scene;
+		const auto owner_entity = inspect_scene.Entity_CreateTransform("Object inspection owner");
+		const auto inspect_target = inspect_scene.Entity_CreateTransform("Object inspection target");
+		inspect_scene.gameplay_actors.Create(owner_entity).type_id = ACTOR_COMPONENT_TYPE;
+		inspect_scene.gameplay_actors.Create(inspect_target).type_id = ACTOR_COMPONENT_TYPE;
+		auto& inspect_attachment = inspect_scene.actor_scripts.Create(owner_entity);
+		inspect_attachment.asset = source.id;
+		inspect_attachment.update = 720;
+		Require(inspect_attachment.InitializeObject(391, inspect_target), "initialize inspectable object reference");
+		ScriptWorld inspect_world(inspect_scene, registry);
+		Require(inspect_world.Start(session.Lifecycle()), "start object inspection world");
+		session.SetBreakpoint({source.id, 720}, 7203, true);
+		Require(session.UpdateWorld(inspect_world, 1.0f / 60) && session.Paused(), "pause for object inspection");
+		const auto object_value = session.InspectWatch(
+			DebugActorWatch{DebugActorWatch::Kind::ScriptField, 391}, &inspect_world);
+		const auto object = object_value && object_value->type == ValueType::Object ?
+			session.InspectObject(inspect_world, object_value->value) : std::nullopt;
+		Require(object && object->entity == inspect_target && object->name == "Object inspection target" &&
+			object->native_type == "bitforge.gameplay.ActorComponent" && object->properties.size() == 1 &&
+			object_value->text && object_value->text->find("Object inspection target") != std::string::npos,
+			"paused object references inspect the target actor and reflected properties");
+		inspect_scene.Entity_Remove(inspect_target);
+		Require(!session.InspectObject(inspect_world, object_value->value),
+			"object inspection rejects a target removed from the scene");
+		Require(session.UpdateWorld(inspect_world, 0, DebugResume::Continue) && !session.Paused(),
+			"finish the paused object inspection update");
+		inspect_world.Stop();
 	}
 }
 

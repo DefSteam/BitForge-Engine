@@ -160,6 +160,7 @@ namespace bitforge::scripting
 		// and never expose scene component addresses to the debugger UI.
 		std::optional<DebugValue> InspectWatch(DebugWatch watch, const ScriptWorld* world = nullptr) const;
 		std::optional<DebugActorInspection> InspectActor(const ScriptWorld& world) const;
+		std::optional<DebugActorInspection> InspectObject(const ScriptWorld& world, Scalar value) const;
 		void DiscardPausedUpdate() noexcept;
 		TargetKind Target(FunctionId id) const;
 		const CompileError& Diagnostic() const;

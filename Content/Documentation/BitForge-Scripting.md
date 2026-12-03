@@ -109,6 +109,8 @@ Script class fields can use the nullable `object` type in bytecode and generated
 
 Object field values are non-owning identities: they do not retain actors. The C++ `StrongObjectRef` and `WeakObjectRef` adapter is not yet exposed to script values, and cycles between strong script references are not collected. Worker tasks reject object values. Actor fields can contain object references at the root or inside structs; older component versions omit those fields rather than writing unremapped entity IDs.
 
+During a Debug pause, select an object-valued watch and choose **Inspect object** to inspect its live target actor. The report resolves the runtime token, lists the actor name and native type, and reads its reflected properties and declared script fields. A null or stale target cannot be inspected.
+
 ## Debug publication
 
 Linux Debug uses the engine worker pool and configured native toolchain. Manual compile validates the source snapshot and compares each function's lowered body to the prior version. The owner publishes bytecode at the play update boundary, and affected C++ bodies are compiled in the background. An immutable table held by each invocation keeps its implementation and native modules alive. New calls capture the current table. Native calls within a patch resolve their target through the captured table so an existing native caller can use a bytecode callee.

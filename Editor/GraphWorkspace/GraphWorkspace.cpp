@@ -198,7 +198,7 @@ namespace bitforge::editor
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
-			AddWatch, RemoveWatch, CloseWatches, InspectActor, GoToChange, CloseDiff,
+			AddWatch, RemoveWatch, CloseWatches, InspectActor, InspectObject, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
 			ToggleFunctions, CloseFunctions, AddParameter, AddCall, RefreshMacroCall, SetMacroPinType };
@@ -306,7 +306,7 @@ namespace bitforge::editor
 		std::array<veyra::WidgetHandle,4> condition_controls;
 		std::optional<BreakpointKey> editing_breakpoint;
 		veyra::WidgetHandle watch_field, watch_list;
-		std::array<veyra::WidgetHandle,6> watch_controls;
+		std::array<veyra::WidgetHandle,7> watch_controls;
 		std::vector<DebugWatch> watches;
 		bool watches_open = false;
 		bool breakpoint_marks_dirty = true;
@@ -413,7 +413,7 @@ namespace bitforge::editor
 			watch_field = ui.create_editable_text(controls,"").value();
 			watch_list = ui.create_dropdown(controls,{"No watches"}).value();
 			watch_controls = {watch_field,row_button("Add watch",Action::AddWatch),
-				row_button("Inspect actor",Action::InspectActor),watch_list,
+				row_button("Inspect actor",Action::InspectActor),row_button("Inspect object",Action::InspectObject),watch_list,
 				row_button("Remove",Action::RemoveWatch),row_button("Close",Action::CloseWatches)};
 			for (const auto control : watch_controls)
 				(void)ui.set_visible(control,false);
@@ -2642,6 +2642,46 @@ namespace bitforge::editor
 			Status("Actor inspected · see engine backlog");
 		}
 
+		void InspectObject()
+		{
+			const auto choice = ui.selected_index(watch_list);
+			if (!debug || !world || !debug->Paused() || !choice || choice.value() >= watches.size())
+			{
+				Status("Pause and select a watch with an object value.");
+				return;
+			}
+			const auto value = debug->InspectWatch(watches[choice.value()], world.get());
+			const auto object = value && value->type == ValueType::Object ?
+				debug->InspectObject(*world, value->value) : std::nullopt;
+			if (!object)
+			{
+				Status(value && value->type == ValueType::Object && value->value == 0 ?
+					"The selected object value is null." : "The selected watch is not a live object value.");
+				return;
+			}
+			std::ostringstream report;
+			report << "[BitForge Scripting] Object " << object->entity;
+			if (!object->name.empty())
+				report << " · " << object->name;
+			if (!object->native_type.empty())
+				report << " · " << object->native_type;
+			for (const auto& property : object->properties)
+			{
+				const auto name = property.name.empty() ? MemberName(object->asset,property.watch.member) :
+					std::string_view(property.name);
+				report << "\n  " << WatchName(property.watch);
+				if (!name.empty())
+					report << " (" << name << ')';
+				report << " = ";
+				if (property.value)
+					WriteDebugValue(report,property.value->type,property.value->value,property.value->text,property.value->fields);
+				else
+					report << "unavailable";
+			}
+			wi::backlog::post(report.str());
+			Status("Object inspected · see engine backlog");
+		}
+
 		void ReportPause()
 		{
 			const auto frame = debug->InspectPaused();
@@ -3175,6 +3215,11 @@ namespace bitforge::editor
 				InspectActor();
 #endif
 				break;
+			case Action::InspectObject:
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				InspectObject();
+#endif
+				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
 			case Action::Play: Play(authored); break;
@@ -3486,7 +3531,7 @@ namespace bitforge::editor
 			if (editing_breakpoint)
 				place_row(condition_controls,std::array{0.18f,0.55f,0.14f,0.13f});
 			if (watches_open)
-				place_row(watch_controls,std::array{0.20f,0.10f,0.13f,0.39f,0.10f,0.08f});
+				place_row(watch_controls,std::array{0.18f,0.09f,0.12f,0.13f,0.33f,0.08f,0.07f});
 #endif
 			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}

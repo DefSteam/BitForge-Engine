@@ -56,3 +56,14 @@ graph 690 function "Write object target"
   edge 6903 6906
   edge 6907 6909
 endgraph
+graph 720 event "Object reference update"
+  node 7201 "entry"
+    pin 7202 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7203 "return"
+    pin 7204 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 7202 7204
+endgraph

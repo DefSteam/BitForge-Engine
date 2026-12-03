@@ -133,23 +133,68 @@ namespace bitforge::scripting
 				component.WriteStruct(after.member, type, std::move(next));
 		}
 
-		void ReadDebugStruct(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
-			std::vector<DebugStructField>& output)
+		std::optional<std::string> DescribeObjectValue(const wi::scene::Scene& scene,
+			const wi::gameplay::TypeRegistry& registry, wi::gameplay::ObjectRuntime& objects, Scalar value);
+
+		bool ReadDebugStruct(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
+			std::vector<DebugStructField>& output, const wi::scene::Scene& scene,
+			const wi::gameplay::TypeRegistry& registry, wi::gameplay::ObjectRuntime* objects)
 		{
 			output.reserve(stored.size());
 			for (const auto& field : stored)
 			{
 				const auto type = *ScriptType(field.type, field.enum_type, field.struct_type);
-				const Scalar payload = IsEnumType(type) || type == ValueType::Object ?
+				Scalar payload = IsEnumType(type) || type == ValueType::Object ?
 					EncodeU64(field.value) : FromStoredScriptValue(type, field.value);
+				if (type == ValueType::Object && field.value != wi::ecs::INVALID_ENTITY)
+				{
+					if (!objects)
+						return false;
+					const auto token = objects->ObjectValueForEntity(field.value);
+					if (token == 0)
+						return false;
+					payload = EncodeU64(token);
+				}
 				auto& value = output.emplace_back(DebugStructField{field.id, type, payload});
 				if (type == ValueType::String)
 					value.text = field.text;
 				else if (type == ValueType::Object)
-					value.text = field.value == wi::ecs::INVALID_ENTITY ? "null" : "entity:" + std::to_string(field.value);
+				{
+					if (payload == 0)
+						value.text = "null";
+					else
+					{
+						const auto description = DescribeObjectValue(scene, registry, *objects, payload);
+						if (!description)
+							return false;
+						value.text = *description;
+					}
+				}
 				if (IsStructType(type))
-					ReadDebugStruct(field.fields, value.fields);
+					if (!ReadDebugStruct(field.fields, value.fields, scene, registry, objects))
+						return false;
 			}
+			return true;
+		}
+
+		std::optional<std::string> DescribeObjectValue(const wi::scene::Scene& scene,
+			const wi::gameplay::TypeRegistry& registry, wi::gameplay::ObjectRuntime& objects, Scalar value)
+		{
+			if (value == 0)
+				return std::string("null");
+			const auto entity = objects.ResolveObjectEntity(DecodeU64(value));
+			if (entity == wi::ecs::INVALID_ENTITY)
+				return std::nullopt;
+			const auto* actor = scene.gameplay_actors.GetComponent(entity);
+			const auto* type = actor ? registry.FindType(actor->type_id) : nullptr;
+			if (!type)
+				return std::nullopt;
+			std::string result;
+			if (const auto* name = scene.names.GetComponent(entity); name && !name->name.empty())
+				result = name->name + " (" + type->name + ')';
+			else
+				result = "entity:" + std::to_string(entity) + " (" + type->name + ')';
+			return result;
 		}
 
 		struct TargetEntry
@@ -1188,7 +1233,8 @@ namespace bitforge::scripting
 				!StoredStructMatches(stored, field->type, MakeStructSchema(*field), invalid_field))
 				return std::nullopt;
 			DebugValue result{field->type, 0};
-			ReadDebugStruct(stored, result.fields);
+			if (!ReadDebugStruct(stored, result.fields, world.scene, world.registry, world.objects.get()))
+				return std::nullopt;
 			return result;
 		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
@@ -1203,10 +1249,10 @@ namespace bitforge::scripting
 		DebugValue result{field->type, value};
 		if (field->type == ValueType::Object)
 		{
-			const auto target = world.objects->ResolveObjectEntity(DecodeU64(value));
-			if (value != 0 && target == wi::ecs::INVALID_ENTITY)
+			const auto description = DescribeObjectValue(world.scene, world.registry, *world.objects, value);
+			if (!description)
 				return std::nullopt;
-			result.text = target == wi::ecs::INVALID_ENTITY ? "null" : "entity:" + std::to_string(target);
+			result.text = *description;
 		}
 		return result;
 	}
@@ -1261,6 +1307,76 @@ namespace bitforge::scripting
 		if (const auto schema = state->active_variables.find(asset); schema != state->active_variables.end())
 			for (const auto& field : schema->second)
 				append(DebugActorWatch::Kind::ScriptField, field.member);
+		return result;
+	}
+
+	std::optional<DebugActorInspection> DebugSession::InspectObject(const ScriptWorld& world, Scalar value) const
+	{
+		if (!value || !world.objects)
+			return std::nullopt;
+		const auto handle = world.objects->ResolveObjectValue(DecodeU64(value));
+		const auto entity = world.objects->Resolve(handle);
+		const auto* actor = entity != wi::ecs::INVALID_ENTITY ? world.scene.gameplay_actors.GetComponent(entity) : nullptr;
+		const auto* type = actor ? world.registry.FindType(actor->type_id) : nullptr;
+		if (!handle || !type)
+			return std::nullopt;
+		auto* script = world.scene.actor_scripts.GetComponent(entity);
+		const Id asset = script ? script->asset : 0;
+		DebugActorInspection result{entity, asset};
+		if (const auto* name = world.scene.names.GetComponent(entity))
+			result.name = name->name;
+		result.native_type = type->name;
+		for (const auto& property : type->properties)
+		{
+			float value = 0;
+			const auto inspected = world.objects->ReadFloat(handle, property.id, value) ?
+				std::optional{DebugValue{ValueType::F32, EncodeF32(value)}} : std::nullopt;
+			result.properties.push_back({{DebugActorWatch::Kind::NativeProperty, property.id}, property.name, inspected});
+		}
+		if (!script)
+			return result;
+		const auto schema = state->active_variables.find(asset);
+		if (schema == state->active_variables.end())
+			return result;
+		for (const auto& field : schema->second)
+		{
+			std::optional<DebugValue> inspected;
+			if (field.type == ValueType::String)
+			{
+				std::string_view text;
+				if (script->ReadString(field.member, text))
+					inspected = DebugValue{ValueType::String, 0, std::string(text)};
+			}
+			else if (IsStructType(field.type))
+			{
+				std::span<const wi::gameplay::ActorScriptComponent::StructField> stored;
+				Id invalid_field = 0;
+				if (script->ReadStruct(field.member, StructTypeId(field.type), stored) &&
+					StoredStructMatches(stored, field.type, MakeStructSchema(field), invalid_field))
+				{
+					inspected.emplace(DebugValue{field.type, 0});
+					if (!ReadDebugStruct(stored, inspected->fields, world.scene, world.registry, world.objects.get()))
+						inspected.reset();
+				}
+			}
+			else
+			{
+				ActorBinding binding{*world.objects, handle, world.registry, script, asset};
+				binding.objects = MakeObjectAccess(*world.objects);
+				const auto host = binding.Host();
+				const BindingId id{ScriptVariableBindingTypeId(asset),
+					ScriptVariableReadBindingMemberId(field.member, field.type)};
+				Scalar payload = 0;
+				if (host.call(host.context, id, {}, payload) &&
+					(!IsEnumType(field.type) || std::ranges::binary_search(field.cases, DecodeU64(payload))))
+				{
+					inspected.emplace(DebugValue{field.type, payload});
+					if (field.type == ValueType::Object)
+						inspected->text = DescribeObjectValue(world.scene, world.registry, *world.objects, payload);
+				}
+			}
+			result.properties.push_back({{DebugActorWatch::Kind::ScriptField, field.member}, {}, std::move(inspected)});
+		}
 		return result;
 	}
 
