@@ -775,8 +775,10 @@ namespace wi::gameplay
 		const unsigned callbacks = static_cast<unsigned>(descriptor.invoke != nullptr) +
 			static_cast<unsigned>(descriptor.invoke_component != nullptr) +
 			static_cast<unsigned>(descriptor.invoke_with_args != nullptr) +
-			static_cast<unsigned>(descriptor.invoke_component_with_args != nullptr);
-		const bool typed = descriptor.invoke_with_args != nullptr || descriptor.invoke_component_with_args != nullptr;
+			static_cast<unsigned>(descriptor.invoke_component_with_args != nullptr) +
+			static_cast<unsigned>(descriptor.invoke_with_context != nullptr);
+		const bool typed = descriptor.invoke_with_args != nullptr ||
+			descriptor.invoke_component_with_args != nullptr || descriptor.invoke_with_context != nullptr;
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || callbacks != 1 ||
 			(!typed && (!descriptor.parameters.empty() || descriptor.has_result)) ||
 			(descriptor.has_result &&
@@ -1026,6 +1028,11 @@ namespace wi::gameplay
 
 	ObjectHandle ObjectRuntime::TrackActor(wi::ecs::Entity entity)
 	{
+		return TrackActorInternal(entity, true);
+	}
+
+	ObjectHandle ObjectRuntime::TrackActorInternal(wi::ecs::Entity entity, bool invoke_start)
+	{
 		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || runtime_id == 0)
 			return {};
 
@@ -1071,12 +1078,80 @@ namespace wi::gameplay
 		slot.managed_state.reset();
 		const ObjectHandle handle{ index, slot.generation, runtime_id };
 
-		if (started)
+		if (started && invoke_start)
 		{
-			InvokeLifecycleStart(*registry, *scene, entity, type);
 			slots[index].started = true;
+			InvokeLifecycleStart(*registry, *scene, entity, type);
 		}
 		return handle;
+	}
+
+	bool ObjectRuntime::QueryActors(TypeId expected_type, std::span<ObjectHandle> output,
+		std::size_t& total_count, std::size_t& written_count)
+	{
+		total_count = 0;
+		written_count = 0;
+		std::ranges::fill(output, ObjectHandle{});
+		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || expected_type == 0 ||
+			registry->FindType(expected_type) == nullptr || querying_actors)
+			return false;
+
+		querying_actors = true;
+		struct QueryGuard
+		{
+			bool& active;
+			~QueryGuard() { active = false; }
+		} guard{querying_actors};
+
+		// Snapshot entity identities before tracking can run lifecycle callbacks
+		// that mutate the scene's packed component storage.
+		std::vector<wi::ecs::Entity> matches;
+		matches.reserve(scene->gameplay_actors.GetCount());
+		for (std::size_t i = 0; i < scene->gameplay_actors.GetCount(); ++i)
+		{
+			const wi::ecs::Entity entity = scene->gameplay_actors.GetEntity(i);
+			const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+			if (actor == nullptr || registry->FindType(actor->type_id) == nullptr ||
+				!registry->IsA(actor->type_id, expected_type) ||
+				registry->GetComponentAs(*scene, entity, actor->type_id, actor->type_id) == nullptr)
+				continue;
+			matches.push_back(entity);
+		}
+
+		total_count = matches.size();
+		for (const wi::ecs::Entity entity : matches)
+		{
+			if (written_count == output.size())
+				break;
+			const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+			if (actor == nullptr || registry->FindType(actor->type_id) == nullptr ||
+				!registry->IsA(actor->type_id, expected_type))
+				continue;
+			const ObjectHandle handle = TrackActorInternal(entity, false);
+			if (!handle || Resolve(handle) == wi::ecs::INVALID_ENTITY)
+				continue;
+			output[written_count++] = handle;
+		}
+
+		querying_actors = false;
+		if (started)
+		{
+			for (std::size_t i = 0; i < written_count; ++i)
+			{
+				const ObjectHandle handle = output[i];
+				if (!Matches(handle) || slots[handle.index].started)
+					continue;
+				const wi::ecs::Entity entity = Resolve(handle);
+				if (entity == wi::ecs::INVALID_ENTITY)
+					continue;
+				const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+				if (actor == nullptr)
+					continue;
+				slots[handle.index].started = true;
+				InvokeLifecycleStart(*registry, *scene, entity, actor->type_id);
+			}
+		}
+		return true;
 	}
 
 	uint64_t ObjectRuntime::ObjectValue(ObjectHandle handle)
@@ -1556,6 +1631,11 @@ namespace wi::gameplay
 		bool succeeded = false;
 		if (descriptor->invoke_component_with_args != nullptr)
 			succeeded = descriptor->invoke_component_with_args(component, arguments, call_result);
+		else if (descriptor->invoke_with_context != nullptr)
+		{
+			NativeCallContext context{*this, *registry, *scene, entity, handle, actor->type_id, owner->id};
+			succeeded = descriptor->invoke_with_context(context, arguments, call_result);
+		}
 		else if (descriptor->invoke_with_args != nullptr)
 			succeeded = descriptor->invoke_with_args(*scene, entity, arguments, call_result);
 		else if (arguments.empty() && descriptor->invoke_component != nullptr)

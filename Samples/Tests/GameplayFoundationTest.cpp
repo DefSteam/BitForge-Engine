@@ -16,6 +16,7 @@ namespace
 	constexpr wi::gameplay::MemberId DERIVED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeDerived.value");
 	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
 	constexpr wi::gameplay::MemberId INHERITED_TYPED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints");
+	constexpr wi::gameplay::MemberId INHERITED_QUERY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.CountActors");
 	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
 	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
 	constexpr wi::gameplay::ModuleId TRANSACTIONAL_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.TransactionalModule");
@@ -190,6 +191,19 @@ namespace
 		return true;
 	}
 
+	bool CountNativeBaseActors(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		std::size_t total = 0;
+		std::size_t written = 0;
+		if (!arguments.empty() || context.actor_type != INHERITANCE_DERIVED_TYPE ||
+			context.function_owner != INHERITANCE_BASE_TYPE ||
+			!context.objects.QueryActors(INHERITANCE_BASE_TYPE, {}, total, written) || written != 0)
+			return false;
+		result = total;
+		return true;
+	}
+
 	void PushNativeLifecycleEvent(int event) noexcept
 	{
 		if (native_lifecycle_event_count < 6)
@@ -263,6 +277,12 @@ int main()
 	inherited_typed_call.has_result = true;
 	inherited_typed_call.result_type = PropertyType::U32;
 	inherited_typed_call.invoke_component_with_args = AddNativeBasePoints;
+	FunctionDescriptor inherited_query_call;
+	inherited_query_call.id = INHERITED_QUERY_CALL;
+	inherited_query_call.name = "CountActors";
+	inherited_query_call.has_result = true;
+	inherited_query_call.result_type = PropertyType::U32;
+	inherited_query_call.invoke_with_context = CountNativeBaseActors;
 	FunctionDescriptor base_only_call;
 	base_only_call.id = INHERITED_BASE_ONLY_CALL;
 	base_only_call.name = "BaseOnlyCall";
@@ -273,6 +293,7 @@ int main()
 	legacy_base_call.invoke = CallNativeBaseLegacy;
 	if (!Check(inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_typed_call) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_query_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, base_only_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, legacy_base_call),
 		"native base function registration failed"))
@@ -362,14 +383,42 @@ int main()
 		return 1;
 	const ObjectHandle derived_actor = inheritance_runtime.CreateActor(INHERITANCE_DERIVED_TYPE, "Derived Native Actor");
 	const wi::ecs::Entity derived_entity = inheritance_runtime.Resolve(derived_actor);
+	const wi::ecs::Entity queried_entity = inheritance_scene.Entity_CreateTransform("Queried Native Actor");
+	inheritance_scene.gameplay_actors.Create(queried_entity).type_id = INHERITANCE_DERIVED_TYPE;
 	float inherited_read = 0;
 	float derived_read = 0;
 	uint64_t points_result = 0;
+	uint64_t query_result = 0;
+	std::array<ObjectHandle, 1> truncated_query{};
+	std::size_t truncated_total = 0;
+	std::size_t truncated_written = 0;
+	const bool truncated_query_valid = inheritance_runtime.QueryActors(INHERITANCE_BASE_TYPE, truncated_query,
+		truncated_total, truncated_written) && truncated_total == 2 && truncated_written == 1 &&
+		inheritance_runtime.Resolve(truncated_query[0]) != wi::ecs::INVALID_ENTITY;
+	std::array<ObjectHandle, 2> queried_actors{};
+	std::size_t query_total = 0;
+	std::size_t query_written = 0;
+	const bool query_handles_valid = inheritance_runtime.QueryActors(INHERITANCE_BASE_TYPE, queried_actors,
+		query_total, query_written) && query_total == 2 && query_written == 2 &&
+		((queried_actors[0] == derived_actor && inheritance_runtime.Resolve(queried_actors[1]) == queried_entity) ||
+		 (queried_actors[1] == derived_actor && inheritance_runtime.Resolve(queried_actors[0]) == queried_entity));
+	const ObjectHandle queried_actor = inheritance_runtime.Resolve(queried_actors[0]) == queried_entity ?
+		queried_actors[0] : queried_actors[1];
+	std::size_t count_only_total = 0;
+	std::size_t count_only_written = 0;
+	const bool count_only_valid = inheritance_runtime.QueryActors(INHERITANCE_BASE_TYPE, {},
+		count_only_total, count_only_written) && count_only_total == 2 && count_only_written == 0;
+	std::size_t unrelated_total = 0;
+	std::size_t unrelated_written = 0;
+	const bool unrelated_query_valid = inheritance_runtime.QueryActors(INHERITANCE_OTHER_TYPE, {},
+		unrelated_total, unrelated_written) && unrelated_total == 0 && unrelated_written == 0;
 	if (!Check(derived_actor.IsValid() && inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_BASE_TYPE) &&
 			!inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_OTHER_TYPE) &&
 		inheritance_registry.GetComponentAs(inheritance_scene, derived_entity, INHERITANCE_DERIVED_TYPE,
 			INHERITANCE_BASE_TYPE) == &native_derived_component.base,
 		"native component type validation or pointer adjustment failed") ||
+		!Check(truncated_query_valid && query_handles_valid && count_only_valid && unrelated_query_valid,
+			"native actor queries did not filter types or return validated bounded results") ||
 		!Check(inheritance_runtime.WriteFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, 7.25f) &&
 			inheritance_runtime.ReadFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, inherited_read) &&
 			inherited_read == 7.25f, "native inherited property dispatch failed") ||
@@ -389,6 +438,9 @@ int main()
 				std::array<uint64_t, 1>{5}, points_result) && native_derived_component.base.points == 10 &&
 			points_result == 10,
 			"typed native calls must return values through the derived component adapter") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_QUERY_CALL, {}, query_result) &&
+			query_result == 2,
+			"registered context callback did not query actors through the shared runtime") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
 			native_derived_component.base.inherited_calls == 1,
 			"native inherited base-only function did not receive an adjusted component pointer") ||
@@ -397,6 +449,8 @@ int main()
 			"inherited scene/entity callback compatibility failed") ||
 		!Check(!inheritance_runtime.ReadFloat(derived_actor, INHERITANCE_OTHER_TYPE,
 			INHERITED_VALUE_PROPERTY, inherited_read), "unrelated native receiver type was accepted"))
+		return 1;
+	if (!Check(inheritance_runtime.DestroyActor(queried_actor), "queried scene actor could not be destroyed"))
 		return 1;
 	inheritance_runtime.Start();
 	inheritance_runtime.Update(0.25f);
@@ -407,6 +461,24 @@ int main()
 		native_lifecycle_events[4] == 5 && native_lifecycle_events[5] == 6,
 		"native inherited lifecycle order was incorrect"))
 		return 1;
+	native_lifecycle_event_count = 0;
+	const wi::ecs::Entity late_query_entity = inheritance_scene.Entity_CreateTransform("Late Queried Actor");
+	inheritance_scene.gameplay_actors.Create(late_query_entity).type_id = INHERITANCE_DERIVED_TYPE;
+	std::array<ObjectHandle, 1> late_query_handles{};
+	std::size_t late_query_total = 0;
+	std::size_t late_query_written = 0;
+	const bool late_query_started = inheritance_runtime.QueryActors(INHERITANCE_BASE_TYPE, late_query_handles,
+		late_query_total, late_query_written) && late_query_total == 1 && late_query_written == 1 &&
+		native_lifecycle_event_count == 2 && native_lifecycle_events[0] == 1 && native_lifecycle_events[1] == 2;
+	const bool repeated_query_kept_lifecycle_once = inheritance_runtime.QueryActors(INHERITANCE_BASE_TYPE,
+		late_query_handles, late_query_total, late_query_written) && late_query_total == 1 && late_query_written == 1 &&
+		native_lifecycle_event_count == 2;
+	const bool late_query_destroyed = inheritance_runtime.DestroyActor(late_query_handles[0]) &&
+		native_lifecycle_event_count == 4 && native_lifecycle_events[2] == 5 && native_lifecycle_events[3] == 6;
+	if (!Check(late_query_started && repeated_query_kept_lifecycle_once && late_query_destroyed,
+		"query tracking did not start new actors once and stop them in reverse order"))
+		return 1;
+	inheritance_runtime.Stop();
 
 	TypeRegistry registry;
 	if (!Check(RegisterExampleActorType(registry), "example actor registration failed") ||
@@ -443,8 +515,12 @@ int main()
 	std::thread worker([&] {
 		float worker_value = 0;
 		uint64_t worker_payload = 0;
+		std::size_t query_total = 0;
+		std::size_t query_written = 0;
 		off_thread_rejected = !runtime.IsOwnerThread() &&
 			runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Worker Actor") == ObjectHandle{} &&
+			!runtime.QueryActors(ACTOR_COMPONENT_TYPE, {}, query_total, query_written) &&
+			query_total == 0 && query_written == 0 &&
 			runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY &&
 			!runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, worker_value) &&
 			!runtime.WriteFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, 8.0f) &&

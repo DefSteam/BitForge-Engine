@@ -9,6 +9,8 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor");
 	constexpr wi::gameplay::MemberId add_campaign_points_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints");
+	constexpr wi::gameplay::MemberId count_campaign_actors_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.CountCampaignActors");
 	constexpr wi::gameplay::MemberId campaign_points_property =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CampaignPoints");
 
@@ -34,6 +36,18 @@ namespace
 			return false;
 		score += points;
 		result = score;
+		return true;
+	}
+
+	bool CountCampaignActors(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		std::size_t total = 0;
+		std::size_t written = 0;
+		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type, {}, total, written) ||
+			written != 0 || total > std::numeric_limits<uint32_t>::max())
+			return false;
+		result = total;
 		return true;
 	}
 
@@ -80,5 +94,14 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	function.has_result = true;
 	function.result_type = wi::gameplay::PropertyType::U32;
 	function.invoke_component_with_args = AddCampaignPoints;
-	return registry.RegisterFunction(sample_native_actor_type, std::move(function));
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(function)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor count;
+	count.id = count_campaign_actors_function;
+	count.name = "CountCampaignActors";
+	count.has_result = true;
+	count.result_type = wi::gameplay::PropertyType::U32;
+	count.invoke_with_context = CountCampaignActors;
+	return registry.RegisterFunction(sample_native_actor_type, std::move(count));
 }

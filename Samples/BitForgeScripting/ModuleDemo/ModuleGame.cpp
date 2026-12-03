@@ -37,6 +37,9 @@ int main()
 		return 8;
 	if (component == nullptr || component->score != 10)
 		return 9;
+	const auto query_result = generated::graph_6187382519971469249_6187382519971469310(binding.Host());
+	if (query_result.fault != Fault::None || DecodeU32(query_result.value) != 1)
+		return 10;
 	if (!runtime.DestroyActor(actor))
 		return 4;
 	return 0;

@@ -213,6 +213,18 @@ namespace wi::gameplay
 		bool (*write)(void* component, uint64_t value) noexcept = nullptr;
 	};
 
+	class TypeRegistry;
+	struct NativeCallContext
+	{
+		ObjectRuntime& objects;
+		const TypeRegistry& registry;
+		wi::scene::Scene& scene;
+		wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;
+		ObjectHandle self{};
+		TypeId actor_type = 0;
+		TypeId function_owner = 0;
+	};
+
 	struct FunctionDescriptor
 	{
 		MemberId id = 0;
@@ -231,6 +243,10 @@ namespace wi::gameplay
 			std::span<const uint64_t> arguments, uint64_t& result) noexcept = nullptr;
 		bool (*invoke_component_with_args)(void* component,
 			std::span<const uint64_t> arguments, uint64_t& result) noexcept = nullptr;
+		// Context callbacks may use generation-checked object queries and other
+		// runtime services. They still execute synchronously on the scene owner thread.
+		bool (*invoke_with_context)(NativeCallContext& context,
+			std::span<const uint64_t> arguments, uint64_t& result) noexcept = nullptr;
 	};
 
 	struct LifecycleCallbacks
@@ -239,8 +255,6 @@ namespace wi::gameplay
 		void (*update)(wi::scene::Scene& scene, wi::ecs::Entity entity, float dt) noexcept = nullptr;
 		void (*stop)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
 	};
-
-	class TypeRegistry;
 
 	struct ModuleDescriptor
 	{
@@ -333,6 +347,14 @@ namespace wi::gameplay
 		// Register an actor already present in the scene, such as after loading
 		// its components from an archive. Tracking does not transfer ownership.
 		ObjectHandle TrackActor(wi::ecs::Entity entity);
+		// Queries registered gameplay actor components by native type, including
+		// derived types. The operation runs on the owner thread and may track
+		// returned actors (and invoke their start callback if already started).
+		// total_count describes the scene snapshot; written_count reports handles
+		// placed in output. Lifecycle callbacks may make a returned handle stale, so
+		// resolve each handle again before use.
+		bool QueryActors(TypeId expected_type, std::span<ObjectHandle> output,
+			std::size_t& total_count, std::size_t& written_count);
 		// VM object payloads are opaque tokens scoped to this runtime. They are
 		// validated against the full generation-checked handle before resolving.
 		uint64_t ObjectValue(ObjectHandle handle);
@@ -392,9 +414,11 @@ namespace wi::gameplay
 		std::unordered_map<ObjectHandle, uint64_t, ObjectHandleHash> object_values;
 		std::unordered_map<uint64_t, ObjectHandle> object_handles;
 		bool started = false;
+		bool querying_actors = false;
 
 		bool Matches(ObjectHandle handle) const;
 		void Invalidate(uint32_t index);
+		ObjectHandle TrackActorInternal(wi::ecs::Entity entity, bool invoke_start);
 	};
 
 	inline constexpr TypeId ACTOR_COMPONENT_TYPE = StableId("bitforge.gameplay.ActorComponent");

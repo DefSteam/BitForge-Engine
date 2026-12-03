@@ -107,3 +107,33 @@ graph 6187382519971469280 function "Set and read campaign points"
   edge 6187382519971469293 6187382519971469295
   edge 6187382519971469290 6187382519971469296
 endgraph
+graph 6187382519971469310 function "Count campaign actors"
+  node 6187382519971469311 "entry"
+    pin 6187382519971469312 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469313 "native"
+    meta "member" "13255097298400079661"
+    meta "result" "6187382519971469320"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469314 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469315 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469320 "local"
+    pin 6187382519971469321 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469322 data-out "value" "u32" ""
+    endpin
+  endnode
+  node 6187382519971469316 "return"
+    pin 6187382519971469317 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469318 data-in "value" "u32" ""
+    endpin
+  endnode
+  edge 6187382519971469312 6187382519971469314
+  edge 6187382519971469315 6187382519971469317
+  edge 6187382519971469322 6187382519971469318
+endgraph
