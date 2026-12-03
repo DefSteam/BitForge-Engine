@@ -237,6 +237,12 @@ namespace bitforge::scripting
 		}
 	}
 
+	void ScriptTask::ReleaseStrongRoots() noexcept
+	{
+		if (state)
+			state->strong_roots.reset();
+	}
+
 	struct ScriptParallelLoop::State
 	{
 		~State()
@@ -365,8 +371,7 @@ namespace bitforge::scripting
 
 	ScriptTaskGroup::~ScriptTaskGroup()
 	{
-		Cancel();
-		Wait();
+		CancelAndWait();
 	}
 
 	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
@@ -386,6 +391,14 @@ namespace bitforge::scripting
 	{
 		for (auto& task : tasks)
 			task.Cancel();
+	}
+
+	void ScriptTaskGroup::CancelAndWait() noexcept
+	{
+		Cancel();
+		Wait();
+		for (auto& task : tasks)
+			task.ReleaseStrongRoots();
 	}
 
 	bool ScriptTaskGroup::Ready() const noexcept
@@ -423,8 +436,7 @@ namespace bitforge::scripting
 	{
 		if (world && handler_id != 0)
 			world->RemoveStopHandler(handler_id);
-		tasks.Cancel();
-		tasks.Wait();
+		tasks.CancelAndWait();
 	}
 
 	bool ScriptWorldTaskScope::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
@@ -441,7 +453,6 @@ namespace bitforge::scripting
 		auto& scope = *static_cast<ScriptWorldTaskScope*>(context);
 		scope.handler_id = 0;
 		scope.world = nullptr;
-		scope.tasks.Cancel();
-		scope.tasks.Wait();
+		scope.tasks.CancelAndWait();
 	}
 }

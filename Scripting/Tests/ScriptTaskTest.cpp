@@ -394,7 +394,8 @@ namespace
 	void CheckWorldBoundTasks(const std::shared_ptr<const VerifiedBytecode>& program)
 	{
 		wi::gameplay::TypeRegistry registry;
-		Require(registry.Freeze(), "freeze empty world task registry");
+		Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze(),
+			"register the world task actor type");
 		wi::scene::Scene scene;
 		ScriptWorld world(scene, registry);
 		Require(world.Start({}), "start empty task play world");
@@ -404,12 +405,51 @@ namespace
 		limits.instructions = std::numeric_limits<std::size_t>::max();
 		std::string error;
 		Require(tasks.Spawn(program, {200, 201}, {1'000'000'000}, limits, error), error);
+		const FunctionId echo_id{920, 921};
+		BytecodeFunction echo;
+		echo.signature = {{ValueType::StrongObject}, ValueType::StrongObject};
+		echo.registers = {ValueType::StrongObject};
+		echo.blocks = {0};
+		echo.code = {{Opcode::Return, 0}};
+		echo.source = {{echo_id, 922, 0}};
+		CompileError verification_error;
+		auto verified_echo = VerifiedBytecode::Verify({{echo_id, std::move(echo)}}, {}, verification_error);
+		Require(verified_echo.has_value(), verification_error.message);
+		auto echo_program = std::make_shared<const VerifiedBytecode>(std::move(*verified_echo));
+		auto* objects = world.Objects();
+		auto actor = objects->CreateManagedActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "World task root");
+		Require(actor.IsValid(), "create world task strong root");
+		StrongObjectStorage invocation_roots(*objects);
+		Scalar strong = 0;
+		const auto object = objects->ObjectValue(actor.Handle());
+		Require(object != 0 && invocation_roots.Access().Create(EncodeU64(object), strong),
+			"retain world actor for the task invocation");
+		auto roots = invocation_roots.CreateTaskRoots();
+		Require(roots && roots->Access().Valid(strong), "snapshot world task strong roots");
+		std::weak_ptr<const StrongObjectTaskRoots> observed_roots = roots;
+		Require(tasks.Spawn(echo_program, echo_id, {strong}, {}, error, roots), error);
+		roots.reset();
+		invocation_roots.Reset();
+		actor.Reset();
+		Require(objects->CollectManagedActors() == 0, "task root snapshot retains its managed actor");
+		struct RootReleaseObservation
+		{
+			std::weak_ptr<const StrongObjectTaskRoots> roots;
+			bool expired = false;
+		};
+		RootReleaseObservation root_release{observed_roots};
+		Require(world.AddStopHandler(&root_release, +[](void* context) noexcept {
+			auto& observation = *static_cast<RootReleaseObservation*>(context);
+			observation.expired = observation.roots.expired();
+		}) != 0, "observe root release before runtime teardown");
 		std::this_thread::sleep_for(std::chrono::milliseconds(10));
 		world.Stop();
 		const auto result = tasks.Result(0);
 		Require(!world.Running() && tasks.Ready() && result && result->fault == Fault::Cancelled,
 			"world stop cancels and joins its task scope before returning");
 		Require(!tasks.Valid(), "world stop invalidates the task scope registration");
+		Require(root_release.expired && observed_roots.expired(),
+			"world task stop releases strong roots after joining and before object teardown");
 	}
 }
 

@@ -35,6 +35,8 @@ namespace bitforge::scripting
 		bool ReadStringResult(std::string& value) const noexcept;
 
 	private:
+		friend class ScriptTaskGroup;
+		void ReleaseStrongRoots() noexcept;
 		struct State;
 		explicit ScriptTask(std::shared_ptr<State> state) : state(std::move(state)) {}
 		std::shared_ptr<State> state;
@@ -76,6 +78,7 @@ namespace bitforge::scripting
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
 			std::shared_ptr<const StringTaskRoots> string_roots = {});
 		void Cancel() noexcept;
+		void CancelAndWait() noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;
 		std::size_t Size() const noexcept { return tasks.size(); }
