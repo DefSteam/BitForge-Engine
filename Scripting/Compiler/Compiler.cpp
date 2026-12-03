@@ -142,8 +142,6 @@ namespace bitforge::scripting
 			Extent extent{1, fields.size()};
 			for (const auto& field : fields)
 			{
-				if (field.type == ValueType::StrongObject)
-					return false;
 				if (!IsStructType(field.type))
 					continue;
 				if (!self(self, field.type, remaining - 1))
@@ -168,7 +166,7 @@ namespace bitforge::scripting
 			separator == 0 || separator == std::string_view::npos)
 			return std::nullopt;
 		const auto type = ParsePinType(spec.substr(separator + 1));
-		if (!type || *type == ValueType::Void || *type == ValueType::StrongObject)
+		if (!type || *type == ValueType::Void)
 			return std::nullopt;
 		return StructFieldDeclaration{id, spec.substr(0, separator), *type};
 	}

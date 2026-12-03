@@ -50,7 +50,7 @@ namespace bitforge::scripting
 		wi::scene::Scene& scene;
 		const wi::gameplay::TypeRegistry& registry;
 		std::unique_ptr<wi::gameplay::ObjectRuntime> objects;
-		std::map<std::pair<wi::ecs::Entity, Id>, wi::gameplay::StrongObjectRef> persistent_strong_fields;
+		std::map<std::pair<wi::ecs::Entity, Id>, std::vector<wi::gameplay::StrongObjectRef>> persistent_strong_fields;
 		LifecycleBackend backend;
 		std::vector<Entry> entries;
 		std::size_t started = 0;

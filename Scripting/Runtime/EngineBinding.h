@@ -69,7 +69,8 @@ namespace bitforge::scripting
 	}
 
 	inline bool StoreStructField(const StructField& field, StringAccess strings, ObjectAccess objects,
-		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t* bytes_left = nullptr)
+		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t* bytes_left = nullptr,
+		StrongObjectAccess strong_objects = {})
 	{
 		using Stored = wi::gameplay::ActorScriptComponent::VariableType;
 		stored.id = field.id;
@@ -96,6 +97,11 @@ namespace bitforge::scripting
 		}
 		if (field.type == ValueType::Object)
 			return objects.ToEntity(field.value, stored.value);
+		if (field.type == ValueType::StrongObject)
+		{
+			Scalar object = 0;
+			return strong_objects.ToObject(field.value, object) && objects.ToEntity(object, stored.value);
+		}
 		if (!ValidScalar(field.type, field.value))
 			return false;
 		stored.value = ToStoredScriptValue(field.type, field.value);
@@ -124,13 +130,14 @@ namespace bitforge::scripting
 	}
 
 	inline bool StoreStructDefault(const StructField& field, StructSchema schema, ObjectAccess objects,
-		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t& budget, std::size_t depth)
+		wi::gameplay::ActorScriptComponent::StructField& stored, std::size_t& budget, std::size_t depth,
+		StrongObjectAccess strong_objects = {})
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		if (!IsStructType(field.type))
 			return (!IsEnumType(field.type) ||
 				(schema.valid_case && schema.valid_case(schema.context, field.type, DecodeU64(field.value)))) &&
-				StoreStructField(field, {}, objects, stored);
+				StoreStructField(field, {}, objects, stored, nullptr, strong_objects);
 
 		const auto layout = schema.layout(schema.context, field.type);
 		if (depth >= MaxStructDepth || layout.empty() || layout.size() > MaxStructFields || layout.size() > budget)
@@ -141,13 +148,14 @@ namespace bitforge::scripting
 		stored.struct_type = StructTypeId(field.type);
 		stored.fields.resize(layout.size());
 		for (std::size_t i = 0; i < layout.size(); ++i)
-			if (!StoreStructDefault(layout[i], schema, objects, stored.fields[i], budget, depth + 1))
+			if (!StoreStructDefault(layout[i], schema, objects, stored.fields[i], budget, depth + 1, strong_objects))
 				return false;
 		return true;
 	}
 
 	inline bool LoadActorStructFields(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
-		ValueType type, StringAccess strings, StructAccess structs, ObjectAccess objects, Scalar& result) noexcept
+		ValueType type, StringAccess strings, StructAccess structs, ObjectAccess objects, Scalar& result,
+		StrongObjectAccess strong_objects = {}) noexcept
 	{
 		std::array<StructField, MaxStructFields> fields;
 		for (std::size_t i = 0; i < stored.size(); ++i)
@@ -161,7 +169,14 @@ namespace bitforge::scripting
 				return false;
 			if (*field_type == ValueType::Object && !objects.FromEntity(field.value, value))
 				return false;
-			if (IsStructType(*field_type) && !LoadActorStructFields(field.fields, *field_type, strings, structs, objects, value))
+			if (*field_type == ValueType::StrongObject)
+			{
+				Scalar object = 0;
+				if (!objects.FromEntity(field.value, object) || !strong_objects.Create(object, value))
+					return false;
+			}
+			if (IsStructType(*field_type) && !LoadActorStructFields(field.fields, *field_type, strings, structs, objects, value,
+				strong_objects))
 				return false;
 			fields[i] = {field.id, *field_type, value};
 		}
@@ -169,19 +184,21 @@ namespace bitforge::scripting
 	}
 
 	inline bool LoadActorStruct(const wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type,
-		StringAccess strings, StructAccess structs, ObjectAccess objects, Scalar& result) noexcept
+		StringAccess strings, StructAccess structs, ObjectAccess objects, Scalar& result,
+		StrongObjectAccess strong_objects = {}) noexcept
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		static_assert(Component::MaxStructFields == MaxStructFields && Component::MaxStructDepth == MaxStructDepth &&
 			Component::MaxExpandedStructFields == MaxExpandedStructFields);
 		std::span<const Component::StructField> stored;
 		return actor.ReadStruct(member, StructTypeId(type), stored) &&
-			LoadActorStructFields(stored, type, strings, structs, objects, result);
+			LoadActorStructFields(stored, type, strings, structs, objects, result, strong_objects);
 	}
 
 	inline bool StoreActorStructFields(std::span<const wi::gameplay::ActorScriptComponent::StructField> prior,
 		ValueType type, Scalar value, StringAccess strings, StructAccess structs, ObjectAccess objects,
-		std::vector<wi::gameplay::ActorScriptComponent::StructField>& next, std::size_t& bytes_left)
+		std::vector<wi::gameplay::ActorScriptComponent::StructField>& next, std::size_t& bytes_left,
+		StrongObjectAccess strong_objects = {})
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		std::span<const StructField> fields;
@@ -199,17 +216,17 @@ namespace bitforge::scripting
 				next[i].type = Component::VariableType::Struct;
 				next[i].struct_type = StructTypeId(field.type);
 				if (!StoreActorStructFields(prior[i].fields, field.type, field.value, strings, structs, objects,
-					next[i].fields, bytes_left))
+					next[i].fields, bytes_left, strong_objects))
 					return false;
 			}
-			else if (!StoreStructField(field, strings, objects, next[i], &bytes_left))
+			else if (!StoreStructField(field, strings, objects, next[i], &bytes_left, strong_objects))
 				return false;
 		}
 		return true;
 	}
 
 	inline bool StoreActorStruct(wi::gameplay::ActorScriptComponent& actor, Id member, ValueType type, Scalar value,
-		StringAccess strings, StructAccess structs, ObjectAccess objects = {}) noexcept
+		StringAccess strings, StructAccess structs, ObjectAccess objects = {}, StrongObjectAccess strong_objects = {}) noexcept
 	{
 		using Component = wi::gameplay::ActorScriptComponent;
 		std::span<const Component::StructField> prior;
@@ -219,7 +236,7 @@ namespace bitforge::scripting
 		{
 			std::vector<Component::StructField> next;
 			auto bytes_left = Component::MaxStringBytes;
-			return StoreActorStructFields(prior, type, value, strings, structs, objects, next, bytes_left) &&
+			return StoreActorStructFields(prior, type, value, strings, structs, objects, next, bytes_left, strong_objects) &&
 				actor.WriteStruct(member, StructTypeId(type), std::move(next));
 		}
 		catch (...)
@@ -275,7 +292,7 @@ namespace bitforge::scripting
 					{
 						if (IsStructType(type))
 							return arguments.empty() && LoadActorStruct(*binding.script_instance, variable.id, type,
-								binding.strings, binding.structs, binding.objects, result);
+								binding.strings, binding.structs, binding.objects, result, binding.strong_objects);
 						if (type == ValueType::String)
 						{
 							std::string_view text;
@@ -312,7 +329,7 @@ namespace bitforge::scripting
 							return false;
 						if (IsStructType(type))
 							return StoreActorStruct(*binding.script_instance, variable.id, type, arguments.front(),
-								binding.strings, binding.structs, binding.objects);
+								binding.strings, binding.structs, binding.objects, binding.strong_objects);
 						if (IsEnumType(type))
 							return binding.script_instance->WriteEnum(variable.id, EnumTypeId(type), DecodeU64(arguments.front()));
 						if (type == ValueType::String)

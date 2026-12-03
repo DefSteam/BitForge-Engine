@@ -8,6 +8,9 @@ endmember
 member 5292 struct "InventorySlot" "" ""
   meta "1" "Item:struct:5290"
 endmember
+member 5294 struct "ObjectLink" "" ""
+  meta "1" "Target:strong_object"
+endmember
 graph 5201 function "Make item"
   node 5202 "entry"
     pin 5203 exec-out "then" "" ""
@@ -450,4 +453,60 @@ graph 5570 function "Round-trip expanded inventory slot"
   edge 5575 5582
   edge 5576 5583
   edge 5577 5584
+endgraph
+graph 5590 function "Read strong object from struct"
+  node 5591 "entry"
+    pin 5592 exec-out "then" "" ""
+    endpin
+    pin 5593 data-out "link" "struct:5294" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5594 "struct_get"
+    meta "field" "1"
+    pin 5595 data-in "input" "struct:5294" ""
+    endpin
+    pin 5596 data-out "value" "strong_object" ""
+    endpin
+  endnode
+  node 5597 "return"
+    pin 5598 exec-in "in" "" ""
+    endpin
+    pin 5599 data-in "value" "strong_object" ""
+    endpin
+  endnode
+  edge 5592 5598
+  edge 5593 5595
+  edge 5596 5599
+endgraph
+graph 5600 function "Replace strong object in struct"
+  node 5601 "entry"
+    pin 5602 exec-out "then" "" ""
+    endpin
+    pin 5603 data-out "link" "struct:5294" ""
+      meta "index" "0"
+    endpin
+    pin 5604 data-out "target" "strong_object" ""
+      meta "index" "1"
+    endpin
+  endnode
+  node 5605 "struct_with"
+    meta "field" "1"
+    pin 5606 data-in "input" "struct:5294" ""
+    endpin
+    pin 5607 data-in "replacement" "strong_object" ""
+    endpin
+    pin 5608 data-out "value" "struct:5294" ""
+    endpin
+  endnode
+  node 5609 "return"
+    pin 5610 exec-in "in" "" ""
+    endpin
+    pin 5611 data-in "value" "struct:5294" ""
+    endpin
+  endnode
+  edge 5602 5610
+  edge 5603 5606
+  edge 5604 5607
+  edge 5608 5611
 endgraph

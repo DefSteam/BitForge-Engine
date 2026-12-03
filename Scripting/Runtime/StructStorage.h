@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ScriptStructs.h"
+#include "ScriptStrings.h"
 
 #include <vector>
 
@@ -13,7 +14,7 @@ namespace bitforge::scripting
 		StructStorage(const StructStorage&) = delete;
 		StructStorage& operator=(const StructStorage&) = delete;
 
-		StructAccess Access() noexcept;
+		StructAccess Access(StrongObjectAccess strong_objects = {}) noexcept;
 		void Reset() noexcept;
 
 	private:
@@ -28,5 +29,6 @@ namespace bitforge::scripting
 		std::vector<Record> records;
 		std::size_t field_count = 0;
 		std::uint64_t domain = 0;
+		StrongObjectAccess strong_objects{};
 	};
 }

@@ -7,6 +7,7 @@
 #include "wiScene.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <iostream>
@@ -241,6 +242,46 @@ namespace
 		binding.strong_objects = write_storage.Access();
 		if (generated::graph_390_760(binding.Host(), 0).fault != Fault::None ||
 			!world.Update(0) || objects->Resolve(target_handle) != wi::ecs::INVALID_ENTITY)
+			return false;
+
+		auto nested_target = objects->CreateManagedActor(ACTOR_COMPONENT_TYPE, "Nested strong field native target");
+		const auto nested_handle = nested_target.Handle();
+		const auto nested_weak = EncodeU64(objects->ObjectValue(nested_handle));
+		StrongObjectStorage nested_write_roots(*objects);
+		binding.strong_objects = nested_write_roots.Access();
+		StructStorage nested_write_values;
+		binding.structs = nested_write_values.Access(nested_write_roots.Access());
+		const auto nested_retained = generated::graph_390_730(binding.Host(), nested_weak);
+		Scalar nested_link = 0;
+		if (!nested_target.IsValid() || nested_weak == 0 || nested_retained.fault != Fault::None ||
+			!binding.structs.Create(StructType(5394),
+				std::array{StructField{1, ValueType::StrongObject, nested_retained.value}}, nested_link) ||
+			generated::graph_390_780(binding.Host(), nested_link).fault != Fault::None)
+			return false;
+		nested_target.Reset();
+		nested_write_roots.Reset();
+		if (!world.Update(0) || objects->Resolve(nested_handle) == wi::ecs::INVALID_ENTITY)
+			return false;
+
+		StrongObjectStorage nested_read_roots(*objects);
+		StructStorage nested_read_values;
+		binding.strong_objects = nested_read_roots.Access();
+		binding.structs = nested_read_values.Access(nested_read_roots.Access());
+		const auto nested_value = generated::graph_390_790(binding.Host());
+		std::span<const StructField> nested_fields;
+		Scalar nested_strong = 0, nested_read_weak = 0;
+		if (nested_value.fault != Fault::None ||
+			!binding.structs.Read(StructType(5394), nested_value.value, nested_fields) || nested_fields.size() != 1 ||
+			(nested_strong = nested_fields[0].value) == 0 || !nested_read_roots.Access().Valid(nested_strong) ||
+			!nested_read_roots.Access().ToObject(nested_strong, nested_read_weak) || nested_read_weak != nested_weak)
+			return false;
+		Scalar empty_link = 0;
+		if (!binding.structs.Create(StructType(5394), std::array{StructField{1, ValueType::StrongObject, 0}}, empty_link) ||
+			generated::graph_390_780(binding.Host(), empty_link).fault != Fault::None)
+			return false;
+		nested_read_values.Reset();
+		nested_read_roots.Reset();
+		if (!world.Update(0) || objects->Resolve(nested_handle) != wi::ecs::INVALID_ENTITY)
 			return false;
 		world.Stop();
 		return true;

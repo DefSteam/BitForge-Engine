@@ -139,15 +139,16 @@ namespace bitforge::scripting
 
 		bool ReadDebugStruct(std::span<const wi::gameplay::ActorScriptComponent::StructField> stored,
 			std::vector<DebugStructField>& output, const wi::scene::Scene& scene,
-			const wi::gameplay::TypeRegistry& registry, wi::gameplay::ObjectRuntime* objects)
+			const wi::gameplay::TypeRegistry& registry, wi::gameplay::ObjectRuntime* objects,
+			StrongObjectAccess strong_objects = {})
 		{
 			output.reserve(stored.size());
 			for (const auto& field : stored)
 			{
 				const auto type = *ScriptType(field.type, field.enum_type, field.struct_type);
-				Scalar payload = IsEnumType(type) || type == ValueType::Object ?
+				Scalar payload = IsEnumType(type) || IsObjectType(type) ?
 					EncodeU64(field.value) : FromStoredScriptValue(type, field.value);
-				if (type == ValueType::Object && field.value != wi::ecs::INVALID_ENTITY)
+				if ((type == ValueType::Object || type == ValueType::StrongObject) && field.value != wi::ecs::INVALID_ENTITY)
 				{
 					if (!objects)
 						return false;
@@ -155,24 +156,29 @@ namespace bitforge::scripting
 					if (token == 0)
 						return false;
 					payload = EncodeU64(token);
+					if (type == ValueType::StrongObject && !strong_objects.Create(payload, payload))
+						return false;
 				}
 				auto& value = output.emplace_back(DebugStructField{field.id, type, payload});
 				if (type == ValueType::String)
 					value.text = field.text;
-				else if (type == ValueType::Object)
+				else if (IsObjectType(type))
 				{
 					if (payload == 0)
 						value.text = "null";
 					else
 					{
-						const auto description = DescribeObjectValue(scene, registry, *objects, payload);
+						Scalar object = payload;
+						if (type == ValueType::StrongObject && !strong_objects.ToObject(payload, object))
+							return false;
+						const auto description = DescribeObjectValue(scene, registry, *objects, object);
 						if (!description)
 							return false;
 						value.text = *description;
 					}
 				}
 				if (IsStructType(type))
-					if (!ReadDebugStruct(field.fields, value.fields, scene, registry, objects))
+					if (!ReadDebugStruct(field.fields, value.fields, scene, registry, objects, strong_objects))
 						return false;
 			}
 			return true;
@@ -1237,7 +1243,8 @@ namespace bitforge::scripting
 				!StoredStructMatches(stored, field->type, MakeStructSchema(*field), invalid_field))
 				return std::nullopt;
 			DebugValue result{field->type, 0};
-			if (!ReadDebugStruct(stored, result.fields, world.scene, world.registry, world.objects.get()))
+			if (!ReadDebugStruct(stored, result.fields, world.scene, world.registry, world.objects.get(),
+				state->paused_objects ? state->paused_objects->Access() : StrongObjectAccess{}))
 				return std::nullopt;
 			return result;
 		}
@@ -1377,7 +1384,8 @@ namespace bitforge::scripting
 					StoredStructMatches(stored, field.type, MakeStructSchema(field), invalid_field))
 				{
 					inspected.emplace(DebugValue{field.type, 0});
-					if (!ReadDebugStruct(stored, inspected->fields, world.scene, world.registry, world.objects.get()))
+					if (!ReadDebugStruct(stored, inspected->fields, world.scene, world.registry, world.objects.get(),
+						state->paused_objects ? state->paused_objects->Access() : StrongObjectAccess{}))
 						inspected.reset();
 				}
 			}
@@ -1484,13 +1492,13 @@ namespace bitforge::scripting
 			{
 				s.paused_objects = std::make_unique<StrongObjectStorage>(*world.objects);
 				s.paused_update = std::make_unique<BytecodeExecution>(s.debugger_code, id,
-					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access(), s.paused_structs.Access(),
+					std::span<const Scalar>{}, Limits{}, s.paused_strings.Access(), s.paused_structs.Access(s.paused_objects->Access()),
 					MakeObjectAccess(*world.objects), s.paused_objects->Access());
 				s.paused_actor = entry.actor;
 				probe.step_node = false;
 			}
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
-				s.paused_strings.Access(), s.paused_structs.Access(), MakeObjectAccess(*world.objects)};
+					s.paused_strings.Access(), s.paused_structs.Access(s.paused_objects->Access()), MakeObjectAccess(*world.objects)};
 			binding.strong_objects = s.paused_objects->Access();
 			const auto capture = s.profile;
 			Invocation observer;

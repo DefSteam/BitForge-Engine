@@ -1982,6 +1982,9 @@ namespace
 		inspect_attachment.update = 720;
 		Require(inspect_attachment.InitializeObject(391, inspect_target), "initialize inspectable object reference");
 		Require(inspect_attachment.InitializeStrongObject(392, inspect_target), "initialize inspectable strong actor field");
+		Require(inspect_attachment.InitializeStruct(393, 5394,
+			{{1, wi::gameplay::ActorScriptComponent::VariableType::StrongObject,
+				static_cast<uint64_t>(inspect_target)}}), "initialize inspectable nested strong actor field");
 		ScriptWorld inspect_world(inspect_scene, registry);
 		Require(inspect_world.Start(session.Lifecycle()), "start object inspection world");
 		session.SetBreakpoint({source.id, 720}, 7203, true);
@@ -2001,6 +2004,12 @@ namespace
 		Require(strong_object && strong_object->entity == inspect_target &&
 			strong_value->text && strong_value->text->find("Object inspection target") != std::string::npos,
 			"paused strong actor field watches retain and inspect their target");
+		const auto nested_value = session.InspectWatch(
+			DebugActorWatch{DebugActorWatch::Kind::ScriptField, 393}, &inspect_world);
+		Require(nested_value && nested_value->type == StructType(5394) && nested_value->fields.size() == 1 &&
+			nested_value->fields[0].type == ValueType::StrongObject && nested_value->fields[0].text &&
+			nested_value->fields[0].text->find("Object inspection target") != std::string::npos,
+			"paused actor inspection resolves a strong actor field nested in a struct");
 		Require(inspect_attachment.WriteStrongObject(392, wi::ecs::INVALID_ENTITY),
 			"clear the persisted strong field before invalidating its actor");
 		inspect_scene.Entity_Remove(inspect_target);
@@ -2054,16 +2063,22 @@ namespace
 
 		wi::scene::Scene authored_scene;
 		wi::scene::Scene loaded_scene;
+		wi::ecs::Entity authored_nested_target = wi::ecs::INVALID_ENTITY;
 		{
 			ObjectRuntime setup(authored_scene, registry);
 			const auto owner = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Persistent strong field owner");
 			auto target = setup.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Persistent strong field target");
+			auto nested_target = setup.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Persistent nested strong field target");
 			const auto owner_entity = setup.Resolve(owner);
 			const auto target_entity = setup.Resolve(target.Handle());
+			authored_nested_target = setup.Resolve(nested_target.Handle());
 			auto& attachment = authored_scene.actor_scripts.Create(owner_entity);
 			attachment.asset = source.id;
 			attachment.update = 720;
-			Require(target.IsValid() && attachment.InitializeStrongObject(392, target_entity),
+			Require(target.IsValid() && nested_target.IsValid() &&
+				attachment.InitializeStrongObject(392, target_entity) &&
+				attachment.InitializeStruct(393, 5394, {{1, wi::gameplay::ActorScriptComponent::VariableType::StrongObject,
+					static_cast<uint64_t>(authored_nested_target)}}),
 				"author a scene-persisted strong actor field");
 			wi::Archive archive;
 			archive.SetReadModeAndResetPos(false);
@@ -2072,10 +2087,16 @@ namespace
 			loaded_scene.Serialize(archive);
 		}
 		wi::ecs::Entity loaded_target = wi::ecs::INVALID_ENTITY;
+		std::span<const wi::gameplay::ActorScriptComponent::StructField> loaded_link;
 		Require(loaded_scene.actor_scripts.GetCount() == 1 &&
 			loaded_scene.actor_scripts[0].ReadStrongObject(392, loaded_target) &&
-			loaded_target != wi::ecs::INVALID_ENTITY && loaded_scene.gameplay_actors.GetComponent(loaded_target),
-			"scene serialization restores the strong field's remapped managed actor identity");
+			loaded_target != wi::ecs::INVALID_ENTITY && loaded_scene.gameplay_actors.GetComponent(loaded_target) &&
+			loaded_scene.actor_scripts[0].ReadStruct(393, 5394, loaded_link) && loaded_link.size() == 1 &&
+			loaded_link[0].type == wi::gameplay::ActorScriptComponent::VariableType::StrongObject &&
+			loaded_link[0].value != wi::ecs::INVALID_ENTITY && loaded_link[0].value != authored_nested_target &&
+			loaded_scene.gameplay_actors.GetComponent(loaded_link[0].value),
+			"scene serialization restores remapped root-level and nested strong actor identities");
+		const auto loaded_nested = loaded_link[0].value;
 		ScriptWorld persistent_world(loaded_scene, registry);
 		Require(persistent_world.Start(session.Lifecycle()), "start a world with a serialized strong actor field");
 		auto* persistent_objects = persistent_world.Objects();
@@ -2083,6 +2104,10 @@ namespace
 		Require(loaded_handle && persistent_objects->CollectManagedActors() == 0 &&
 			persistent_objects->Resolve(loaded_handle) == loaded_target,
 			"a serialized strong field reattaches ownership and roots its target at play startup");
+		const auto loaded_nested_handle = persistent_objects->TrackActor(loaded_nested);
+		Require(loaded_nested_handle && persistent_objects->CollectManagedActors() == 0 &&
+			persistent_objects->Resolve(loaded_nested_handle) == loaded_nested,
+			"a serialized nested strong field reattaches and roots its managed target");
 		persistent_world.Stop();
 		Require(loaded_scene.gameplay_actors.GetComponent(loaded_target) != nullptr,
 			"runtime teardown preserves adopted actors still owned by serialized strong fields");
@@ -2090,13 +2115,21 @@ namespace
 		Require(reopened_world.Start(session.Lifecycle()), "reattach serialized ownership in a reopened play world");
 		auto* reopened_objects = reopened_world.Objects();
 		const auto reopened_handle = reopened_objects->TrackActor(loaded_target);
+		const auto reopened_nested_handle = reopened_objects->TrackActor(loaded_nested);
 		Require(reopened_handle && reopened_objects->CollectManagedActors() == 0 &&
-			reopened_objects->Resolve(reopened_handle) == loaded_target,
-			"persistent field ownership survives runtime recreation");
+			reopened_objects->Resolve(reopened_handle) == loaded_target && reopened_nested_handle &&
+			reopened_objects->Resolve(reopened_nested_handle) == loaded_nested,
+			"persistent root and nested strong ownership survive runtime recreation");
 		Require(loaded_scene.actor_scripts[0].WriteStrongObject(392, wi::ecs::INVALID_ENTITY) &&
 			reopened_world.Update(1.0f / 60.0f) &&
-			reopened_objects->Resolve(reopened_handle) == wi::ecs::INVALID_ENTITY,
-			"clearing the persistent field releases its managed actor at the next safe point");
+			reopened_objects->Resolve(reopened_handle) == wi::ecs::INVALID_ENTITY &&
+			reopened_objects->Resolve(reopened_nested_handle) == loaded_nested,
+			"clearing the direct field leaves the nested strong target retained");
+		Require(loaded_scene.actor_scripts[0].WriteStruct(393, 5394,
+			{{1, wi::gameplay::ActorScriptComponent::VariableType::StrongObject}}) &&
+			reopened_world.Update(1.0f / 60.0f) &&
+			reopened_objects->Resolve(reopened_nested_handle) == wi::ecs::INVALID_ENTITY,
+			"clearing the nested persistent field releases its managed actor at the next safe point");
 		reopened_world.Stop();
 	}
 }

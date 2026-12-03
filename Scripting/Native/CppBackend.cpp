@@ -157,15 +157,15 @@ namespace bitforge::scripting
 			for (const auto type : enums)
 				output << "  case " << static_cast<std::uint64_t>(type) << "ULL: return IsCase_" << EnumTypeId(type) << "(value);\n";
 			output << "  default: return false;\n  }\n}\n"
-				<< "[[maybe_unused]] static bool IsStruct(StructAccess structs, StringAccess strings, ObjectAccess objects, ValueType type, Scalar value) noexcept {\n"
+				<< "[[maybe_unused]] static bool IsStruct(StructAccess structs, StringAccess strings, ObjectAccess objects, StrongObjectAccess strong_objects, ValueType type, Scalar value) noexcept {\n"
 				<< "  return structs.Matches(type,value,FindLayout,[&](const StructField& field) noexcept {\n"
 				<< "    return IsEnumType(field.type) ? IsStructEnumCase(field.type,DecodeU64(field.value)) : "
-				<< "ValidValue(field.type,field.value,strings,objects);\n  });\n}\n";
+				<< "ValidValue(field.type,field.value,strings,objects,strong_objects);\n  });\n}\n";
 		}
 
 		void CheckStruct(std::ostream& output, ValueType type, std::string_view value)
 		{
-			output << "  if (!IsStruct(host.structs,host.strings,host.objects,";
+			output << "  if (!IsStruct(host.structs,host.strings,host.objects,host.strong_objects,";
 			WriteType(output, type);
 			output << ',' << value << ")) ";
 		}

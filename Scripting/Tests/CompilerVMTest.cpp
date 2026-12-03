@@ -440,6 +440,24 @@ namespace
 		wi::ecs::Entity remapped_target = wi::ecs::INVALID_ENTITY;
 		Require(migrated.ReadStrongObject(22, remapped_target) && remapped_target != wi::ecs::INVALID_ENTITY &&
 			remapped_target != persisted_target, "version-eight strong object fields remap through the scene entity serializer");
+		Require(legacy.InitializeStruct(23, 5394, {{1, FieldType::StrongObject, persisted_target}}),
+			"initialize a struct containing a persistent strong object field");
+		wi::Archive nested_v8;
+		legacy.Serialize(nested_v8, serializer);
+		nested_v8.SetReadModeAndResetPos(true);
+		migrated.Serialize(nested_v8, serializer);
+		Require(migrated.ReadStruct(23, 5394, stored) && stored.size() == 1 &&
+			stored[0].type == FieldType::StrongObject && stored[0].value != wi::ecs::INVALID_ENTITY &&
+			stored[0].value != persisted_target,
+			"version-eight archives remap strong entity identities nested inside structs");
+		serializer.version = 7;
+		wi::Archive nested_v7;
+		legacy.Serialize(nested_v7, serializer);
+		nested_v7.SetReadModeAndResetPos(true);
+		migrated.Serialize(nested_v7, serializer);
+		Require(!migrated.ReadStruct(23, 5394, stored),
+			"older scene archives omit struct values containing unsupported strong references");
+		serializer.version = 8;
 
 		wi::Archive too_deep;
 		too_deep << legacy.asset << legacy.start << legacy.update << legacy.stop;
@@ -1078,6 +1096,53 @@ namespace
 		const auto native = generated::graph_5200_5534(host);
 		Require(interpreted.fault == Fault::None && native.fault == Fault::None &&
 			interpreted.value == 17 && native.value == 17, "nested defaults, reads, and replacements agree across backends");
+
+		wi::scene::Scene object_scene;
+		wi::gameplay::TypeRegistry object_registry;
+		Require(wi::gameplay::RegisterExampleActorType(object_registry) && object_registry.Freeze(),
+			"register managed struct reference actor type");
+		wi::gameplay::ObjectRuntime object_runtime(object_scene, object_registry);
+		auto managed_target = object_runtime.CreateManagedActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "Nested strong struct target");
+		const auto weak_target = EncodeU64(object_runtime.ObjectValue(managed_target.Handle()));
+		StrongObjectStorage roots(object_runtime), foreign_roots(object_runtime);
+		const auto root_access = roots.Access();
+		const auto foreign_access = foreign_roots.Access();
+		Scalar strong_target = 0;
+		Require(managed_target.IsValid() && root_access.Create(weak_target, strong_target),
+			"retain the nested struct target");
+		StructStorage strong_structs, foreign_strong_structs;
+		const auto link = StructType(5294);
+		const auto strong_host = NativeHost{.strings = strings.Access(), .structs = strong_structs.Access(root_access),
+			.objects = MakeObjectAccess(object_runtime), .strong_objects = root_access};
+		Scalar link_value;
+		Require(strong_host.structs.Create(link, std::array{StructField{1, ValueType::StrongObject, strong_target}}, link_value),
+			"construct a struct containing a validated strong actor");
+		const FunctionId read_link{5200, 5590}, replace_link{5200, 5600};
+		const auto read_vm = Execute(*vm, read_link, std::array{link_value}, strong_host);
+		const auto read_native = generated::graph_5200_5590(strong_host, link_value);
+		Scalar read_weak_vm = 0, read_weak_native = 0;
+		Require(read_vm.fault == Fault::None && read_native.fault == Fault::None &&
+			read_vm.value == strong_target && read_native.value == strong_target &&
+			root_access.ToObject(read_vm.value, read_weak_vm) && read_weak_vm == weak_target &&
+			root_access.ToObject(read_native.value, read_weak_native) && read_weak_native == weak_target,
+			"VM and native code read a nested strong actor field");
+		for (const auto result : {Execute(*vm, replace_link, std::array{link_value, Scalar{0}}, strong_host),
+			generated::graph_5200_5600(strong_host, link_value, 0)})
+		{
+			const auto field = Execute(*vm, read_link, std::array{result.value}, strong_host);
+			const auto native_field = generated::graph_5200_5590(strong_host, result.value);
+			Require(result.fault == Fault::None && field.fault == Fault::None && native_field.fault == Fault::None &&
+				field.value == 0 && native_field.value == 0,
+				"VM and native code replace a nested strong actor field with null");
+		}
+		Scalar foreign_target = 0, foreign_link = 0;
+		Require(foreign_access.Create(weak_target, foreign_target) &&
+			foreign_strong_structs.Access(foreign_access).Create(link,
+				std::array{StructField{1, ValueType::StrongObject, foreign_target}}, foreign_link),
+			"construct a foreign struct value in its own strong storage domain");
+		Require(Execute(*vm, read_link, std::array{foreign_link}, strong_host).fault == Fault::InvalidArguments &&
+			generated::graph_5200_5590(strong_host, foreign_link).fault == Fault::InvalidArguments,
+			"both backends reject nested strong tokens from a different invocation domain");
 
 		const auto original = [&](ValueType type) { return FindStructLayout(ir.struct_layouts, type); };
 		Scalar before, after, child, leaf;
@@ -1733,9 +1798,10 @@ namespace
 		const auto object_defaults = ir.class_variables.find(object_asset.id);
 		Require(boost_defaults != ir.class_variables.end() && boost_defaults->second.size() == 1 &&
 			boost_defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)} &&
-			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 2 &&
+			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 3 &&
 			object_defaults->second[0] == ScriptVariableDefinition{391, ValueType::Object, 0} &&
-			object_defaults->second[1] == ScriptVariableDefinition{392, ValueType::StrongObject, 0},
+			object_defaults->second[1] == ScriptVariableDefinition{392, ValueType::StrongObject, 0} &&
+			object_defaults->second[2].member == 393 && object_defaults->second[2].type == StructType(5394),
 			"compiler retains validated class defaults for native and VM lifecycle setup");
 		std::ostringstream default_ir;
 		WriteIR(default_ir, ir);
@@ -1798,6 +1864,9 @@ namespace
 		object_instance.asset = object_asset.id;
 		Require(object_instance.InitializeObject(391, wi::ecs::INVALID_ENTITY), "initialize nullable object field");
 		Require(object_instance.InitializeStrongObject(392), "initialize nullable strong object field");
+		Require(object_instance.InitializeStruct(393, 5394,
+			{{1, wi::gameplay::ActorScriptComponent::VariableType::StrongObject}}),
+			"initialize a struct field containing a nullable strong object");
 		ActorBinding object_context{runtime, original, registry, &object_instance, object_asset.id};
 		object_context.objects = MakeObjectAccess(runtime);
 		const auto target = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Script object target");
@@ -1896,6 +1965,36 @@ namespace
 		Require(Execute(*verified, {390, 760}, strong_field_argument, object_context.Host()).fault == Fault::None &&
 			object_instance.ReadStrongObject(392, stored_strong_target) &&
 			stored_strong_target == runtime.Resolve(language_handle), "restore strong actor field after null test");
+		StructStorage actor_structs;
+		object_context.structs = actor_structs.Access(language_storage.Access());
+		Scalar strong_link;
+		Require(object_context.structs.Create(StructType(5394),
+			std::array{StructField{1, ValueType::StrongObject, retained_vm.value}}, strong_link),
+			"create the class struct value with a strong actor");
+		const auto nested_write = Execute(*verified, {390, 780}, std::array{strong_link}, object_context.Host());
+		const auto nested_write_native = generated::graph_390_780(object_context.Host(), strong_link);
+		const auto nested_read = Execute(*verified, {390, 790}, {}, object_context.Host());
+		const auto nested_read_native = generated::graph_390_790(object_context.Host());
+		std::span<const StructField> nested_fields;
+		Scalar nested_vm_target = 0, nested_native_target = 0;
+		Require(nested_write.fault == Fault::None && nested_write_native.fault == Fault::None &&
+			nested_read.fault == Fault::None && nested_read_native.fault == Fault::None &&
+			object_context.structs.Read(StructType(5394), nested_read.value, nested_fields) && nested_fields.size() == 1 &&
+			(nested_vm_target = nested_fields[0].value) == retained_vm.value &&
+			object_context.structs.Read(StructType(5394), nested_read_native.value, nested_fields) && nested_fields.size() == 1 &&
+			(nested_native_target = nested_fields[0].value) == retained_native.value &&
+			language_storage.Access().Valid(nested_vm_target) && language_storage.Access().Valid(nested_native_target),
+			"class struct fields persist and reload strong actor values through both backends");
+		Scalar cleared_link;
+		Require(object_context.structs.Create(StructType(5394),
+			std::array{StructField{1, ValueType::StrongObject, 0}}, cleared_link), "create a null nested strong value");
+		const auto nested_clear = Execute(*verified, {390, 780}, std::array{cleared_link}, object_context.Host());
+		const auto nested_clear_native = generated::graph_390_780(object_context.Host(), cleared_link);
+		const auto nested_empty = Execute(*verified, {390, 790}, {}, object_context.Host());
+		Require(nested_clear.fault == Fault::None && nested_clear_native.fault == Fault::None &&
+			nested_empty.fault == Fault::None && object_context.structs.Read(StructType(5394), nested_empty.value, nested_fields) &&
+			nested_fields.size() == 1 && nested_fields[0].value == 0,
+			"VM and native class struct setters clear a persisted strong field");
 		language_target.Reset();
 		Require(runtime.CollectManagedActors() == 0 && language_storage.Access().Valid(retained_vm.value) &&
 			language_storage.Access().Valid(retained_native.value),

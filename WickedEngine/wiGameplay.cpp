@@ -95,6 +95,11 @@ namespace wi::gameplay
 					if (field.enum_type != 0 || !field.text.empty())
 						return false;
 				}
+				else if (field.type == Type::StrongObject)
+				{
+					if (field.enum_type != 0 || !field.text.empty())
+						return false;
+				}
 				else if (!field.text.empty() ||
 					(field.type == Type::Enum ? field.enum_type == 0 || field.value == 0 :
 						field.enum_type != 0 || !ValidScriptVariableValue(field.type, field.value)))
@@ -141,6 +146,14 @@ namespace wi::gameplay
 		{
 			for (const auto& field : fields)
 				if (field.type == ActorScriptComponent::VariableType::Object || ContainsObjectField(field.fields))
+					return true;
+			return false;
+		}
+
+		bool ContainsStrongObjectField(std::span<const ActorScriptComponent::StructField> fields)
+		{
+			for (const auto& field : fields)
+				if (field.type == ActorScriptComponent::VariableType::StrongObject || ContainsStrongObjectField(field.fields))
 					return true;
 			return false;
 		}
@@ -503,7 +516,8 @@ namespace wi::gameplay
 						(field.type != VariableType::Struct || (version >= 5 && ValidStructFields(field.fields) &&
 							(version >= 6 || std::none_of(field.fields.begin(), field.fields.end(),
 								[](const StructField& child) { return child.type == VariableType::Struct; })) &&
-							(version >= 7 || !ContainsObjectField(field.fields))));
+							(version >= 7 || !ContainsObjectField(field.fields)) &&
+							(version >= 8 || !ContainsStrongObjectField(field.fields))));
 				};
 				const auto count = static_cast<uint64_t>(std::count_if(variables.begin(), variables.end(), supported));
 				archive << count;

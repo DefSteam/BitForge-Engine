@@ -221,7 +221,8 @@ namespace bitforge::scripting
 		for (const auto& [key, reference] : persistent_strong_fields)
 		{
 			(void)key;
-			objects->PreserveManagedActorInScene(reference);
+			for (const auto& target : reference)
+				objects->PreserveManagedActorInScene(target);
 		}
 		persistent_strong_fields.clear();
 		objects.reset();
@@ -243,7 +244,7 @@ namespace bitforge::scripting
 		StringStorage strings;
 		StructStorage structs;
 		StrongObjectStorage strong_objects(*objects);
-		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access(),
+		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access(strong_objects.Access()),
 			MakeObjectAccess(*objects)};
 		receiver.strong_objects = strong_objects.Access();
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
@@ -261,7 +262,7 @@ namespace bitforge::scripting
 			return false;
 		try
 		{
-			std::map<std::pair<wi::ecs::Entity, Id>, wi::gameplay::StrongObjectRef> next;
+			std::map<std::pair<wi::ecs::Entity, Id>, std::vector<wi::gameplay::StrongObjectRef>> next;
 			const auto& scripts = scene.actor_scripts;
 			for (std::size_t index = 0; index < scripts.GetCount(); ++index)
 			{
@@ -269,15 +270,38 @@ namespace bitforge::scripting
 				const auto& script = scripts[index];
 				for (const auto& variable : script.variables)
 				{
-					if (variable.type != wi::gameplay::ActorScriptComponent::VariableType::StrongObject)
-						continue;
-					wi::ecs::Entity target = wi::ecs::INVALID_ENTITY;
-					if (!script.ReadStrongObject(variable.id, target))
+					std::vector<wi::gameplay::StrongObjectRef> references;
+					const auto retain = [&](wi::ecs::Entity target) {
+						if (target == wi::ecs::INVALID_ENTITY)
+							return true;
+						auto reference = objects->TrackManagedActor(target);
+						if (!reference.IsValid())
+							return false;
+						references.push_back(std::move(reference));
+						return true;
+					};
+					const auto visit_fields = [&](auto&& self,
+						std::span<const wi::gameplay::ActorScriptComponent::StructField> fields) -> bool {
+						using Stored = wi::gameplay::ActorScriptComponent::VariableType;
+						for (const auto& field : fields)
+						{
+							if (field.type == Stored::StrongObject && !retain(field.value))
+								return false;
+							if (field.type == Stored::Struct && !self(self, field.fields))
+								return false;
+						}
+						return true;
+					};
+					using Stored = wi::gameplay::ActorScriptComponent::VariableType;
+					if (variable.type == Stored::StrongObject)
+					{
+						wi::ecs::Entity target = wi::ecs::INVALID_ENTITY;
+						if (!script.ReadStrongObject(variable.id, target) || !retain(target))
+							return false;
+					}
+					else if (variable.type == Stored::Struct && !visit_fields(visit_fields, variable.fields))
 						return false;
-					if (target == wi::ecs::INVALID_ENTITY)
-						continue;
-					auto reference = objects->TrackManagedActor(target);
-					if (!reference.IsValid() || !next.emplace(std::pair{owner, variable.id}, std::move(reference)).second)
+					if (!references.empty() && !next.emplace(std::pair{owner, variable.id}, std::move(references)).second)
 						return false;
 				}
 			}

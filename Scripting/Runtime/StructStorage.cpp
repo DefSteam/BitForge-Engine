@@ -12,8 +12,9 @@ namespace bitforge::scripting
 		std::atomic<std::uint64_t> next_domain{1};
 	}
 
-	StructAccess StructStorage::Access() noexcept
+	StructAccess StructStorage::Access(StrongObjectAccess strong_objects) noexcept
 	{
+		this->strong_objects = strong_objects;
 		return {this,
 			[](void* self, ValueType type, const StructField* data, std::size_t count, Scalar& value) noexcept {
 				return static_cast<StructStorage*>(self)->Create(type, {data, count}, value);
@@ -42,6 +43,7 @@ namespace bitforge::scripting
 			std::size_t child_count = 0;
 			const bool valid = IsStructType(field.type) ? Read(field.type, field.value, child, child_count) :
 				field.type == ValueType::String || field.type == ValueType::Object || IsEnumType(field.type) ||
+				(field.type == ValueType::StrongObject && strong_objects.Valid(field.value)) ||
 				ValidScalar(field.type, field.value);
 			if (field.id <= previous || !valid)
 				return false;

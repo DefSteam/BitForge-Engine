@@ -1,8 +1,13 @@
-bitforge-source 2
+bitforge-source 4
 asset 390 class "Object References"
+member 5394 struct "Strong target link" "" ""
+  meta "1" "Target:strong_object"
+endmember
 member 391 variable "target" "object" "null"
 endmember
 member 392 variable "strong_target" "strong_object" "null"
+endmember
+member 393 variable "strong_link" "struct:5394" ""
 endmember
 graph 680 function "Read object target"
   node 6801 "entry"
@@ -239,4 +244,58 @@ graph 770 function "Read strong object target"
   edge 7702 7707
   edge 7705 7711
   edge 7708 7710
+endgraph
+graph 780 function "Write nested strong object target"
+  node 7801 "entry"
+    pin 7802 exec-out "then" "" ""
+    endpin
+    pin 7803 data-out "link" "struct:5394" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 7804 "member_set"
+    meta "member" "393"
+    pin 7805 exec-in "in" "" ""
+    endpin
+    pin 7806 data-in "arg0" "struct:5394" ""
+    endpin
+    pin 7807 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7808 "return"
+    pin 7809 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 7802 7805
+  edge 7803 7806
+  edge 7807 7809
+endgraph
+graph 790 function "Read nested strong object target"
+  node 7901 "entry"
+    pin 7902 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7903 "local"
+    pin 7904 data-in "initial" "struct:5394" ""
+    endpin
+    pin 7905 data-out "value" "struct:5394" ""
+    endpin
+  endnode
+  node 7906 "member_get"
+    meta "member" "393"
+    meta "result" "7903"
+    pin 7907 exec-in "in" "" ""
+    endpin
+    pin 7908 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7909 "return"
+    pin 7910 exec-in "in" "" ""
+    endpin
+    pin 7911 data-in "value" "struct:5394" ""
+    endpin
+  endnode
+  edge 7902 7907
+  edge 7905 7911
+  edge 7908 7910
 endgraph
