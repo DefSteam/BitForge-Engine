@@ -453,6 +453,9 @@ namespace
 		Require(!tasks.Valid(), "world stop invalidates the task scope registration");
 		Require(root_release.expired && observed_roots.expired(),
 			"world task stop releases strong roots after joining and before object teardown");
+		Require(!tasks.Spawn(program, {200, 201}, {1}, {}, error) &&
+			error == "script task scope is not attached to a running play world",
+			"reject task creation after world shutdown with a diagnostic");
 	}
 }
 

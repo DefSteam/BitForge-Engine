@@ -449,7 +449,12 @@ namespace bitforge::scripting
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
 		std::shared_ptr<const StringTaskRoots> string_roots)
 	{
-		return Valid() && tasks.Spawn(std::move(program), entry, std::move(arguments), limits, error,
+		if (!Valid())
+		{
+			error = "script task scope is not attached to a running play world";
+			return false;
+		}
+		return tasks.Spawn(std::move(program), entry, std::move(arguments), limits, error,
 			std::move(strong_roots), std::move(string_roots));
 	}
 
