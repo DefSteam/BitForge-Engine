@@ -1490,6 +1490,19 @@ with log.open("w") as output:
                 "duplicating a referenced asset did not assign a new stable project ID"
             click(700,108)
             keyboard("a", control=True)
+            type_text("RenamedReferenced Copy.jpg")
+            keyboard("Return")
+            time.sleep(.25)
+            click(850,644) # Arm deletion of the filtered duplicate asset.
+            click(510,200) # Select the duplicate.
+            click(850,644) # Confirm deletion of the selected project asset.
+            time.sleep(.5)
+            assert not duplicates[0].exists() and \
+                'asset ' + str(duplicate_id) + ' "ProjectContent/' + duplicates[0].name + '"' not in entry.read_text() and \
+                (work / "ProjectContent" / "RenamedReferenced.jpg").is_file(), \
+                "content browser did not remove only the selected referenced asset"
+            click(700,108)
+            keyboard("a", control=True)
             keyboard("BackSpace")
             keyboard("Return")
             (work / "ProjectContent" / "NewWhileOpen.txt").write_text("refresh smoke")

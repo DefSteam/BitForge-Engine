@@ -247,6 +247,20 @@ namespace
 			reference_problem, diagnostic) && duplicate_id == 0 &&
 			!std::filesystem::exists(move_root / "outside.txt"),
 			"project asset duplication rejects paths outside the content root");
+		Require(DeleteProjectAsset(move_project, 778, reference_problem, diagnostic) &&
+			!std::filesystem::exists(move_root / "ContentAssets" / "New" / "duplicate.txt") &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt"),
+			"project asset deletion removes only the selected referenced file");
+		{
+			std::ifstream remaining_project(move_project, std::ios::binary);
+			Project remaining;
+			Require(ReadProject(remaining_project, remaining, diagnostic) && remaining.assets.size() == 1 &&
+				remaining.assets[0].id == 777 && remaining.assets[0].path == "ContentAssets/New/renamed.txt",
+				"project asset deletion preserves unrelated stable references");
+		}
+		Require(!DeleteProjectAsset(move_project, 999, reference_problem, diagnostic) &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt"),
+			"project asset deletion rejects an unreferenced ID");
 		std::filesystem::remove_all(move_root);
 
 		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"

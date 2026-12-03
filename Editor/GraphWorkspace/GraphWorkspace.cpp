@@ -4351,6 +4351,48 @@ namespace bitforge::editor
 		}
 	}
 
+	bool GraphWorkspace::DeleteProjectContentAsset(const std::filesystem::path& source) noexcept
+	{
+		try
+		{
+			if (!state || state->project_file.empty() || !state->CanReplace())
+				return false;
+			std::error_code error;
+			const auto source_file = std::filesystem::canonical(source, error);
+			if (error || !std::filesystem::is_regular_file(source_file, error) || error)
+				return false;
+			const auto asset = std::ranges::find_if(state->project_assets.ContentAssets(),
+				[&](const auto& entry) { return entry.second.file == source_file; });
+			if (asset == state->project_assets.ContentAssets().end())
+				return false;
+			Diagnostic diagnostic;
+			std::filesystem::path problem_file;
+			if (!DeleteProjectAsset(state->project_file, asset->first, problem_file, diagnostic))
+			{
+				state->Status(diagnostic.message.empty() ? "Could not delete project asset." : diagnostic.message);
+				return false;
+			}
+			GraphAssetRegistry refreshed;
+			if (!state->ReadProjectFile(state->project_file, refreshed))
+				return false;
+			state->project_assets = std::move(refreshed);
+			state->RefreshAssets();
+			return true;
+		}
+		catch (const std::exception& e)
+		{
+			if (state)
+				state->Status(e.what());
+			return false;
+		}
+		catch (...)
+		{
+			if (state)
+				state->Status("Could not delete project asset.");
+			return false;
+		}
+	}
+
 	std::size_t GraphWorkspace::ProjectContentRootCount() const noexcept
 	{
 		return state ? state->project_assets.Configuration().content_roots.size() : 0;

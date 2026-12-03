@@ -57,4 +57,8 @@ namespace bitforge::scripting
 	bool DuplicateProjectAsset(const std::filesystem::path& project_file, Id asset_id,
 		const std::filesystem::path& destination, Id& duplicate_id,
 		std::filesystem::path& problem_file, Diagnostic& diagnostic);
+	// Remove an indexed content asset and its reference. The project and file are
+	// staged so failures restore both. Destination must resolve inside a content-root.
+	bool DeleteProjectAsset(const std::filesystem::path& project_file, Id asset_id,
+		std::filesystem::path& problem_file, Diagnostic& diagnostic);
 }

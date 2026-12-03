@@ -52,6 +52,9 @@ public:
 	wi::gui::Button duplicateFileButton;
 	std::filesystem::path duplicate_file_target;
 	bool duplicate_file_selecting = false;
+	wi::gui::Button deleteFileButton;
+	std::filesystem::path delete_file_target;
+	bool delete_file_selecting = false;
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;
