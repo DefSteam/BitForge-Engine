@@ -1,6 +1,8 @@
 #pragma once
 
 #include <filesystem>
+#include <utility>
+#include <vector>
 
 class EditorComponent;
 
@@ -45,6 +47,9 @@ public:
 	std::string search_filter;
 	std::size_t project_content_root = SIZE_MAX;
 	std::filesystem::path project_content_folder;
+	using ContentSnapshot = std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>>;
+	ContentSnapshot project_content_snapshot;
+	float project_content_refresh_timer = 0;
 
 	struct ItemInfo
 	{
@@ -62,6 +67,7 @@ public:
 	void AddItems(const std::string& folder, const std::string& extension, const std::string& icon);
 	void AddItem(const std::string& fileName, const std::string& icon);
 	void AddFolder(const std::filesystem::path& path);
+	ContentSnapshot SnapshotProjectContent() const;
 	void SortAndCreateItemButtons();
 	void CreateItemButton(const std::string& fileName, const std::string& icon, bool is_folder = false);
 

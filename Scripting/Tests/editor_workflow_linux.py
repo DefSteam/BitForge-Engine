@@ -1428,6 +1428,15 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
+            (work / "ProjectContent" / "NewWhileOpen.txt").write_text("refresh smoke")
+            time.sleep(1.25)
+            capture("project-content-refreshed.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "project-content.png"),
+                 str(work / "project-content-refreshed.png"), "null:"],
+                text=True, capture_output=True)
+            changed_pixels = float(comparison.stderr.strip().split()[0])
+            assert changed_pixels > 1000, "new project content did not refresh while browsing"
             click(510,200) # Enter the nested project content folder.
             time.sleep(.25)
             capture("project-content-nested.png")

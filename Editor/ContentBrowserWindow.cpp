@@ -165,6 +165,25 @@ void ContentBrowserWindow::Update(const wi::Canvas& canvas, float dt)
 	{
 		folderButtons[current_selection].sprites[wi::gui::IDLE].params.color = color_on;
 	}
+
+	if (IsVisible() && !IsCollapsed() && current_selection == SELECTION_PROJECT_CONTENT)
+	{
+		project_content_refresh_timer += dt;
+		if (project_content_refresh_timer >= 0.5f)
+		{
+			project_content_refresh_timer = 0;
+			auto snapshot = SnapshotProjectContent();
+			if (snapshot != project_content_snapshot)
+			{
+				project_content_snapshot = std::move(snapshot);
+				SetSelection(SELECTION_PROJECT_CONTENT);
+			}
+		}
+	}
+	else
+	{
+		project_content_refresh_timer = 0;
+	}
 }
 
 void ContentBrowserWindow::ResizeLayout()
@@ -550,6 +569,8 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 		}
 
 		SortAndCreateItemButtons();
+		if (selection == SELECTION_PROJECT_CONTENT)
+			project_content_snapshot = SnapshotProjectContent();
 
 		for (auto& x : itemButtons)
 		{
@@ -634,6 +655,41 @@ void ContentBrowserWindow::AddFolder(const std::filesystem::path& path)
 			added_items.push_back(std::move(info));
 		return;
 	}
+}
+
+ContentBrowserWindow::ContentSnapshot ContentBrowserWindow::SnapshotProjectContent() const
+{
+	ContentSnapshot snapshot;
+	std::vector<std::filesystem::path> directories;
+	if (project_content_root == SIZE_MAX)
+	{
+		for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+			directories.push_back(editor->graphWorkspace.ProjectContentRootPath(i));
+	}
+	else
+	{
+		directories.push_back((editor->graphWorkspace.ProjectContentRootPath(project_content_root) /
+			project_content_folder).lexically_normal());
+	}
+	for (const auto& directory : directories)
+	{
+		std::error_code error;
+		const auto directory_time = std::filesystem::last_write_time(directory, error);
+		if (!error)
+			snapshot.emplace_back(directory, directory_time);
+		std::filesystem::directory_iterator it(directory, error);
+		const std::filesystem::directory_iterator end;
+		for (; !error && it != end; it.increment(error))
+		{
+			const auto modified = it->last_write_time(error);
+			if (!error)
+				snapshot.emplace_back(it->path(), modified);
+		}
+	}
+	std::sort(snapshot.begin(), snapshot.end(), [](const auto& a, const auto& b) {
+		return a.first.generic_string() < b.first.generic_string();
+	});
+	return snapshot;
 }
 
 void ContentBrowserWindow::SortAndCreateItemButtons()
