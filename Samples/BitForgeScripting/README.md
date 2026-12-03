@@ -90,6 +90,8 @@ The `macro-authoring` Linux editor smoke creates a pure macro with a numeric wil
 
 ### Project-selected Development and Release packages
 
+`.bfproj` version 2 supports `asset <stable-id> "<project-relative-path>"` records. IDs are nonzero and stable across file moves; update the path while retaining the ID. The engine registry resolves references only under configured `content-root` directories and keeps the corresponding ResourceManager resource alive. Version 1 projects remain readable and migrate to version 2 when written by the CLI.
+
 The project can select its native game entry point with `game-source`. To configure, compile all project graphs automatically and install a Development package:
 
 ```sh

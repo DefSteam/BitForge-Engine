@@ -43,7 +43,7 @@ namespace bitforge::scripting
 		diagnostic = {};
 		detail::Reader reader{input, diagnostic};
 		unsigned version;
-		if (!reader.Header("bitforge-project", version, 1))
+		if (!reader.Header("bitforge-project", version, 2))
 			return false;
 
 		Project result;
@@ -74,6 +74,15 @@ namespace bitforge::scripting
 						[&](const NativeModuleSource& module) { return module.name == name; });
 				if (valid)
 					result.native_modules.push_back({std::move(name), PathFromUtf8(value)});
+			}
+			else if (tag == "asset")
+			{
+				Id id = 0;
+				valid = version >= 2 && record.Number(id) && id != 0 && record.Text(value) &&
+					!value.empty() && record.Done() && std::ranges::none_of(result.assets,
+						[&](const ProjectAssetReference& asset) { return asset.id == id; });
+				if (valid)
+					result.assets.push_back({id, PathFromUtf8(value)});
 			}
 			else if (tag == "toolchain" || tag == "game-source" || tag == "output")
 			{
@@ -114,7 +123,7 @@ namespace bitforge::scripting
 			const std::string_view utf8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 			output << field << ' ' << std::quoted(utf8) << '\n';
 		};
-		output << "bitforge-project 1\nname " << std::quoted(project.name) << '\n';
+		output << "bitforge-project 2\nname " << std::quoted(project.name) << '\n';
 		for (const auto& root : project.source_roots)
 			write_path("source-root", root);
 		for (const auto& root : project.content_roots)
@@ -126,6 +135,12 @@ namespace bitforge::scripting
 			const auto bytes = module.source.generic_u8string();
 			const std::string_view utf8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 			output << "native-module " << std::quoted(module.name) << ' ' << std::quoted(utf8) << '\n';
+		}
+		for (const auto& asset : project.assets)
+		{
+			const auto bytes = asset.path.generic_u8string();
+			const std::string_view utf8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			output << "asset " << asset.id << ' ' << std::quoted(utf8) << '\n';
 		}
 		if (!project.toolchain.empty())
 			write_path("toolchain", project.toolchain);

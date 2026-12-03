@@ -58,12 +58,49 @@ int main(int argc, char** argv)
 			"indexed graph is not backed by its engine text resource");
 		Require(registry.Find(999999) == nullptr, "unknown stable asset ID unexpectedly resolved");
 
+		const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
+		const auto reference_project = std::filesystem::temp_directory_path() /
+			("BitForgeAssetReferenceTest-" + std::to_string(unique));
+		std::filesystem::create_directories(reference_project / "Source");
+		std::filesystem::create_directories(reference_project / "Content");
+		std::filesystem::copy_file(answer_file, reference_project / "Source" / "Answer.bf");
+		std::filesystem::copy_file(answer_file, reference_project / "Content" / "Shared.bf");
+		{
+			std::ofstream output(reference_project / "Assets.bfproj", std::ios::binary);
+			bitforge::scripting::Project project;
+			project.name = "Asset reference test";
+			project.source_roots.emplace_back("Source");
+			project.content_roots.emplace_back("Content");
+			project.assets.push_back({7001, "Content/Shared.bf"});
+			bitforge::scripting::WriteProject(output, project);
+		}
+		bitforge::scripting::GraphAssetRegistry reference_registry;
+		Require(reference_registry.LoadProject(reference_project / "Assets.bfproj", problem_file, diagnostic),
+			"project asset reference failed to resolve");
+		const auto* referenced = reference_registry.FindContentAsset(7001);
+		Require(referenced && referenced->file.filename() == "Shared.bf" &&
+			referenced->resource.IsValid() && referenced->resource.GetScript() == ReadText(referenced->file),
+			"stable project asset ID did not resolve to a retained engine resource");
+		const auto outside_asset = reference_project.parent_path() /
+			(reference_project.filename().string() + "-outside.bf");
+		std::filesystem::copy_file(answer_file, outside_asset);
+		{
+			std::ofstream output(reference_project / "Invalid.bfproj", std::ios::binary);
+			output << "bitforge-project 2\nname \"Asset reference test\"\nsource-root \"Source\"\n"
+			"content-root \"Content\"\nasset 7002 \"../" << outside_asset.filename().string() << "\"\n";
+		}
+		Require(!reference_registry.LoadProject(reference_project / "Invalid.bfproj", problem_file, diagnostic) &&
+			diagnostic.message.find("inside a configured content-root") != std::string::npos &&
+			reference_registry.FindContentAsset(7001),
+			"out-of-root asset path was accepted or replaced the previous registry");
+		std::filesystem::remove(outside_asset);
+		std::filesystem::remove_all(reference_project);
+
 		wi::unordered_map<std::string, wi::Resource> resources;
 		wi::resourcemanager::CollectResources(resources, wi::resourcemanager::ResourceType::SCRIPT);
 		Require(resources.contains(std::filesystem::canonical(project_file).string()) &&
 			resources.contains(answer_file.string()), "project graph resources were not registered with the engine");
 
-		const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
 		const auto invalid_project = std::filesystem::temp_directory_path() /
 			("BitForgeGraphAssetRegistryTest-" + std::to_string(unique) + ".bfproj");
 		{

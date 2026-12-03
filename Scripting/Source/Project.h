@@ -12,6 +12,12 @@ namespace bitforge::scripting
 		std::filesystem::path source;
 	};
 
+	struct ProjectAssetReference
+	{
+		Id id = 0;
+		std::filesystem::path path;
+	};
+
 	struct Project
 	{
 		std::string name;
@@ -19,6 +25,7 @@ namespace bitforge::scripting
 		std::vector<std::filesystem::path> content_roots;
 		std::vector<std::string> modules;
 		std::vector<NativeModuleSource> native_modules;
+		std::vector<ProjectAssetReference> assets;
 		std::filesystem::path toolchain;
 		std::string target;
 		std::filesystem::path game_source;

@@ -144,10 +144,13 @@ namespace
 		Require(ReadProject(input, project, diagnostic), "project source read");
 		std::ostringstream output;
 		WriteProject(output, project);
-		Require(output.str() == text, "project golden output");
+		Require(output.str().starts_with("bitforge-project 2\n") &&
+			output.str().find("source-root \"Source\"\n") != std::string::npos,
+			"v1 project migrates to canonical v2 output");
 
 		Project packaged = project;
 		packaged.content_roots.emplace_back("Assets/Models");
+		packaged.assets.push_back({9001, "Assets/Models/mesh.wimodel"});
 		packaged.game_source = "Game Source/Main.cpp";
 		packaged.toolchain = "toolchains/Linux.cmake";
 		packaged.target = "Linux";
@@ -165,6 +168,8 @@ namespace
 			package_round_trip.game_source == packaged.game_source &&
 			package_round_trip.toolchain == packaged.toolchain &&
 			package_round_trip.target == packaged.target && package_round_trip.output == packaged.output &&
+			package_round_trip.assets.size() == 1 && package_round_trip.assets[0].id == 9001 &&
+			package_round_trip.assets[0].path == packaged.assets[0].path &&
 			package_round_trip.modules == packaged.modules &&
 			package_round_trip.native_modules.size() == 1 &&
 			package_round_trip.native_modules[0].name == "SampleGameplay" &&
@@ -185,6 +190,9 @@ namespace
 			"native-module \"invalid-name\" \"Module.cpp\"\n");
 		Project invalid_project;
 		Require(!ReadProject(invalid_module, invalid_project, diagnostic), "invalid C++ module identifier rejected");
+		std::istringstream invalid_asset("bitforge-project 2\nname \"Invalid\"\nsource-root \"Source\"\n"
+			"asset 0 \"Source/Answer.bf\"\n");
+		Require(!ReadProject(invalid_asset, invalid_project, diagnostic), "zero project asset ID rejected");
 
 		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
