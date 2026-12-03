@@ -604,6 +604,17 @@ namespace wi::gameplay
 	{
 		assert(IsOwnerThread());
 		Stop();
+		// Break managed ownership cycles before invalidating the world. Strong
+		// references held by callers become inert, but cannot keep actor graphs alive.
+		for (Slot& slot : slots)
+		{
+			if (slot.active && slot.managed)
+			{
+				auto state = slot.managed_state.lock();
+				if (state.IsValid())
+					state->strong_fields.clear();
+			}
+		}
 		for (uint32_t i = 0; i < slots.size(); ++i)
 		{
 			const Slot& slot = slots[i];
@@ -832,10 +843,139 @@ namespace wi::gameplay
 		return StrongObjectRef{std::move(state)};
 	}
 
+	bool ObjectRuntime::SetManagedReference(ObjectHandle owner, MemberId field, const StrongObjectRef& target)
+	{
+		if (!IsOwnerThread() || field == 0 || !Matches(owner) || !slots[owner.index].managed)
+			return false;
+		auto owner_state = slots[owner.index].managed_state.lock();
+		if (!owner_state.IsValid() || !owner_state->alive.load(std::memory_order_acquire) ||
+			owner_state->handle != owner)
+			return false;
+
+		if (!target.state.IsValid())
+		{
+			owner_state->strong_fields.erase(field);
+			return true;
+		}
+		if (!target.IsValid())
+			return false;
+
+		const ObjectHandle target_handle = target.Handle();
+		if (!Matches(target_handle) || !slots[target_handle.index].managed ||
+			Resolve(target_handle) == wi::ecs::INVALID_ENTITY)
+			return false;
+		auto target_state = slots[target_handle.index].managed_state.lock();
+		if (!target_state.IsValid() || target_state.get() != target.state.get() ||
+			!target_state->alive.load(std::memory_order_acquire) || target_state->handle != target_handle)
+			return false;
+		owner_state->strong_fields.insert_or_assign(field, std::move(target_state));
+		return true;
+	}
+
+	StrongObjectRef ObjectRuntime::GetManagedReference(ObjectHandle owner, MemberId field) const
+	{
+		if (!IsOwnerThread() || field == 0 || !Matches(owner) || !slots[owner.index].managed ||
+			Resolve(owner) == wi::ecs::INVALID_ENTITY)
+			return {};
+		auto owner_state = slots[owner.index].managed_state.lock();
+		if (!owner_state.IsValid() || !owner_state->alive.load(std::memory_order_acquire) ||
+			owner_state->handle != owner)
+			return {};
+		const auto it = owner_state->strong_fields.find(field);
+		if (it == owner_state->strong_fields.end() || !it->second.IsValid() ||
+			!it->second->alive.load(std::memory_order_acquire))
+			return {};
+		const ObjectHandle target = it->second->handle;
+		if (!Matches(target) || !slots[target.index].managed || Resolve(target) == wi::ecs::INVALID_ENTITY)
+			return {};
+		auto current = slots[target.index].managed_state.lock();
+		if (!current.IsValid() || current.get() != it->second.get())
+			return {};
+		return StrongObjectRef{std::move(current)};
+	}
+
 	std::size_t ObjectRuntime::CollectManagedActors()
 	{
-		if (!IsOwnerThread())
+		if (!IsOwnerThread() || scene == nullptr)
 			return 0;
+
+		// External scene edits may invalidate a managed actor without going
+		// through DestroyActor(). Invalidate those states before examining edges.
+		for (uint32_t i = 0; i < slots.size(); ++i)
+		{
+			const Slot& slot = slots[i];
+			if (slot.active && slot.managed &&
+				Resolve({i, slot.generation, runtime_id}) == wi::ecs::INVALID_ENTITY)
+				Invalidate(i);
+		}
+
+		std::vector<wi::allocator::shared_ptr<detail::ManagedObjectState>> states(slots.size());
+		std::unordered_map<detail::ManagedObjectState*, std::size_t> state_indices;
+		state_indices.reserve(slots.size());
+		for (uint32_t i = 0; i < slots.size(); ++i)
+		{
+			const Slot& slot = slots[i];
+			if (!slot.active || !slot.managed)
+				continue;
+			states[i] = slot.managed_state.lock();
+			if (states[i].IsValid())
+				state_indices.emplace(states[i].get(), i);
+		}
+
+		std::vector<std::size_t> incoming(slots.size());
+		for (auto& state : states)
+		{
+			if (!state.IsValid())
+				continue;
+			std::erase_if(state->strong_fields, [](const auto& field)
+			{
+				return !field.second.IsValid() || !field.second->alive.load(std::memory_order_acquire);
+			});
+			for (const auto& [field, target] : state->strong_fields)
+			{
+				(void)field;
+				if (const auto it = state_indices.find(target.get()); it != state_indices.end())
+					++incoming[it->second];
+			}
+		}
+
+		// Each state has one temporary collector reference plus its internal
+		// incoming strong edges. Any additional reference is an external root.
+		std::vector<uint8_t> reachable(slots.size());
+		std::vector<std::size_t> pending;
+		for (std::size_t i = 0; i < states.size(); ++i)
+		{
+			if (states[i].IsValid() && states[i].use_count() > incoming[i] + 1)
+			{
+				reachable[i] = 1;
+				pending.push_back(i);
+			}
+		}
+		while (!pending.empty())
+		{
+			const std::size_t owner = pending.back();
+			pending.pop_back();
+			for (const auto& [field, target] : states[owner]->strong_fields)
+			{
+				(void)field;
+				const auto it = state_indices.find(target.get());
+				if (it != state_indices.end() && !reachable[it->second])
+				{
+					reachable[it->second] = 1;
+					pending.push_back(it->second);
+				}
+			}
+		}
+
+		// Clearing outgoing references of unmarked objects breaks unreachable
+		// cycles. Marked objects retain all targets reachable through their fields.
+		for (std::size_t i = 0; i < states.size(); ++i)
+		{
+			if (states[i].IsValid() && !reachable[i])
+				states[i]->strong_fields.clear();
+		}
+		states.clear();
+
 		std::size_t destroyed = 0;
 		const auto count = slots.size();
 		for (uint32_t i = 0; i < count; ++i)
@@ -844,11 +984,6 @@ namespace wi::gameplay
 			if (!slot.active || !slot.managed)
 				continue;
 			const ObjectHandle handle{i, slot.generation, runtime_id};
-			if (Resolve(handle) == wi::ecs::INVALID_ENTITY)
-			{
-				Invalidate(i);
-				continue;
-			}
 			if (slot.managed_state.expired() && DestroyActor(handle))
 				++destroyed;
 		}
@@ -866,7 +1001,10 @@ namespace wi::gameplay
 		}
 		auto state = slot.managed_state.lock();
 		if (state.IsValid())
+		{
 			state->alive.store(false, std::memory_order_release);
+			state->strong_fields.clear();
+		}
 		slot.managed_state.reset();
 		tracked_entities.erase(slot.entity);
 		slot.entity = wi::ecs::INVALID_ENTITY;

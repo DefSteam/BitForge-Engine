@@ -71,6 +71,7 @@ namespace wi::gameplay
 			friend class ::wi::gameplay::ObjectRuntime;
 			ObjectHandle handle{};
 			std::atomic_bool alive = true;
+			std::unordered_map<MemberId, wi::allocator::shared_ptr<ManagedObjectState>> strong_fields;
 		};
 	}
 
@@ -249,12 +250,19 @@ namespace wi::gameplay
 		ObjectRuntime& operator=(const ObjectRuntime&) = delete;
 
 		ObjectHandle CreateActor(TypeId type, const std::string& name);
-		// Creates an actor owned by strong managed references. Once all strong
-		// references are released, CollectManagedActors() removes it on this thread.
+		// Creates an actor owned by strong managed references. At a quiescent
+		// owner-thread safe point, CollectManagedActors() removes unreachable actors,
+		// including cycles formed by managed strong fields.
 		StrongObjectRef CreateManagedActor(TypeId type, const std::string& name);
 		StrongObjectRef Retain(ObjectHandle handle) const;
 		WeakObjectRef Weaken(const StrongObjectRef& reference) const;
 		StrongObjectRef Lock(const WeakObjectRef& reference) const;
+		// Managed strong fields retain their target. An empty value clears the field.
+		// Both actors must belong to this runtime; field mutation is owner-thread-only.
+		bool SetManagedReference(ObjectHandle owner, MemberId field, const StrongObjectRef& target);
+		StrongObjectRef GetManagedReference(ObjectHandle owner, MemberId field) const;
+		// Call only after worker jobs and external reference acquisition/release are
+		// quiescent. This is the ownership safe point for mark-and-sweep collection.
 		std::size_t CollectManagedActors();
 		// Register an actor already present in the scene, such as after loading
 		// its components from an archive. Tracking does not transfer ownership.

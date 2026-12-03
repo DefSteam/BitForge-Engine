@@ -177,6 +177,55 @@ int main()
 		"owner-thread collection did not destroy an unreferenced managed actor") ||
 		!Check(!weak.IsValid() && !runtime.Lock(weak).IsValid(), "collected weak reference remained promotable"))
 		return 1;
+
+	StrongObjectRef cycle_root = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Strong Cycle Root");
+	StrongObjectRef cycle_leaf = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Strong Cycle Leaf");
+	const ObjectHandle cycle_root_handle = cycle_root.Handle();
+	const ObjectHandle cycle_leaf_handle = cycle_leaf.Handle();
+	WeakObjectRef cycle_root_weak = runtime.Weaken(cycle_root);
+	WeakObjectRef cycle_leaf_weak = runtime.Weaken(cycle_leaf);
+	wi::scene::Scene foreign_scene;
+	ObjectRuntime foreign_runtime(foreign_scene, registry);
+	StrongObjectRef foreign_target = foreign_runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Foreign Managed Actor");
+	if (!Check(runtime.SetManagedReference(cycle_root_handle, 101, cycle_leaf) &&
+		runtime.SetManagedReference(cycle_leaf_handle, 102, cycle_root) &&
+		runtime.GetManagedReference(cycle_root_handle, 101).Handle() == cycle_leaf_handle,
+		"managed strong fields did not retain and return a same-runtime target") ||
+		!Check(!runtime.SetManagedReference(cycle_root_handle, 103, foreign_target) &&
+			!runtime.GetManagedReference(cycle_root_handle, 103).IsValid(),
+			"managed strong field accepted a target from another runtime"))
+		return 1;
+	cycle_leaf.Reset();
+	if (!Check(runtime.CollectManagedActors() == 0 &&
+		runtime.Resolve(cycle_leaf_handle) != wi::ecs::INVALID_ENTITY,
+		"an externally rooted actor did not retain its strong-reference cycle"))
+		return 1;
+	cycle_root.Reset();
+	if (!Check(runtime.CollectManagedActors() == 2 &&
+		runtime.Resolve(cycle_root_handle) == wi::ecs::INVALID_ENTITY &&
+		runtime.Resolve(cycle_leaf_handle) == wi::ecs::INVALID_ENTITY &&
+		!cycle_root_weak.IsValid() && !cycle_leaf_weak.IsValid(),
+		"owner-thread cycle collection did not reclaim an unreachable actor cycle"))
+		return 1;
+	StrongObjectRef clear_owner = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Managed Field Owner");
+	StrongObjectRef clear_target = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Managed Field Target");
+	const ObjectHandle clear_owner_handle = clear_owner.Handle();
+	const ObjectHandle clear_target_handle = clear_target.Handle();
+	if (!Check(runtime.SetManagedReference(clear_owner_handle, 104, clear_target) &&
+		runtime.SetManagedReference(clear_owner_handle, 104, StrongObjectRef{}) &&
+		!runtime.GetManagedReference(clear_owner_handle, 104).IsValid(),
+		"an empty strong field value did not clear the prior target"))
+		return 1;
+	clear_target.Reset();
+	if (!Check(runtime.CollectManagedActors() == 1 &&
+		runtime.Resolve(clear_target_handle) == wi::ecs::INVALID_ENTITY &&
+		runtime.Resolve(clear_owner_handle) != wi::ecs::INVALID_ENTITY,
+		"clearing a strong field did not release the target independently"))
+		return 1;
+	clear_owner.Reset();
+	if (!Check(runtime.CollectManagedActors() == 1, "unreferenced managed field owner was not collected"))
+		return 1;
+
 	StrongObjectRef externally_removed_managed = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Externally Removed Managed Actor");
 	WeakObjectRef externally_removed_weak = runtime.Weaken(externally_removed_managed);
 	const wi::ecs::Entity externally_removed_managed_entity = runtime.Resolve(externally_removed_managed.Handle());
