@@ -42,6 +42,7 @@ public:
 	std::deque<wi::gui::Button> itemButtons;
 
 	wi::gui::Button openFolderButton;
+	wi::gui::Button importButton;
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;

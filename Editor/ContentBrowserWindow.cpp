@@ -208,6 +208,11 @@ void ContentBrowserWindow::ResizeLayout()
 	openFolderButton.SetSize(XMFLOAT2(separator - padding * 2, openFolderButton.GetSize().y));
 	openFolderButton.AttachTo(this);
 
+	importButton.Detach();
+	importButton.SetPos(XMFLOAT2(translation.x + width - separator + padding, translation.y + scale.y - importButton.GetSize().y - padding));
+	importButton.SetSize(XMFLOAT2(separator - padding * 2, importButton.GetSize().y));
+	importButton.AttachTo(this);
+
 	size_t seli = 0;
 	for (auto& x : folderButtons)
 	{
@@ -379,6 +384,7 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 		added_items.clear();
 
 		RemoveWidget(&openFolderButton);
+		RemoveWidget(&importButton);
 		openFolderButton.Create(ICON_OPEN " Go to location");
 		openFolderButton.SetSize(XMFLOAT2(60, 60));
 
@@ -494,6 +500,65 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						SetSelection(SELECTION_PROJECT_CONTENT);
 					});
 					AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+					importButton.Create("Import file");
+					importButton.SetSize(XMFLOAT2(60, 60));
+					importButton.SetTooltip("Copy a file from disk into the current project content folder");
+					importButton.OnClick([this, current](wi::gui::EventArgs args) {
+						wi::helper::FileDialogParams params;
+						params.type = wi::helper::FileDialogParams::OPEN;
+						params.description = "Import file";
+						params.multiselect = false;
+						wi::helper::FileDialog(params, [this, current](std::string file_name) {
+							wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+								[this, current, file_name = std::move(file_name)](uint64_t userdata) {
+									std::error_code error;
+									if (project_content_root >= editor->graphWorkspace.ProjectContentRootCount())
+									{
+										wi::backlog::post("BitForge Content Browser: project content selection changed before import", wi::backlog::LogLevel::Error);
+										return;
+									}
+									const auto active_root = std::filesystem::canonical(
+										editor->graphWorkspace.ProjectContentRootPath(project_content_root), error);
+									if (error)
+									{
+										wi::backlog::post("BitForge Content Browser: active project content root is unavailable", wi::backlog::LogLevel::Error);
+										return;
+									}
+									const auto active_folder = std::filesystem::canonical(active_root / project_content_folder, error);
+									if (error)
+									{
+										wi::backlog::post("BitForge Content Browser: active project content folder is unavailable", wi::backlog::LogLevel::Error);
+										return;
+									}
+									const auto selected_folder = std::filesystem::canonical(current, error);
+									if (error || !IsPathWithin(active_folder, active_root) || active_folder != selected_folder)
+								{
+									wi::backlog::post("BitForge Content Browser: import folder changed before the file dialog completed", wi::backlog::LogLevel::Error);
+									return;
+								}
+								const auto source = std::filesystem::canonical(file_name, error);
+								if (error || !std::filesystem::is_regular_file(source, error) || error)
+								{
+									wi::backlog::post("BitForge Content Browser: selected import is not a regular file", wi::backlog::LogLevel::Error);
+									return;
+								}
+								const auto destination = current / source.filename();
+								if (std::filesystem::exists(destination, error) || error)
+								{
+									wi::backlog::post("BitForge Content Browser: import destination already exists or cannot be checked", wi::backlog::LogLevel::Error);
+									return;
+								}
+								std::filesystem::copy_file(source, destination, std::filesystem::copy_options::none, error);
+								if (error)
+								{
+									wi::backlog::post("BitForge Content Browser: could not import file: " + error.message(), wi::backlog::LogLevel::Error);
+									return;
+								}
+								SetSelection(SELECTION_PROJECT_CONTENT);
+								});
+						});
+					});
+					AddWidget(&importButton, wi::gui::Window::AttachmentOptions::NONE);
 				}
 			}
 			break;
