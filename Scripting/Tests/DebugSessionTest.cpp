@@ -2132,6 +2132,53 @@ namespace
 			"clearing the nested persistent field releases its managed actor at the next safe point");
 		reopened_world.Stop();
 	}
+
+	void CheckStrongStructMigration(const std::filesystem::path& samples, const TypeRegistry& registry,
+		const BindingSignatures& bindings)
+	{
+		using namespace wi::gameplay;
+		auto source = Read(samples / "Actor" / "ObjectReferences.bf");
+		const Source* input[]{&source};
+		DebugSession session({}, bindings, DebugMode::Interpreted);
+		Require(session.ManualCompile(input), "compile the initial nested strong field schema");
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto owner = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Nested migration owner");
+		const auto target = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Nested migration target");
+		const auto owner_entity = setup.Resolve(owner);
+		const auto target_entity = setup.Resolve(target);
+		Require(owner && target && owner_entity != wi::ecs::INVALID_ENTITY && target_entity != wi::ecs::INVALID_ENTITY,
+			"create actors for nested strong field migration");
+		auto& component = scene.actor_scripts.Create(owner_entity);
+		component.asset = source.id;
+		component.update = 720;
+		Require(component.InitializeStruct(393, 5394,
+			{{1, ActorScriptComponent::VariableType::StrongObject, static_cast<uint64_t>(target_entity)}}),
+			"initialize the strong struct value before reload");
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start the initial nested strong field world");
+		auto* objects = world.Objects();
+		const auto handle = objects->TrackActor(target_entity);
+		Require(handle && objects->CollectManagedActors() == 0 && objects->Resolve(handle) == target_entity,
+			"the initial struct field roots its target");
+
+		auto& fields = source.members.at(5394).metadata;
+		fields.emplace("2", "Optional target:strong_object");
+		Require(session.ManualCompile(input, &world), "add a nullable strong field during play");
+		std::span<const ActorScriptComponent::StructField> stored;
+		Require(component.ReadStruct(393, 5394, stored) && stored.size() == 2 && stored[0].id == 1 &&
+			stored[0].value == target_entity && stored[1].id == 2 && stored[1].value == wi::ecs::INVALID_ENTITY &&
+			world.Update(0) && objects->Resolve(handle) == target_entity,
+			"compatible migration preserves the strong target and defaults the new strong field to null");
+
+		fields.erase("1");
+		Require(session.ManualCompile(input, &world) && component.ReadStruct(393, 5394, stored) && stored.size() == 1 &&
+			stored[0].id == 2 && stored[0].value == wi::ecs::INVALID_ENTITY && world.Update(0) &&
+			objects->Resolve(handle) == wi::ecs::INVALID_ENTITY,
+			"removing the last strong field releases its target at the next play-world safe point");
+		world.Stop();
+	}
 }
 
 int main(int argc, char** argv)
@@ -2179,6 +2226,7 @@ int main(int argc, char** argv)
 		CheckModes(samples, toolchain);
 		CheckF32Hybrid(samples, toolchain);
 		CheckObjectValues(samples, toolchain, registry, bindings);
+		CheckStrongStructMigration(samples, registry, bindings);
 	}
 	catch (const std::exception& error)
 	{
