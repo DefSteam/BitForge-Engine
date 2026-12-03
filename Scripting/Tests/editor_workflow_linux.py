@@ -1425,6 +1425,23 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
+            click(700,108) # Filter the project content by path.
+            keyboard("a", control=True)
+            type_text("no-such-project-asset")
+            keyboard("Return")
+            time.sleep(.25)
+            capture("project-content-filtered.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "project-content.png"),
+                 str(work / "project-content-filtered.png"), "null:"],
+                text=True, capture_output=True)
+            changed_pixels = float(comparison.stderr.strip().split()[0])
+            assert changed_pixels > 1000, "content search did not change the project view"
+            click(700,108)
+            keyboard("a", control=True)
+            type_text("Answer")
+            keyboard("Return")
+            time.sleep(.25)
             click(510,200) # Open the project-owned graph from its content root.
             time.sleep(.5)
             capture("graph-from-project-content.png")

@@ -37,6 +37,16 @@ void ContentBrowserWindow::Create(EditorComponent* _editor)
 		}
 	});
 	AddWidget(&sortingComboBox);
+	searchField.Create("");
+	searchField.SetDescription("Search files: ");
+	searchField.SetTooltip("Filter the current content view by file name or path. Press Enter to apply.");
+	searchField.SetLocalizationEnabled(false);
+	searchField.OnInputAccepted([this](wi::gui::EventArgs args) {
+		search_filter = wi::helper::toUpper(args.sValue);
+		if (current_selection != SELECTION_COUNT)
+			SetSelection(current_selection);
+	});
+	AddWidget(&searchField);
 
 	SetVisible(false);
 }
@@ -156,6 +166,11 @@ void ContentBrowserWindow::ResizeLayout()
 	sortingComboBox.SetPos(XMFLOAT2(translation.x + separator + 10, translation.y + control_size + padding));
 	sortingComboBox.SetSize(XMFLOAT2(separator, 25));
 	sortingComboBox.AttachTo(this);
+
+	searchField.Detach();
+	searchField.SetPos(XMFLOAT2(translation.x + separator * 2 + 20, translation.y + control_size + padding));
+	searchField.SetSize(XMFLOAT2(std::max(180.0f, width - separator * 2 - 30), 25));
+	searchField.AttachTo(this);
 
 	openFolderButton.Detach();
 	openFolderButton.SetPos(XMFLOAT2(translation.x + padding, translation.y + scale.y - openFolderButton.GetSize().y - padding));
@@ -541,6 +556,12 @@ void ContentBrowserWindow::AddItem(const std::string& fileName, const std::strin
 
 void ContentBrowserWindow::SortAndCreateItemButtons()
 {
+	if (!search_filter.empty())
+	{
+		std::erase_if(added_items, [this](const ItemInfo& item) {
+			return wi::helper::toUpper(item.fileName).find(search_filter) == std::string::npos;
+		});
+	}
 	switch (current_sorting)
 	{
 	case SORTING_RECENT:

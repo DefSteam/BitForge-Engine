@@ -158,6 +158,8 @@ Open a `.bf` or `.bfproj` from the editor's Open dialog, or press **F8** to open
 
 Opening a graph or project through the editor records it in the existing recent-file list. The Content Browser's **All** and recent-folder views show `.bf` and `.bfproj` files with the script icon and open them in the graph workspace.
 
+With a project open, choose **Project Content** to browse supported files from its configured content roots. The search field filters the current view by filename or path after Enter; the existing sort menu controls ordering.
+
 - **New actor** creates an asset at the path in the workspace. Add an event or a function, then choose an operation in the node palette and click **Add node**.
 - Drag from one pin to another to connect compatible types. Drag across the same two endpoints again to disconnect a wire. Click a data input to edit its default in the inspector, then click **Apply default**.
 - Drag a node by its body to reposition it. Drag the background with the middle or right mouse button to pan, and use the wheel to zoom. Up and Down select nodes when the canvas has focus.

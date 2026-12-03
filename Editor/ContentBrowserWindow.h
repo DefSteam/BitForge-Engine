@@ -38,6 +38,8 @@ public:
 
 	wi::gui::Button openFolderButton;
 	wi::gui::ComboBox sortingComboBox;
+	wi::gui::TextInputField searchField;
+	std::string search_filter;
 
 	struct ItemInfo
 	{
