@@ -61,12 +61,14 @@ namespace bitforge::scripting
 
 	inline Scalar FromStoredScriptValue(ValueType type, std::uint64_t payload) noexcept
 	{
-		return IsWideScalar(type) ? EncodeU64(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
+		return IsWideScalar(type) || type == ValueType::Object || type == ValueType::StrongObject ?
+			EncodeU64(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
 	}
 
 	inline std::uint64_t ToStoredScriptValue(ValueType type, Scalar value) noexcept
 	{
-		return IsWideScalar(type) ? DecodeU64(value) : DecodeU32(value);
+		return IsWideScalar(type) || type == ValueType::Object || type == ValueType::StrongObject ?
+			DecodeU64(value) : DecodeU32(value);
 	}
 
 	inline bool StoreStructField(const StructField& field, StringAccess strings, ObjectAccess objects,
@@ -414,7 +416,10 @@ namespace bitforge::scripting
 			for (std::size_t i = 0; i < arguments.size(); ++i)
 			{
 				const auto type = ScriptPropertyValueType(function->parameters[i]);
-				if (!type || !ValidScalar(*type, arguments[i]))
+				const bool valid = type && (*type == ValueType::Object ? binding.objects.Valid(arguments[i]) :
+					*type == ValueType::StrongObject ? binding.strong_objects.Valid(arguments[i]) :
+					ValidScalar(*type, arguments[i]));
+				if (!valid)
 					return false;
 				native_arguments[i] = ToStoredScriptValue(*type, arguments[i]);
 			}
@@ -428,6 +433,8 @@ namespace bitforge::scripting
 				if (!type)
 					return false;
 				result = FromStoredScriptValue(*type, native_result);
+				if (*type == ValueType::Object && !binding.objects.Valid(result))
+					return false;
 			}
 			return true;
 		}, strings, structs, objects, strong_objects};

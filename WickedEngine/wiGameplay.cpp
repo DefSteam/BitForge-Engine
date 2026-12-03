@@ -151,6 +151,13 @@ namespace wi::gameplay
 			}
 		}
 
+		bool ValidFunctionPayload(const ObjectRuntime& runtime, PropertyType type, uint64_t value) noexcept
+		{
+			if (type == PropertyType::Object)
+				return value == 0 || runtime.IsObjectValueValid(value);
+			return ValidPropertyPayload(type, value);
+		}
+
 		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields,
 			size_t depth, size_t& field_budget, size_t& string_budget)
 		{
@@ -782,10 +789,10 @@ namespace wi::gameplay
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || callbacks != 1 ||
 			(!typed && (!descriptor.parameters.empty() || descriptor.has_result)) ||
 			(descriptor.has_result &&
-				static_cast<uint8_t>(descriptor.result_type) > static_cast<uint8_t>(PropertyType::U64)) ||
+				static_cast<uint8_t>(descriptor.result_type) > static_cast<uint8_t>(PropertyType::Object)) ||
 			descriptor.parameters.size() > MAX_NATIVE_FUNCTION_PARAMETERS ||
 			std::ranges::any_of(descriptor.parameters, [](PropertyType value) {
-				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::U64);
+				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::Object);
 			}))
 			return false;
 
@@ -1622,7 +1629,7 @@ namespace wi::gameplay
 		if (descriptor == nullptr || owner == nullptr || arguments.size() != descriptor->parameters.size())
 			return false;
 		for (std::size_t i = 0; i < arguments.size(); ++i)
-			if (!ValidPropertyPayload(descriptor->parameters[i], arguments[i]))
+			if (!ValidFunctionPayload(*this, descriptor->parameters[i], arguments[i]))
 				return false;
 		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		if (component == nullptr)
@@ -1642,7 +1649,7 @@ namespace wi::gameplay
 			succeeded = descriptor->invoke_component(component);
 		else if (arguments.empty() && descriptor->invoke != nullptr)
 			succeeded = descriptor->invoke(*scene, entity);
-		if (!succeeded || (descriptor->has_result && !ValidPropertyPayload(descriptor->result_type, call_result)))
+		if (!succeeded || (descriptor->has_result && !ValidFunctionPayload(*this, descriptor->result_type, call_result)))
 			return false;
 		result = call_result;
 		return true;

@@ -1,6 +1,7 @@
 #include "NativeModule.h"
 #include "wiScene.h"
 
+#include <array>
 #include <limits>
 
 namespace
@@ -11,6 +12,10 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints");
 	constexpr wi::gameplay::MemberId count_campaign_actors_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CountCampaignActors");
+	constexpr wi::gameplay::MemberId find_campaign_actor_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.FindCampaignActor");
+	constexpr wi::gameplay::MemberId is_campaign_actor_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.IsCampaignActor");
 	constexpr wi::gameplay::MemberId campaign_points_property =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CampaignPoints");
 
@@ -48,6 +53,35 @@ namespace
 			written != 0 || total > std::numeric_limits<uint32_t>::max())
 			return false;
 		result = total;
+		return true;
+	}
+
+	bool FindCampaignActor(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		std::array<wi::gameplay::ObjectHandle, 1> actors{};
+		std::size_t total = 0;
+		std::size_t written = 0;
+		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type, actors, total, written))
+			return false;
+		if (written == 0)
+		{
+			if (total != 0)
+				return false;
+			result = 0;
+			return true;
+		}
+		result = context.objects.ObjectValue(actors.front());
+		return result != 0 && context.objects.IsObjectValueValid(result);
+	}
+
+	bool IsCampaignActor(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		if (arguments.size() != 1)
+			return false;
+		const auto actor = context.objects.ResolveObjectValue(arguments.front());
+		result = actor && context.objects.IsInstanceOf(actor, sample_native_actor_type) ? 1 : 0;
 		return true;
 	}
 
@@ -103,5 +137,24 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	count.has_result = true;
 	count.result_type = wi::gameplay::PropertyType::U32;
 	count.invoke_with_context = CountCampaignActors;
-	return registry.RegisterFunction(sample_native_actor_type, std::move(count));
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(count)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor find;
+	find.id = find_campaign_actor_function;
+	find.name = "FindCampaignActor";
+	find.has_result = true;
+	find.result_type = wi::gameplay::PropertyType::Object;
+	find.invoke_with_context = FindCampaignActor;
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(find)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor is_actor;
+	is_actor.id = is_campaign_actor_function;
+	is_actor.name = "IsCampaignActor";
+	is_actor.parameters = {wi::gameplay::PropertyType::Object};
+	is_actor.has_result = true;
+	is_actor.result_type = wi::gameplay::PropertyType::Bool;
+	is_actor.invoke_with_context = IsCampaignActor;
+	return registry.RegisterFunction(sample_native_actor_type, std::move(is_actor));
 }

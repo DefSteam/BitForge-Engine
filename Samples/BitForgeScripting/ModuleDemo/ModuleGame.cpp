@@ -23,6 +23,7 @@ int main()
 	if (!actor)
 		return 3;
 	ActorBinding binding{runtime, actor, registry};
+	binding.objects = MakeObjectAccess(runtime);
 	const auto set_result = generated::graph_6187382519971469249_6187382519971469280(binding.Host(), 3);
 	if (set_result.fault != Fault::None)
 		return 5;
@@ -40,6 +41,13 @@ int main()
 	const auto query_result = generated::graph_6187382519971469249_6187382519971469310(binding.Host());
 	if (query_result.fault != Fault::None || DecodeU32(query_result.value) != 1)
 		return 10;
+	const auto actor_object = generated::graph_6187382519971469249_6187382519971469330(binding.Host());
+	if (actor_object.fault != Fault::None ||
+		runtime.ResolveObjectEntity(DecodeU64(actor_object.value)) != runtime.Resolve(actor))
+		return 11;
+	const auto verified_actor = generated::graph_6187382519971469249_6187382519971469350(binding.Host());
+	if (verified_actor.fault != Fault::None || verified_actor.value != 1)
+		return 12;
 	if (!runtime.DestroyActor(actor))
 		return 4;
 	return 0;

@@ -17,6 +17,7 @@ namespace
 	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
 	constexpr wi::gameplay::MemberId INHERITED_TYPED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints");
 	constexpr wi::gameplay::MemberId INHERITED_QUERY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.CountActors");
+	constexpr wi::gameplay::MemberId INHERITED_OBJECT_ECHO_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.EchoObject");
 	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
 	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
 	constexpr wi::gameplay::ModuleId TRANSACTIONAL_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.TransactionalModule");
@@ -204,6 +205,15 @@ namespace
 		return true;
 	}
 
+	bool EchoNativeObject(wi::gameplay::NativeCallContext&, std::span<const uint64_t> arguments,
+		uint64_t& result) noexcept
+	{
+		if (arguments.size() != 1)
+			return false;
+		result = arguments.front();
+		return true;
+	}
+
 	void PushNativeLifecycleEvent(int event) noexcept
 	{
 		if (native_lifecycle_event_count < 6)
@@ -283,6 +293,13 @@ int main()
 	inherited_query_call.has_result = true;
 	inherited_query_call.result_type = PropertyType::U32;
 	inherited_query_call.invoke_with_context = CountNativeBaseActors;
+	FunctionDescriptor inherited_object_echo;
+	inherited_object_echo.id = INHERITED_OBJECT_ECHO_CALL;
+	inherited_object_echo.name = "EchoObject";
+	inherited_object_echo.parameters = {PropertyType::Object};
+	inherited_object_echo.has_result = true;
+	inherited_object_echo.result_type = PropertyType::Object;
+	inherited_object_echo.invoke_with_context = EchoNativeObject;
 	FunctionDescriptor base_only_call;
 	base_only_call.id = INHERITED_BASE_ONLY_CALL;
 	base_only_call.name = "BaseOnlyCall";
@@ -294,6 +311,7 @@ int main()
 	if (!Check(inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_typed_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_query_call) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_object_echo) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, base_only_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, legacy_base_call),
 		"native base function registration failed"))
@@ -389,6 +407,8 @@ int main()
 	float derived_read = 0;
 	uint64_t points_result = 0;
 	uint64_t query_result = 0;
+	uint64_t object_result = 0;
+	const uint64_t derived_object_value = inheritance_runtime.ObjectValue(derived_actor);
 	std::array<ObjectHandle, 1> truncated_query{};
 	std::size_t truncated_total = 0;
 	std::size_t truncated_written = 0;
@@ -441,6 +461,17 @@ int main()
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_QUERY_CALL, {}, query_result) &&
 			query_result == 2,
 			"registered context callback did not query actors through the shared runtime") ||
+		!Check(derived_object_value != 0 &&
+			inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_OBJECT_ECHO_CALL,
+				std::array<uint64_t, 1>{derived_object_value}, object_result) && object_result == derived_object_value &&
+			inheritance_runtime.ResolveObjectValue(object_result) == derived_actor,
+			"native object arguments and results did not preserve the validated actor handle") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_OBJECT_ECHO_CALL,
+				std::array<uint64_t, 1>{0}, object_result) && object_result == 0,
+			"native object signatures did not preserve nullable object values") ||
+		!Check(!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_OBJECT_ECHO_CALL,
+				std::array<uint64_t, 1>{UINT64_MAX}, object_result) && object_result == 0,
+			"native object argument accepted an invalid runtime token") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
 			native_derived_component.base.inherited_calls == 1,
 			"native inherited base-only function did not receive an adjusted component pointer") ||

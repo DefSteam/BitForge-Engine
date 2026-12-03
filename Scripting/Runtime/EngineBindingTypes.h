@@ -19,6 +19,7 @@ namespace bitforge::scripting
 		case Property::F64: return ValueType::F64;
 		case Property::I64: return ValueType::I64;
 		case Property::U64: return ValueType::U64;
+		case Property::Object: return ValueType::Object;
 		}
 		return std::nullopt;
 	}

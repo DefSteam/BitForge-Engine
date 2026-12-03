@@ -375,12 +375,22 @@ namespace
 			return Report(path, {0, "test target is not a compiled function graph"});
 
 		const auto& signature = function->second.signature;
-		if (IsStructType(signature.result) || std::ranges::any_of(signature.parameters, IsStructType))
-			return Report(path, {0, "test requires a function with scalar, enum, or string inputs and result"});
+		if (IsStructType(signature.result) || signature.result == ValueType::StrongObject ||
+			std::ranges::any_of(signature.parameters, [](ValueType type) {
+				return IsStructType(type) || type == ValueType::StrongObject;
+			}))
+			return Report(path, {0, "test requires scalar, enum, string, or nullable object inputs and a supported result"});
 		StructStorage structs;
 		StringStorage strings;
 		const auto access = strings.Access();
 		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
+			if (type == ValueType::Object)
+			{
+				if (text != "null")
+					return false;
+				value = 0;
+				return true;
+			}
 			if (type == ValueType::String)
 				return access.Intern(text, value);
 			if (IsEnumType(type))
@@ -423,9 +433,19 @@ namespace
 				return Report(path, {0, "invalid " + type_label(signature.parameters[i]) +
 					" argument at slot " + std::to_string(i)});
 		Scalar expected = 0;
-		if (signature.result != ValueType::String && !parse(signature.result, expected_text, expected))
+		bool expected_object_valid = false;
+		if (signature.result == ValueType::Object)
+		{
+			if (expected_text == "valid")
+				expected_object_valid = true;
+			else if (expected_text != "null")
+				return Report(path, {0, "expected object result must be 'valid' or 'null'"});
+		}
+		else if (signature.result != ValueType::String && !parse(signature.result, expected_text, expected))
 			return Report(path, {0, "invalid expected " + type_label(signature.result) + " result"});
 		const auto format = [&](Scalar value) {
+			if (signature.result == ValueType::Object)
+				return DecodeU64(value) == 0 ? std::string("null") : std::string("valid");
 			if (signature.result == ValueType::F32)
 			{
 				if (std::isnan(DecodeF32(value)))
@@ -463,6 +483,7 @@ namespace
 		if (!actor)
 			return Report(path, {0, "could not create a native test actor"});
 		ActorBinding native_host{objects, actor, registry};
+		native_host.objects = MakeObjectAccess(objects);
 		auto host = native_host.Host();
 		host.strings = access;
 		host.structs = structs.Access();
@@ -478,6 +499,15 @@ namespace
 			if (actual != expected_text)
 				return Report(path, {0, "expected " + std::string(expected_text) + ", received " + std::string(actual)});
 			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << std::quoted(actual) << '\n';
+			return 0;
+		}
+		if (signature.result == ValueType::Object)
+		{
+			const bool actual_valid = objects.IsObjectValueValid(DecodeU64(result.value));
+			if (actual_valid != expected_object_valid)
+				return Report(path, {0, "expected " + std::string(expected_object_valid ? "valid" : "null") +
+					" object result, received " + format(result.value)});
+			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';
 			return 0;
 		}
 		bool matches = result.value == expected;

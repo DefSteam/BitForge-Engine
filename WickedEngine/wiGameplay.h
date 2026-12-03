@@ -199,6 +199,9 @@ namespace wi::gameplay
 		F64,
 		I64,
 		U64,
+		// Function signatures may use nullable runtime-scoped object tokens.
+		// Reflected PropertyDescriptor values remain Boolean/numeric only.
+		Object,
 		Float = F32, // compatibility name for the original reflected float property
 	};
 
@@ -233,9 +236,9 @@ namespace wi::gameplay
 		// Component-oriented bindings can share a base implementation safely
 		// after TypeRegistry adjusts the pointer through the declared base chain.
 		bool (*invoke_component)(void* component) noexcept = nullptr;
-		// Initial typed native calls support bounded scalar arguments and an
-		// optional scalar result. Values use PropertyType payload encoding and
-		// callbacks remain scene-thread-bound.
+		// Initial typed native calls support bounded Boolean/numeric arguments,
+		// nullable object arguments, and scalar/object results. Values use canonical
+		// payload encoding and callbacks remain scene-thread-bound.
 		std::vector<PropertyType> parameters;
 		bool has_result = false;
 		PropertyType result_type = PropertyType::I32;

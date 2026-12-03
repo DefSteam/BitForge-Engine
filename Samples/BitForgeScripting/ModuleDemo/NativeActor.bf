@@ -137,3 +137,82 @@ graph 6187382519971469310 function "Count campaign actors"
   edge 6187382519971469315 6187382519971469317
   edge 6187382519971469322 6187382519971469318
 endgraph
+graph 6187382519971469330 function "Find first campaign actor"
+  node 6187382519971469331 "entry"
+    pin 6187382519971469332 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469333 "native"
+    meta "member" "9134602840070932376"
+    meta "result" "6187382519971469340"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469334 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469335 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469340 "local"
+    pin 6187382519971469341 data-in "initial" "object" "null"
+    endpin
+    pin 6187382519971469342 data-out "value" "object" ""
+    endpin
+  endnode
+  node 6187382519971469336 "return"
+    pin 6187382519971469337 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469338 data-in "value" "object" ""
+    endpin
+  endnode
+  edge 6187382519971469332 6187382519971469334
+  edge 6187382519971469335 6187382519971469337
+  edge 6187382519971469342 6187382519971469338
+endgraph
+graph 6187382519971469350 function "Verify queried campaign actor"
+  node 6187382519971469351 "entry"
+    pin 6187382519971469352 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469353 "native"
+    meta "member" "9134602840070932376"
+    meta "result" "6187382519971469356"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469354 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469355 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469356 "local"
+    pin 6187382519971469357 data-in "initial" "object" "null"
+    endpin
+    pin 6187382519971469358 data-out "value" "object" ""
+    endpin
+  endnode
+  node 6187382519971469359 "native"
+    meta "member" "11538539477638006069"
+    meta "result" "6187382519971469363"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469360 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469361 data-in "arg0" "object" ""
+    endpin
+    pin 6187382519971469362 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469363 "local"
+    pin 6187382519971469364 data-in "initial" "bool" "false"
+    endpin
+    pin 6187382519971469365 data-out "value" "bool" ""
+    endpin
+  endnode
+  node 6187382519971469367 "return"
+    pin 6187382519971469368 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469369 data-in "value" "bool" ""
+    endpin
+  endnode
+  edge 6187382519971469352 6187382519971469354
+  edge 6187382519971469355 6187382519971469360
+  edge 6187382519971469358 6187382519971469361
+  edge 6187382519971469362 6187382519971469368
+  edge 6187382519971469365 6187382519971469369
+endgraph
