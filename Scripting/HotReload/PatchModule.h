@@ -30,6 +30,9 @@ namespace bitforge::scripting
 		static std::shared_ptr<const NativePatch> Build(const Toolchain& toolchain,
 			std::string_view source, std::uint64_t generation, const std::set<FunctionId>& expected,
 			const std::atomic<bool>& cancelled, std::string& error);
+		// Removes stale same-user workspaces with this runtime's private prefix.
+		// Exposed so the startup cleanup policy can be exercised in isolation.
+		static void CleanupAbandonedWorkspaces(const std::filesystem::path& temporary_root);
 
 		~NativePatch();
 		NativePatch(const NativePatch&) = delete;
@@ -40,6 +43,7 @@ namespace bitforge::scripting
 	private:
 		NativePatch() = default;
 		std::filesystem::path directory;
+		int workspace_lock = -1;
 		void* library = nullptr;
 		bool reused_object = false;
 		std::map<FunctionId, PatchEntry> entries;

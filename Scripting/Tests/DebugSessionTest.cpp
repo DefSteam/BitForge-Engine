@@ -18,7 +18,9 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <fcntl.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -700,6 +702,56 @@ namespace
 		CheckValue(persistent_session, persistent_function, 42);
 		std::cout << "Patch cache fixture activation: cold " << cold << " ms, memory " << warm
 			<< " ms, persistent " << persistent << " ms\n";
+	}
+
+	void CheckAbandonedPatchWorkspaceCleanup()
+	{
+		auto temporary = (std::filesystem::temp_directory_path() / "bitforge-cleanup-test.XXXXXX").string();
+		Require(mkdtemp(temporary.data()) != nullptr, "create patch cleanup test root");
+		struct Workspace
+		{
+			std::filesystem::path path;
+			~Workspace()
+			{
+				std::error_code ignored;
+				std::filesystem::remove_all(path, ignored);
+			}
+		} workspace{temporary};
+
+		const auto old_time = std::filesystem::file_time_type::clock::now() - std::chrono::hours(48);
+		const auto create_workspace = [&](std::string_view name, bool with_lock_file) {
+			const auto path = workspace.path / std::string(name);
+			std::filesystem::create_directory(path);
+			if (with_lock_file)
+				std::ofstream(path / "workspace.lock").put('x');
+			std::filesystem::last_write_time(path, old_time);
+			return path;
+		};
+		const auto old_legacy = create_workspace("bitforge-script-patch.legacy", false);
+		const auto old_unlocked = create_workspace("bitforge-script-patch.unlocked", true);
+		const auto old_active = create_workspace("bitforge-script-patch.active", true);
+		const auto fresh = workspace.path / "bitforge-script-patch.fresh";
+		std::filesystem::create_directory(fresh);
+		const auto symlink_target = workspace.path / "external";
+		std::filesystem::create_directory(symlink_target);
+		std::ofstream(symlink_target / "keep.txt") << "keep";
+		const auto symlink = workspace.path / "bitforge-script-patch.external";
+		std::filesystem::create_directory_symlink(symlink_target, symlink);
+
+		const int active_lock = open((old_active / "workspace.lock").c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+		Require(active_lock >= 0 && flock(active_lock, LOCK_EX | LOCK_NB) == 0,
+			"lock the simulated active patch workspace");
+		NativePatch::CleanupAbandonedWorkspaces(workspace.path);
+		Require(!std::filesystem::exists(old_legacy) && !std::filesystem::exists(old_unlocked),
+			"remove stale legacy and unlocked patch workspaces");
+		Require(std::filesystem::exists(old_active) && std::filesystem::exists(fresh) &&
+			std::filesystem::is_symlink(std::filesystem::symlink_status(symlink)) &&
+			std::filesystem::exists(symlink_target / "keep.txt"),
+			"preserve active, recent, and symlinked patch paths");
+		flock(active_lock, LOCK_UN);
+		close(active_lock);
+		NativePatch::CleanupAbandonedWorkspaces(workspace.path);
+		Require(!std::filesystem::exists(old_active), "remove an abandoned workspace after its lock is released");
 	}
 
 	void CheckFaultTrace(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -2411,6 +2463,7 @@ int main(int argc, char** argv)
 			JobScope() { wi::jobsystem::Initialize(4); }
 			~JobScope() { wi::jobsystem::ShutDown(); }
 		} jobs;
+		CheckAbandonedPatchWorkspaceCleanup();
 		CheckHybrid(samples, toolchain, registry, bindings);
 		CheckWorldBreakpoints(samples, toolchain, registry, bindings);
 		CheckHybridBreakpoints(samples, toolchain, registry, bindings);

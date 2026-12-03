@@ -12,6 +12,7 @@
 #include <fstream>
 #include <list>
 #include <mutex>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -30,6 +31,7 @@ namespace bitforge::scripting
 		constexpr std::size_t PersistentCacheBytes = 256 * 1024 * 1024;
 		constexpr std::size_t PersistentCacheEntries = 128;
 		constexpr std::string_view PersistentCacheMagic{"BFPOBJ1\0", 8};
+		constexpr std::string_view PatchWorkspacePrefix = "bitforge-script-patch.";
 
 		// Store object files only. An entry never owns a mapped module or a
 		// patch generation and is bounded by bytes and entry count.
@@ -447,6 +449,62 @@ namespace bitforge::scripting
 			}
 			return !cancelled.load(std::memory_order_acquire);
 		}
+
+		void CleanupPatchWorkspaces(const std::filesystem::path& root)
+		{
+			struct stat root_info{};
+			if (lstat(root.c_str(), &root_info) != 0 || !S_ISDIR(root_info.st_mode) ||
+				S_ISLNK(root_info.st_mode) || root_info.st_uid != getuid())
+				return;
+
+			const auto cutoff = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+			std::error_code iteration_error;
+			for (std::filesystem::directory_iterator it(root, iteration_error), end;
+				!iteration_error && it != end; it.increment(iteration_error))
+			{
+				const auto candidate = it->path();
+				const auto name = candidate.filename().string();
+				if (!std::string_view(name).starts_with(PatchWorkspacePrefix))
+					continue;
+
+				struct stat info{};
+				if (lstat(candidate.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) ||
+					S_ISLNK(info.st_mode) || info.st_uid != getuid())
+					continue;
+
+				std::error_code time_error;
+				const auto modified = std::filesystem::last_write_time(candidate, time_error);
+				if (time_error || modified > cutoff)
+					continue;
+
+				const auto lock_file = candidate / "workspace.lock";
+				const int lock = open(lock_file.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+				bool inactive = false;
+				if (lock >= 0)
+				{
+					inactive = flock(lock, LOCK_EX | LOCK_NB) == 0;
+					if (inactive)
+						flock(lock, LOCK_UN);
+					close(lock);
+				}
+				else if (errno == ENOENT)
+				{
+					// Remove old workspaces created before the lock marker existed.
+					inactive = true;
+				}
+
+				if (inactive)
+				{
+					std::error_code remove_error;
+					std::filesystem::remove_all(candidate, remove_error);
+				}
+			}
+		}
+	}
+
+	void NativePatch::CleanupAbandonedWorkspaces(const std::filesystem::path& temporary_root)
+	{
+		CleanupPatchWorkspaces(temporary_root);
 	}
 
 	NativePatch::~NativePatch()
@@ -457,6 +515,11 @@ namespace bitforge::scripting
 		{
 			std::error_code ignored;
 			std::filesystem::remove_all(directory, ignored);
+		}
+		if (workspace_lock >= 0)
+		{
+			flock(workspace_lock, LOCK_UN);
+			close(workspace_lock);
 		}
 	}
 
@@ -471,14 +534,24 @@ namespace bitforge::scripting
 		const std::atomic<bool>& cancelled, std::string& error)
 	{
 		error.clear();
+		const auto temporary_root = std::filesystem::temp_directory_path();
+		static std::once_flag cleanup_once;
+		std::call_once(cleanup_once, [&] { CleanupAbandonedWorkspaces(temporary_root); });
 		auto patch = std::shared_ptr<NativePatch>(new NativePatch);
-		auto name = (std::filesystem::temp_directory_path() / "bitforge-script-patch.XXXXXX").string();
+		auto name = (temporary_root / "bitforge-script-patch.XXXXXX").string();
 		if (!mkdtemp(name.data()))
 		{
 			error = "could not create a native patch workspace: " + std::string(std::strerror(errno));
 			return {};
 		}
 		patch->directory = name;
+		patch->workspace_lock = open((patch->directory / "workspace.lock").c_str(),
+			O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR);
+		if (patch->workspace_lock < 0 || flock(patch->workspace_lock, LOCK_EX | LOCK_NB) != 0)
+		{
+			error = "could not lock the native patch workspace";
+			return {};
+		}
 		const auto input = patch->directory / "patch.cpp";
 		const auto preprocessed = patch->directory / "patch.ii";
 		const auto object = patch->directory / "patch.o";
