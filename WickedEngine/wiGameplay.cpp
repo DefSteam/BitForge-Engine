@@ -702,6 +702,12 @@ namespace wi::gameplay
 		return modules.contains(module);
 	}
 
+	bool TypeRegistry::HasModule(ModuleId module, std::string_view name) const
+	{
+		const auto found = modules.find(module);
+		return found != modules.end() && found->second == name;
+	}
+
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
 	{
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr

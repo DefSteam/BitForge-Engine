@@ -261,6 +261,7 @@ namespace wi::gameplay
 	public:
 		bool RegisterModule(ModuleDescriptor descriptor);
 		bool HasModule(ModuleId module) const;
+		bool HasModule(ModuleId module, std::string_view name) const;
 		bool RegisterType(TypeDescriptor descriptor);
 		bool RegisterProperty(TypeId type, PropertyDescriptor descriptor);
 		bool RegisterFunction(TypeId type, FunctionDescriptor descriptor);

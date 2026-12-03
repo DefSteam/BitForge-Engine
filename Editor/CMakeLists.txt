@@ -55,7 +55,7 @@ add_library(BitForgeGraphWorkspace STATIC
 )
 target_include_directories(BitForgeGraphWorkspace PUBLIC GraphWorkspace)
 target_link_libraries(BitForgeGraphWorkspace PRIVATE
-    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeVeyraRuntime WickedEngine
+    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeNativeModules BitForgeVeyraRuntime WickedEngine
 )
 bitforge_enable_exceptions(BitForgeGraphWorkspace)
 if(TARGET BitForgeScriptDebug)

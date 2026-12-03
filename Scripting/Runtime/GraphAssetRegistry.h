@@ -25,11 +25,13 @@ namespace bitforge::scripting
 			std::filesystem::path& problem_file, Diagnostic& diagnostic);
 		const Asset* Find(Id asset_id) const noexcept;
 		const std::map<Id, Asset>& Assets() const noexcept { return assets; }
+		const Project& Configuration() const noexcept { return configuration; }
 		std::size_t Size() const noexcept { return assets.size(); }
 		const wi::Resource& ProjectResource() const noexcept { return project_resource; }
 
 	private:
 		wi::Resource project_resource;
+		Project configuration;
 		std::map<Id, Asset> assets;
 	};
 }

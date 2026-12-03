@@ -9,11 +9,12 @@ The source retains the upstream MIT license in [`LICENSE.txt`](LICENSE.txt) and 
 - [Feature overview](features.txt)
 - [Architecture and scripting-readiness notes](Content/Documentation/BitForge-Foundation.md)
 - [BitForge Scripting implementation and samples](Content/Documentation/BitForge-Scripting.md)
+- [Native module registration workflow](Samples/BitForgeScripting/README.md#register-project-c-modules)
 - [Editor manual](Content/Documentation/WickedEditor-Manual.pdf) (upstream documentation)
 - [C++ API documentation](Content/Documentation/WickedEngine-Documentation.md) (upstream API names are retained)
 - [Existing Lua API documentation](Content/Documentation/ScriptingAPI-Documentation.md)
 
-The engine retains its renderer, Vulkan and DirectX 12 backends, Metal path, ECS, Jolt physics, job system, animation, terrain, audio, importers, resource manager, editor, and Lua support. BitForge Scripting and VeyraUI are not part of this foundation.
+The engine retains its renderer, Vulkan and DirectX 12 backends, Metal path, ECS, Jolt physics, job system, animation, terrain, audio, importers, resource manager, editor, and Lua support. BitForge Scripting is integrated into the engine build and editor; the documentation and sample project describe its current working slice and remaining language features. The editor includes the tracked VeyraUI runtime for its workspace UI.
 
 ## Linux build and run
 

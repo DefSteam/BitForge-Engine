@@ -7,6 +7,7 @@
 #include "GraphMerge.h"
 #include "GraphSource.h"
 #include "GraphSearch.h"
+#include "NativeModule.h"
 #include "Project.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
@@ -48,21 +49,23 @@ namespace
 	}
 
 	bool InitializeBindings(wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings,
-		std::span<const Source* const> sources)
+		std::span<const Source* const> sources, std::span<const std::string_view> native_modules)
 	{
-		if (!wi::gameplay::RegisterExampleActorType(registry) || !registry.Freeze())
+		if (!wi::gameplay::RegisterExampleActorType(registry) ||
+			!RegisterProjectNativeModules(registry, native_modules) || !registry.Freeze())
 			return false;
 		const wi::gameplay::TypeId actor_types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
 		return ExportProjectActorBindings(registry, sources, actor_types, bindings);
 	}
 
 	bool CompileSources(const std::filesystem::path& path, std::span<const Source* const> sources,
+		std::span<const std::string_view> native_modules,
 		wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings, ProgramIR& program,
 		Diagnostic& diagnostic)
 	{
-		if (!InitializeBindings(registry, bindings, sources))
+		if (!InitializeBindings(registry, bindings, sources, native_modules))
 		{
-			diagnostic = {0, "could not initialize engine bindings"};
+			diagnostic = {0, "could not initialize engine bindings or project native modules; configure CMake with this project to link its native-module sources"};
 			return false;
 		}
 		if (!ExtendScriptVariableBindings(sources, bindings))
@@ -131,13 +134,14 @@ namespace
 	}
 
 	int CompileCommand(const std::filesystem::path& path, std::span<const Source* const> sources,
+		std::span<const std::string_view> native_modules,
 		std::string_view command, const std::filesystem::path& destination)
 	{
 		wi::gameplay::TypeRegistry registry;
 		BindingSignatures bindings;
 		ProgramIR program;
 		Diagnostic diagnostic;
-		if (!CompileSources(path, sources, registry, bindings, program, diagnostic))
+		if (!CompileSources(path, sources, native_modules, registry, bindings, program, diagnostic))
 			return Report(path, std::move(diagnostic));
 		if (command == "validate")
 		{
@@ -356,10 +360,14 @@ namespace
 			return Report(problem, std::move(diagnostic));
 
 		auto sources = SourcePointers(assets);
+		std::vector<std::string_view> native_modules;
+		native_modules.reserve(project.native_modules.size());
+		for (const auto& module : project.native_modules)
+			native_modules.push_back(module.name);
 		wi::gameplay::TypeRegistry registry;
 		BindingSignatures bindings;
 		ProgramIR program;
-		if (!CompileSources(path, sources, registry, bindings, program, diagnostic))
+		if (!CompileSources(path, sources, native_modules, registry, bindings, program, diagnostic))
 			return Report(path, std::move(diagnostic));
 		const auto function = program.functions.find(entry);
 		if (function == program.functions.end() || function->second.kind != GraphKind::Function)
@@ -427,7 +435,11 @@ namespace
 			return Report(path, {0, "bytecode verification failed: " + CompileMessage(verification_error)});
 		wi::scene::Scene scene;
 		wi::gameplay::ObjectRuntime objects(scene, registry);
-		const auto actor = objects.CreateActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "BitForge CLI test actor");
+		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
+		if (const auto class_type = program.class_native_types.find(entry.asset);
+			class_type != program.class_native_types.end() && class_type->second != 0)
+			actor_type = class_type->second;
+		const auto actor = objects.CreateActor(actor_type, "BitForge CLI test actor");
 		if (!actor)
 			return Report(path, {0, "could not create a native test actor"});
 		ActorBinding native_host{objects, actor, registry};
@@ -661,7 +673,11 @@ int main(int argc, char** argv)
 			if (command == "compile" || command == "validate" || command == "ir" || emit_cpp)
 			{
 				auto sources = SourcePointers(assets);
-				return CompileCommand(path, sources, command, destination);
+				std::vector<std::string_view> native_modules;
+				native_modules.reserve(project.native_modules.size());
+				for (const auto& module : project.native_modules)
+					native_modules.push_back(module.name);
+				return CompileCommand(path, sources, native_modules, command, destination);
 			}
 			return Report(path, {0, "unsupported command for project"});
 		}
@@ -699,7 +715,7 @@ int main(int argc, char** argv)
 						return Report(layout_path, diagnostic.message.empty() ? Diagnostic{0, "could not open layout"} : std::move(diagnostic));
 				}
 				const Source* sources[]{&source};
-				return CompileCommand(path, sources, command, destination);
+				return CompileCommand(path, sources, {}, command, destination);
 			}
 		}
 		else

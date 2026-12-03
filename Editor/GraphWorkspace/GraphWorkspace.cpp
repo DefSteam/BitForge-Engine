@@ -9,6 +9,7 @@
 #include "GraphDiff.h"
 #include "GraphMerge.h"
 #include "GraphSearch.h"
+#include "NativeModule.h"
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 #include "DebugSession.h"
 #include "ScriptWorld.h"
@@ -331,7 +332,8 @@ namespace bitforge::editor
 
 		State()
 		{
-			Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze());
+			Require(wi::gameplay::RegisterExampleActorType(registry) &&
+				RegisterAllProjectNativeModules(registry) && registry.Freeze());
 		}
 
 		void Status(std::string message)
@@ -3092,6 +3094,18 @@ namespace bitforge::editor
 				return;
 			}
 			const auto& source = document->Current().logic;
+			std::vector<std::string_view> native_modules;
+			if (!project_file.empty())
+			{
+				native_modules.reserve(files.Configuration().native_modules.size());
+				for (const auto& module : files.Configuration().native_modules)
+					native_modules.push_back(module.name);
+				if (!HasProjectNativeModules(registry, native_modules))
+				{
+					Report({{}, "This project uses native modules that are not linked into this BitForge Editor build. Configure CMake with this .bfproj and reopen it."});
+					return;
+				}
+			}
 			const auto* previous = files.Find(source.id);
 			if (previous && !fs::equivalent(previous->file,document->Path()))
 			{

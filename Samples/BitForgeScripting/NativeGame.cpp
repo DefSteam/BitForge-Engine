@@ -1,5 +1,6 @@
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
+#include "NativeModule.h"
 #include "ScriptObjectStorage.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
@@ -365,7 +366,7 @@ int main()
 	using namespace bitforge::scripting;
 	using namespace wi::gameplay;
 	TypeRegistry registry;
-	if (!RegisterExampleActorType(registry) || !registry.Freeze())
+	if (!RegisterExampleActorType(registry) || !RegisterAllProjectNativeModules(registry) || !registry.Freeze())
 		return 1;
 
 	// The authored scene owns the attachment. Its archive contains stable

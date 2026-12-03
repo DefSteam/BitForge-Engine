@@ -33,6 +33,67 @@ add_executable(bitforge CLI/main.cpp)
 target_link_libraries(bitforge PRIVATE BitForgeScriptCppBackend BitForgeScriptValues WickedEngine)
 bitforge_enable_exceptions(bitforge)
 
+# Project native modules are statically linked into every host that needs their
+# registrations. This keeps callback code and the engine ABI in one executable
+# lifetime and avoids a second runtime module loader.
+set(bitforge_project_module_sources)
+set(bitforge_project_module_names)
+set(bitforge_project_module_declarations "")
+set(bitforge_project_module_entries "")
+set(bitforge_native_project_root "")
+if(BITFORGE_PROJECT_FILE)
+    get_filename_component(bitforge_native_project_root "${BITFORGE_PROJECT_FILE}" DIRECTORY)
+    file(STRINGS "${BITFORGE_PROJECT_FILE}" bitforge_native_module_records REGEX "^native-module ")
+    foreach(record IN LISTS bitforge_native_module_records)
+        if(NOT record MATCHES "^native-module \"([A-Za-z_][A-Za-z0-9_]*)\" \"([^\"]+)\"$")
+            message(FATAL_ERROR "Malformed native-module record in ${BITFORGE_PROJECT_FILE}: ${record}")
+        endif()
+        set(module_name "${CMAKE_MATCH_1}")
+        set(module_path "${CMAKE_MATCH_2}")
+        if(module_name IN_LIST bitforge_project_module_names)
+            message(FATAL_ERROR "BitForge project repeats native module '${module_name}'")
+        endif()
+        if(module_path MATCHES ";")
+            message(FATAL_ERROR "Semicolons are not supported in BitForge native-module paths")
+        endif()
+        get_filename_component(module_source "${module_path}" ABSOLUTE BASE_DIR "${bitforge_native_project_root}")
+        if(NOT EXISTS "${module_source}")
+            message(FATAL_ERROR "BitForge native module source does not exist: ${module_source}")
+        endif()
+        list(APPEND bitforge_project_module_names "${module_name}")
+        list(APPEND bitforge_project_module_sources "${module_source}")
+        string(APPEND bitforge_project_module_declarations
+            "bool RegisterBitForgeNativeModule_${module_name}(wi::gameplay::TypeRegistry& registry) noexcept;\n")
+        string(APPEND bitforge_project_module_entries
+            "\t{\"${module_name}\", wi::gameplay::StableId(\"${module_name}\"), &RegisterBitForgeNativeModule_${module_name}},\n")
+    endforeach()
+endif()
+list(LENGTH bitforge_project_module_names bitforge_project_module_count)
+set(bitforge_project_module_registry "${CMAKE_CURRENT_BINARY_DIR}/BitForgeProjectNativeModules.cpp")
+file(WRITE "${bitforge_project_module_registry}"
+    "#include \"NativeModule.h\"\n#include <array>\n#include <string>\n\n"
+    "${bitforge_project_module_declarations}\n"
+    "namespace {\nstruct ModuleEntry { std::string_view name; wi::gameplay::ModuleId id; bool (*register_types)(wi::gameplay::TypeRegistry&) noexcept; };\n"
+    "constexpr std::array<ModuleEntry, ${bitforge_project_module_count}> modules{{\n${bitforge_project_module_entries}}};\n}\n\n"
+    "namespace bitforge::scripting {\n"
+    "bool RegisterProjectNativeModules(wi::gameplay::TypeRegistry& registry, std::span<const std::string_view> requested) noexcept {\n"
+    "\tfor (const auto name : requested) { bool found = false; for (const auto& module : modules) { if (module.name != name) continue; if (!registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false; found = true; break; } if (!found) return false; }\n"
+    "\treturn true;\n}\n"
+    "bool RegisterAllProjectNativeModules(wi::gameplay::TypeRegistry& registry) noexcept {\n"
+    "\tfor (const auto& module : modules) if (!registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false;\n"
+    "\treturn true;\n}\n}\n")
+
+add_library(BitForgeNativeModules STATIC EXCLUDE_FROM_ALL
+    "${bitforge_project_module_registry}" ${bitforge_project_module_sources})
+target_include_directories(BitForgeNativeModules PUBLIC Runtime)
+if(bitforge_native_project_root)
+    target_include_directories(BitForgeNativeModules PRIVATE "${bitforge_native_project_root}")
+endif()
+target_compile_features(BitForgeNativeModules PUBLIC cxx_std_20)
+target_link_libraries(BitForgeNativeModules PUBLIC WickedEngine)
+bitforge_enable_exceptions(BitForgeNativeModules)
+target_link_libraries(bitforge PRIVATE BitForgeNativeModules)
+
 if(WICKED_TESTS)
     add_executable(BitForgeScriptSourceTest Tests/GraphSourceTest.cpp)
     target_link_libraries(BitForgeScriptSourceTest PRIVATE BitForgeScriptSource)
@@ -167,7 +228,7 @@ if(BITFORGE_PROJECT_FILE)
         message(FATAL_ERROR "A packaged BitForge project requires at least one source-root")
     endif()
     if(bitforge_project_modules OR bitforge_project_build_settings)
-        message(FATAL_ERROR "Project module registration and custom build-settings are not supported by this monolithic engine package target yet")
+        message(FATAL_ERROR "Legacy project module records and custom build-settings are not supported by this monolithic package target; use native-module source records for C++ registrations")
     endif()
     list(LENGTH bitforge_project_targets bitforge_project_target_count)
     if(bitforge_project_target_count GREATER 1)
@@ -216,7 +277,7 @@ if(BITFORGE_PROJECT_FILE)
     add_executable(BitForgeProjectGame EXCLUDE_FROM_ALL
         "${bitforge_project_game_source}")
     target_include_directories(BitForgeProjectGame PRIVATE "${bitforge_project_generated}")
-    target_link_libraries(BitForgeProjectGame PRIVATE BitForgeProjectCode BitForgeScriptWorld WickedEngine)
+    target_link_libraries(BitForgeProjectGame PRIVATE BitForgeProjectCode BitForgeScriptWorld BitForgeNativeModules WickedEngine)
     target_compile_features(BitForgeProjectGame PRIVATE cxx_std_20)
     bitforge_enable_exceptions(BitForgeProjectGame)
     set_target_properties(BitForgeProjectGame PROPERTIES OUTPUT_NAME "${bitforge_project_output_name}")
@@ -265,10 +326,15 @@ if(BITFORGE_PROJECT_FILE)
                 "-DARTIFACT=$<TARGET_FILE:BitForgeProjectGame>"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CheckNativePackage.cmake")
     endif()
+    if(WICKED_TESTS)
+        add_test(NAME BitForgeProjectNativeModuleVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469260 7)
+    endif()
 endif()
 
 add_executable(BitForgeNativeDemo EXCLUDE_FROM_ALL "${bitforge_sample_dir}/NativeGame.cpp")
-target_link_libraries(BitForgeNativeDemo PRIVATE BitForgeNativeDemoCode BitForgeScriptWorld)
+target_link_libraries(BitForgeNativeDemo PRIVATE BitForgeNativeDemoCode BitForgeScriptWorld BitForgeNativeModules)
 bitforge_enable_exceptions(BitForgeNativeDemo)
 
 if(WICKED_TESTS)

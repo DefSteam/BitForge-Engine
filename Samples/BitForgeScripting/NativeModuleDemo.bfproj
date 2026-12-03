@@ -1,0 +1,5 @@
+bitforge-project 1
+name "Native gameplay module example"
+source-root "ModuleDemo"
+game-source "ModuleDemo/ModuleGame.cpp"
+native-module "SampleGameplay" "ModuleDemo/NativeModule.cpp"

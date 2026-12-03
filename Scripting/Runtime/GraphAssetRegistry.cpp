@@ -98,6 +98,7 @@ namespace bitforge::scripting
 		}
 
 		project_resource = std::move(next_project_resource);
+		configuration = std::move(project);
 		assets = std::move(next_assets);
 		problem_file.clear();
 		diagnostic = {};

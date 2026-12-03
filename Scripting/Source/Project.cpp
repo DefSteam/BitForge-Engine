@@ -24,6 +24,18 @@ namespace bitforge::scripting
 			values.push_back(std::move(value));
 			return true;
 		}
+
+		bool IsNativeModuleName(std::string_view value)
+		{
+			if (value.empty())
+				return false;
+			const auto first = [](unsigned char ch) { return (ch >= 'a' && ch <= 'z') ||
+				(ch >= 'A' && ch <= 'Z') || ch == '_'; };
+			const auto rest = [&](unsigned char ch) { return first(ch) || (ch >= '0' && ch <= '9'); };
+			if (!first(static_cast<unsigned char>(value.front())))
+				return false;
+			return std::ranges::all_of(value.substr(1), [&](char ch) { return rest(static_cast<unsigned char>(ch)); });
+		}
 	}
 
 	bool ReadProject(std::istream& input, Project& project, Diagnostic& diagnostic)
@@ -54,6 +66,15 @@ namespace bitforge::scripting
 				valid = ReadUniqueText(record, content_roots);
 			else if (tag == "module")
 				valid = ReadUniqueText(record, result.modules);
+			else if (tag == "native-module")
+			{
+				std::string name;
+				valid = record.Text(name) && IsNativeModuleName(name) && record.Text(value) &&
+					!value.empty() && record.Done() && std::ranges::none_of(result.native_modules,
+						[&](const NativeModuleSource& module) { return module.name == name; });
+				if (valid)
+					result.native_modules.push_back({std::move(name), PathFromUtf8(value)});
+			}
 			else if (tag == "toolchain" || tag == "game-source" || tag == "output")
 			{
 				auto& path = tag == "toolchain" ? result.toolchain :
@@ -100,6 +121,12 @@ namespace bitforge::scripting
 			write_path("content-root", root);
 		for (const auto& module : project.modules)
 			output << "module " << std::quoted(module) << '\n';
+		for (const auto& module : project.native_modules)
+		{
+			const auto bytes = module.source.generic_u8string();
+			const std::string_view utf8(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+			output << "native-module " << std::quoted(module.name) << ' ' << std::quoted(utf8) << '\n';
+		}
 		if (!project.toolchain.empty())
 			write_path("toolchain", project.toolchain);
 		if (!project.target.empty())

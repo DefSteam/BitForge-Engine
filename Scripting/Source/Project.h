@@ -6,12 +6,19 @@
 
 namespace bitforge::scripting
 {
+	struct NativeModuleSource
+	{
+		std::string name;
+		std::filesystem::path source;
+	};
+
 	struct Project
 	{
 		std::string name;
 		std::vector<std::filesystem::path> source_roots;
 		std::vector<std::filesystem::path> content_roots;
 		std::vector<std::string> modules;
+		std::vector<NativeModuleSource> native_modules;
 		std::filesystem::path toolchain;
 		std::string target;
 		std::filesystem::path game_source;

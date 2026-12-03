@@ -88,7 +88,29 @@ cmake --build /tmp/bitforge-native-demo-dev --target BitForgePackageProject
 /tmp/bitforge-native-demo-dev/packages/RelWithDebInfo/BitForge_native_scripting_example/bin/BitForge_native_scripting_example
 ```
 
-Repeat with a different build directory and `-DCMAKE_BUILD_TYPE=Release` for Release. The package target compiles every `.bf` below each project `source-root`, fails on graph errors, links generated C++ with the production scene runtime and game entry source, and installs the executable plus license notices. Optional `content-root` directories are copied beneath `Content/`; `output` selects the package base directory. A project `toolchain` file is selected before CMake initializes its compilers, and `target` must match `CMAKE_SYSTEM_NAME`. The current package target uses the monolithic engine build and rejects project `module` or custom `build-setting` records until those have CMake mappings. Graph-only `compile` remains available without linking a game.
+Repeat with a different build directory and `-DCMAKE_BUILD_TYPE=Release` for Release. The package target compiles every `.bf` below each project `source-root`, fails on graph errors, links generated C++ with the production scene runtime and game entry source, and installs the executable plus license notices. Optional `content-root` directories are copied beneath `Content/`; `output` selects the package base directory. A project `toolchain` file is selected before CMake initializes its compilers, and `target` must match `CMAKE_SYSTEM_NAME`. Project `native-module` records statically link the same C++ registration callbacks into the CLI, editor, and packaged game. Legacy `module` records and custom `build-setting` records still need CMake mappings. Graph-only compilation remains available without linking a game when its project has no unlinked native modules.
+
+### Register project C++ modules
+
+Use a `native-module` project record to name a C++ identifier and a source path relative to the `.bfproj` file:
+
+```text
+native-module "SampleGameplay" "ModuleDemo/NativeModule.cpp"
+```
+
+The source includes `NativeModule.h` and defines `BITFORGE_NATIVE_MODULE(SampleGameplay)`. Its `noexcept` callback uses `TypeRegistry` to register types, properties, functions, and lifecycle callbacks. Modules register in project-file order after the built-in gameplay module, so a later module may derive from a type registered earlier. A failed callback rolls back its registry changes. Registered callback code is statically linked and remains loaded for the host lifetime; these are not hot-reloadable plugins.
+
+The CLI and editor need to be built with the project whose module sources they will use. Configure and build the module example like this:
+
+```sh
+cmake -S . -B /tmp/bitforge-module-demo -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DBITFORGE_PROJECT_FILE="$PWD/Samples/BitForgeScripting/NativeModuleDemo.bfproj"
+cmake --build /tmp/bitforge-module-demo --target BitForgeProjectGame BitForgeEditorTarget BitForgePackageProject
+ctest --test-dir /tmp/bitforge-module-demo --output-on-failure \
+    -R '^(BitForgeProjectNativeModuleVM|BitForgeProjectGameDependencies)$'
+```
+
+`ModuleDemo/NativeActor.bf` calls the game module from both an event and a function graph. The CLI test executes the function through the verified VM; the packaged game invokes its generated C++ implementation and checks the scene component. If a project requests a module source that was not linked into the configured build, CLI compilation and editor compile report that setup error.
 
 The compiler currently supports function graphs, scene-bound lifecycle event graphs, `i32`, `u32`, `i64`, `u64`, `bool`, nullable runtime-validated `object` references, IEEE-754 binary32 `f32`, and IEEE-754 binary64 `f64`, with single results. Floating-point literals must be finite. Runtime arithmetic follows the corresponding IEEE-754 precision, comparisons use IEEE-754 rules, and division by zero produces the corresponding infinity or NaN instead of an arithmetic fault. Signed and unsigned arithmetic check range errors and division by zero. Integer division rounds toward zero. The `Unsigned/Values.bf` graphs exercise the full unsigned range, including calls that pass high-bit values through a local. Lifecycle event graphs accept no parameters and return no value. Entry data outputs are parameters ordered by their `index` metadata. Execution links can flow back to a branch to form a loop. Each local has a typed initial literal and a data output that reads its current value. A store names its target local by ID. Calls take `arg0`, `arg1`, and subsequent labeled inputs in index order, then commit a returned value to the local named by `result`; the f32 sample checks that transport through a call and typed local. Native nodes use registered type and member IDs. The sample native command uses the current actor as its receiver.
 

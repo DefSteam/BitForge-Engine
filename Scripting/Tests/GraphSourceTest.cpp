@@ -153,6 +153,7 @@ namespace
 		packaged.target = "Linux";
 		packaged.output = "Artifacts/Development";
 		packaged.modules.emplace_back("engine.gameplay");
+		packaged.native_modules.push_back({"SampleGameplay", "Native/Gameplay.cpp"});
 		packaged.build_settings.emplace("optimization", "speed");
 		std::ostringstream package_output;
 		WriteProject(package_output, packaged);
@@ -163,8 +164,17 @@ namespace
 			package_round_trip.game_source == packaged.game_source &&
 			package_round_trip.toolchain == packaged.toolchain &&
 			package_round_trip.target == packaged.target && package_round_trip.output == packaged.output &&
-			package_round_trip.modules == packaged.modules && package_round_trip.build_settings == packaged.build_settings,
+			package_round_trip.modules == packaged.modules &&
+			package_round_trip.native_modules.size() == 1 &&
+			package_round_trip.native_modules[0].name == "SampleGameplay" &&
+			package_round_trip.native_modules[0].source == packaged.native_modules[0].source &&
+			package_round_trip.build_settings == packaged.build_settings,
 			"project package configuration fields round-trip");
+
+		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"
+			"native-module \"invalid-name\" \"Module.cpp\"\n");
+		Project invalid_project;
+		Require(!ReadProject(invalid_module, invalid_project, diagnostic), "invalid C++ module identifier rejected");
 
 		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
