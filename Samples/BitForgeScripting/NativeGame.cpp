@@ -358,6 +358,12 @@ int main()
 	const auto member_initial = generated::graph_300_360(actor_binding.Host());
 	const auto member_write = generated::graph_300_380(actor_binding.Host(), 3.25f);
 	const auto member_updated = generated::graph_300_360(actor_binding.Host());
+	const auto health_initial = generated::graph_300_500(actor_binding.Host());
+	const auto health_write = generated::graph_300_520(actor_binding.Host(), -75);
+	const auto health_updated = generated::graph_300_500(actor_binding.Host());
+	const auto enabled_initial = generated::graph_300_540(actor_binding.Host());
+	const auto enabled_write = generated::graph_300_560(actor_binding.Host(), false);
+	const auto enabled_updated = generated::graph_300_540(actor_binding.Host());
 
 	const auto answer = generated::graph_100_101({});
 	const auto sum = generated::graph_200_201({}, 10);
@@ -452,8 +458,14 @@ int main()
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||
 		DecodeF32(member_updated.value) != 3.25f ||
+		health_initial.fault != Fault::None || health_initial.value != 100 ||
+		health_write.fault != Fault::None || health_updated.fault != Fault::None || health_updated.value != -75 ||
+		enabled_initial.fault != Fault::None || enabled_initial.value != 1 ||
+		enabled_write.fault != Fault::None || enabled_updated.fault != Fault::None || enabled_updated.value != 0 ||
 		world.FaultResult().fault != Fault::None || play.gameplay_actors.GetCount() != 2 ||
-		play.gameplay_actors[0].move_speed != 4.0f || source.gameplay_actors[0].move_speed != 1.0f)
+		play.gameplay_actors[0].move_speed != 4.0f || play.gameplay_actors[0].health != -75 ||
+		play.gameplay_actors[0].enabled || source.gameplay_actors[0].move_speed != 1.0f ||
+		source.gameplay_actors[0].health != 100 || !source.gameplay_actors[0].enabled)
 		return 1;
 	std::cout << "Answer " << answer.value << ", sum " << sum.value <<
 		", factorial " << factorial.value << ", f32 " << DecodeF32(float_scale.value) <<

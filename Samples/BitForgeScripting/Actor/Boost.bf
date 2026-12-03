@@ -158,3 +158,115 @@ graph 340 function "Write move speed"
   edge 343 346
   edge 347 349
 endgraph
+graph 500 function "Read health"
+  node 501 "entry"
+    pin 502 exec-out "then" "" ""
+    endpin
+  endnode
+  node 503 "local"
+    pin 504 data-in "initial" "i32" "0"
+    endpin
+    pin 505 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 506 "property_get"
+    meta "member" "11911054959452119741"
+    meta "result" "503"
+    meta "type" "15242933076416261847"
+    pin 507 exec-in "in" "" ""
+    endpin
+    pin 508 exec-out "then" "" ""
+    endpin
+  endnode
+  node 509 "return"
+    pin 510 exec-in "in" "" ""
+    endpin
+    pin 511 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 502 507
+  edge 505 511
+  edge 508 510
+endgraph
+graph 520 function "Write health"
+  node 521 "entry"
+    pin 522 exec-out "then" "" ""
+    endpin
+    pin 523 data-out "health" "i32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 524 "property_set"
+    meta "member" "11911054959452119741"
+    meta "type" "15242933076416261847"
+    pin 525 exec-in "in" "" ""
+    endpin
+    pin 526 data-in "arg0" "i32" ""
+    endpin
+    pin 527 exec-out "then" "" ""
+    endpin
+  endnode
+  node 528 "return"
+    pin 529 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 522 525
+  edge 523 526
+  edge 527 529
+endgraph
+graph 540 function "Read enabled"
+  node 541 "entry"
+    pin 542 exec-out "then" "" ""
+    endpin
+  endnode
+  node 543 "local"
+    pin 544 data-in "initial" "bool" "false"
+    endpin
+    pin 545 data-out "value" "bool" ""
+    endpin
+  endnode
+  node 546 "property_get"
+    meta "member" "15710536853131934176"
+    meta "result" "543"
+    meta "type" "15242933076416261847"
+    pin 547 exec-in "in" "" ""
+    endpin
+    pin 548 exec-out "then" "" ""
+    endpin
+  endnode
+  node 549 "return"
+    pin 550 exec-in "in" "" ""
+    endpin
+    pin 551 data-in "value" "bool" ""
+    endpin
+  endnode
+  edge 542 547
+  edge 545 551
+  edge 548 550
+endgraph
+graph 560 function "Write enabled"
+  node 561 "entry"
+    pin 562 exec-out "then" "" ""
+    endpin
+    pin 563 data-out "enabled" "bool" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 564 "property_set"
+    meta "member" "15710536853131934176"
+    meta "type" "15242933076416261847"
+    pin 565 exec-in "in" "" ""
+    endpin
+    pin 566 data-in "arg0" "bool" ""
+    endpin
+    pin 567 exec-out "then" "" ""
+    endpin
+  endnode
+  node 568 "return"
+    pin 569 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 562 565
+  edge 563 566
+  edge 567 569
+endgraph

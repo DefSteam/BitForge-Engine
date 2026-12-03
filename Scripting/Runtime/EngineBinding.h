@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Execution.h"
+#include "EngineBindingTypes.h"
 #include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
@@ -373,19 +374,23 @@ namespace bitforge::scripting
 				return false;
 			for (const auto& property : type->properties)
 			{
+				const auto value_type = ScriptPropertyValueType(property.type);
+				if (!value_type)
+					return false;
 				if (id.member == PropertyReadBindingMemberId(property.id))
 				{
-					float value = 0;
-					if (!arguments.empty() || !binding.runtime.ReadFloat(binding.actor, id.type, property.id, value))
+					uint64_t value = 0;
+					if (!arguments.empty() || !binding.runtime.ReadProperty(binding.actor, id.type,
+						property.id, property.type, value))
 						return false;
-					result = EncodeF32(value);
+					result = FromStoredScriptValue(*value_type, value);
 					return true;
 				}
 				if (id.member == PropertyWriteBindingMemberId(property.id))
 				{
-					return arguments.size() == 1 && ValidScalar(ValueType::F32, arguments.front()) &&
-						binding.runtime.WriteFloat(binding.actor, id.type,
-						property.id, DecodeF32(arguments.front()));
+					return arguments.size() == 1 && ValidScalar(*value_type, arguments.front()) &&
+						binding.runtime.WriteProperty(binding.actor, id.type, property.id, property.type,
+						ToStoredScriptValue(*value_type, arguments.front()));
 				}
 			}
 			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);

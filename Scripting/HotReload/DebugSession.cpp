@@ -1214,9 +1214,18 @@ namespace bitforge::scripting
 		const auto handle = state->paused_actor;
 		if (watch.kind == DebugActorWatch::Kind::NativeProperty)
 		{
-			float value = 0;
-			if (world.objects->ReadFloat(handle, watch.member, value))
-				return DebugValue{ValueType::F32, EncodeF32(value)};
+			const wi::ecs::Entity actor_entity = world.objects->Resolve(handle);
+			const auto* actor = actor_entity != wi::ecs::INVALID_ENTITY ? world.scene.gameplay_actors.GetComponent(actor_entity) : nullptr;
+			const auto* actor_type = actor ? world.registry.FindType(actor->type_id) : nullptr;
+			const auto* property = actor_type ? world.registry.FindProperty(actor_type->id, watch.member) : nullptr;
+			const auto value_type = property ? ScriptPropertyValueType(property->type) : std::nullopt;
+			uint64_t payload = 0;
+			if (property && value_type && world.objects->ReadProperty(handle, property->id, property->type, payload))
+			{
+				const Scalar value = FromStoredScriptValue(*value_type, payload);
+				if (ValidScalar(*value_type, value))
+					return DebugValue{*value_type, value};
+			}
 			return std::nullopt;
 		}
 		auto* script = world.scene.actor_scripts.GetComponent(entity);
@@ -1357,9 +1366,15 @@ namespace bitforge::scripting
 		result.native_type = type->name;
 		for (const auto& property : type->properties)
 		{
-			float value = 0;
-			const auto inspected = world.objects->ReadFloat(handle, property.id, value) ?
-				std::optional{DebugValue{ValueType::F32, EncodeF32(value)}} : std::nullopt;
+			const auto value_type = ScriptPropertyValueType(property.type);
+			uint64_t payload = 0;
+			std::optional<DebugValue> inspected;
+			if (value_type && world.objects->ReadProperty(handle, property.id, property.type, payload))
+			{
+				const Scalar value = FromStoredScriptValue(*value_type, payload);
+				if (ValidScalar(*value_type, value))
+					inspected = DebugValue{*value_type, value};
+			}
 			result.properties.push_back({{DebugActorWatch::Kind::NativeProperty, property.id}, property.name, inspected});
 		}
 		if (!script)

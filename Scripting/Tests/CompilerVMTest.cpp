@@ -1786,6 +1786,19 @@ namespace
 		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register real actor binding");
 		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
 		auto signatures = ExportActorBindings(registry, actor_types);
+		const std::array<std::pair<MemberId, ValueType>, 7> reflected_types{{
+			{ACTOR_ENABLED_PROPERTY, ValueType::Bool}, {ACTOR_HEALTH_PROPERTY, ValueType::I32},
+			{ACTOR_MOVE_SPEED_PROPERTY, ValueType::F32}, {ACTOR_SCORE_PROPERTY, ValueType::U32},
+			{ACTOR_MULTIPLIER_PROPERTY, ValueType::F64}, {ACTOR_LIFETIME_TICKS_PROPERTY, ValueType::I64},
+			{ACTOR_FLAGS_PROPERTY, ValueType::U64}}};
+		for (const auto [property, type] : reflected_types)
+		{
+			const auto read = signatures.find({ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(property)});
+			const auto write = signatures.find({ACTOR_COMPONENT_TYPE, PropertyWriteBindingMemberId(property)});
+			Require(read != signatures.end() && read->second == Signature{{}, type} &&
+				write != signatures.end() && write->second == Signature{{type}, ValueType::Void},
+				"export reflected properties with their declared scalar signatures");
+		}
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		auto object_asset = Load(samples / "Actor" / "ObjectReferences.bf");
 		const Source* inputs[]{&boost, &object_asset};
@@ -1821,6 +1834,36 @@ namespace
 			static_cast<uint32_t>(EncodeF32(1.5f))), "initialize stable script variables");
 		ActorBinding context{runtime, original, registry, &instance, boost.id};
 		context.objects = MakeObjectAccess(runtime);
+		const NativeHost property_host = context.Host();
+		Scalar property_result = 0;
+		const std::array<Scalar, 1> max_u32{EncodeU32(UINT32_MAX)};
+		Require(property_host.call(property_host.context,
+			{ACTOR_COMPONENT_TYPE, PropertyWriteBindingMemberId(ACTOR_SCORE_PROPERTY)}, max_u32, property_result) &&
+			property_host.call(property_host.context,
+				{ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(ACTOR_SCORE_PROPERTY)}, {}, property_result) &&
+			DecodeU32(property_result) == UINT32_MAX,
+			"native binding preserves the full u32 property value");
+		const std::array<Scalar, 1> negative_zero{EncodeF64(-0.0)};
+		Require(property_host.call(property_host.context,
+			{ACTOR_COMPONENT_TYPE, PropertyWriteBindingMemberId(ACTOR_MULTIPLIER_PROPERTY)}, negative_zero, property_result) &&
+			property_host.call(property_host.context,
+				{ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(ACTOR_MULTIPLIER_PROPERTY)}, {}, property_result) &&
+			property_result == EncodeF64(-0.0),
+			"native binding preserves f64 signed zero");
+		const std::array<Scalar, 1> min_i64{EncodeU64(std::bit_cast<uint64_t>(INT64_MIN))};
+		Require(property_host.call(property_host.context,
+			{ACTOR_COMPONENT_TYPE, PropertyWriteBindingMemberId(ACTOR_LIFETIME_TICKS_PROPERTY)}, min_i64, property_result) &&
+			property_host.call(property_host.context,
+				{ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(ACTOR_LIFETIME_TICKS_PROPERTY)}, {}, property_result) &&
+			property_result == min_i64.front(),
+			"native binding preserves the i64 minimum");
+		const std::array<Scalar, 1> max_u64{EncodeU64(UINT64_MAX)};
+		Require(property_host.call(property_host.context,
+			{ACTOR_COMPONENT_TYPE, PropertyWriteBindingMemberId(ACTOR_FLAGS_PROPERTY)}, max_u64, property_result) &&
+			property_host.call(property_host.context,
+				{ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(ACTOR_FLAGS_PROPERTY)}, {}, property_result) &&
+			DecodeU64(property_result) == UINT64_MAX,
+			"native binding preserves the full u64 property value");
 		const auto executed = Execute(*verified, {300, 301}, {}, context.Host());
 		float speed;
 		Require(executed.fault == Fault::None && runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) &&
@@ -1839,6 +1882,32 @@ namespace
 		Require(written.fault == Fault::None && written_native.fault == Fault::None &&
 			runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 5.25f,
 			"registered property setter accepts typed f32 values in both backends");
+		const auto health_read = Execute(*verified, {300, 500}, {}, context.Host());
+		const auto health_read_native = generated::graph_300_500(context.Host());
+		Require(health_read.fault == Fault::None && health_read.value == 100 &&
+			health_read_native.fault == health_read.fault && health_read_native.value == health_read.value,
+			"registered i32 property getter matches VM and generated native execution");
+		const std::array<Scalar, 1> new_health{-35};
+		const auto health_write = Execute(*verified, {300, 520}, new_health, context.Host());
+		const auto health_write_native = generated::graph_300_520(context.Host(), -35);
+		uint64_t health_payload = 0;
+		Require(health_write.fault == Fault::None && health_write_native.fault == Fault::None &&
+			runtime.ReadProperty(original, ACTOR_HEALTH_PROPERTY, PropertyType::I32, health_payload) &&
+			std::bit_cast<int32_t>(static_cast<uint32_t>(health_payload)) == -35,
+			"registered i32 property setter preserves signed values in both backends");
+		const auto enabled_read = Execute(*verified, {300, 540}, {}, context.Host());
+		const auto enabled_read_native = generated::graph_300_540(context.Host());
+		Require(enabled_read.fault == Fault::None && enabled_read.value == 1 &&
+			enabled_read_native.fault == enabled_read.fault && enabled_read_native.value == enabled_read.value,
+			"registered bool property getter matches VM and generated native execution");
+		const std::array<Scalar, 1> disabled{0};
+		const auto enabled_write = Execute(*verified, {300, 560}, disabled, context.Host());
+		const auto enabled_write_native = generated::graph_300_560(context.Host(), false);
+		uint64_t enabled_payload = 1;
+		Require(enabled_write.fault == Fault::None && enabled_write_native.fault == Fault::None &&
+			runtime.ReadProperty(original, ACTOR_ENABLED_PROPERTY, PropertyType::Bool, enabled_payload) &&
+			enabled_payload == 0,
+			"registered bool property setter accepts canonical values in both backends");
 		const auto member_read = Execute(*verified, {300, 360}, {}, context.Host());
 		const auto member_read_native = generated::graph_300_360(context.Host());
 		Require(member_read.fault == Fault::None && DecodeF32(member_read.value) == 1.5f &&

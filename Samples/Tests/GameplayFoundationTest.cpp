@@ -1,6 +1,7 @@
 #include "wiGameplay.h"
 #include "wiScene.h"
 
+#include <bit>
 #include <iostream>
 #include <limits>
 #include <thread>
@@ -78,11 +79,14 @@ int main()
 	bool off_thread_rejected = false;
 	std::thread worker([&] {
 		float worker_value = 0;
+		uint64_t worker_payload = 0;
 		off_thread_rejected = !runtime.IsOwnerThread() &&
 			runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Worker Actor") == ObjectHandle{} &&
 			runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY &&
 			!runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, worker_value) &&
 			!runtime.WriteFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, 8.0f) &&
+			!runtime.ReadProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::I32, worker_payload) &&
+			!runtime.WriteProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::I32, 4) &&
 			!runtime.Invoke(actor, ACTOR_BOOST_SPEED_FUNCTION) &&
 			!runtime.DestroyActor(actor);
 		runtime.Start();
@@ -102,6 +106,42 @@ int main()
 		!Check(runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, speed) && speed == 3.5f, "native function did not update property") ||
 		!Check(!runtime.WriteFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, std::numeric_limits<float>::infinity()), "non-finite property value was accepted") ||
 		!Check(!runtime.Invoke(actor, StableId("bitforge.tests.MissingFunction")), "unknown function was invoked"))
+		return 1;
+	uint64_t health = 0;
+	uint64_t enabled = 0;
+	if (!Check(runtime.ReadProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::I32, health) &&
+		std::bit_cast<int32_t>(static_cast<uint32_t>(health)) == 100, "default i32 property read failed") ||
+		!Check(runtime.ReadProperty(actor, ACTOR_ENABLED_PROPERTY, PropertyType::Bool, enabled) && enabled == 1,
+			"default bool property read failed") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::I32,
+			std::bit_cast<uint32_t>(int32_t{-35})), "i32 property write failed") ||
+		!Check(runtime.ReadProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::I32, health) &&
+			std::bit_cast<int32_t>(static_cast<uint32_t>(health)) == -35, "written i32 property read failed") ||
+		!Check(!runtime.ReadProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::U32, health) &&
+			!runtime.WriteProperty(actor, ACTOR_HEALTH_PROPERTY, PropertyType::U32, 4),
+			"reflected property accepted a mismatched scalar type") ||
+		!Check(!runtime.WriteProperty(actor, ACTOR_ENABLED_PROPERTY, PropertyType::Bool, 2),
+			"reflected bool property accepted a non-canonical payload") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_ENABLED_PROPERTY, PropertyType::Bool, 0) &&
+			runtime.ReadProperty(actor, ACTOR_ENABLED_PROPERTY, PropertyType::Bool, enabled) && enabled == 0,
+			"bool property write failed") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_SCORE_PROPERTY, PropertyType::U32, UINT32_MAX) &&
+			runtime.ReadProperty(actor, ACTOR_SCORE_PROPERTY, PropertyType::U32, health) && health == UINT32_MAX,
+			"u32 property did not preserve its full range") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_MULTIPLIER_PROPERTY, PropertyType::F64,
+			std::bit_cast<uint64_t>(-0.0)) &&
+			runtime.ReadProperty(actor, ACTOR_MULTIPLIER_PROPERTY, PropertyType::F64, health) &&
+			health == std::bit_cast<uint64_t>(-0.0), "f64 property did not preserve signed zero") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_LIFETIME_TICKS_PROPERTY, PropertyType::I64,
+			std::bit_cast<uint64_t>(INT64_MIN)) &&
+			runtime.ReadProperty(actor, ACTOR_LIFETIME_TICKS_PROPERTY, PropertyType::I64, health) &&
+			health == std::bit_cast<uint64_t>(INT64_MIN), "i64 property did not preserve its minimum") ||
+		!Check(runtime.WriteProperty(actor, ACTOR_FLAGS_PROPERTY, PropertyType::U64, UINT64_MAX) &&
+			runtime.ReadProperty(actor, ACTOR_FLAGS_PROPERTY, PropertyType::U64, health) && health == UINT64_MAX,
+			"u64 property did not preserve its maximum") ||
+		!Check(!runtime.WriteProperty(actor, ACTOR_MULTIPLIER_PROPERTY, PropertyType::F64,
+			std::bit_cast<uint64_t>(std::numeric_limits<double>::infinity())),
+			"f64 property accepted a non-finite value"))
 		return 1;
 
 	wi::scene::Scene other_scene;
@@ -235,6 +275,12 @@ int main()
 		"external scene removal did not invalidate managed actor references"))
 		return 1;
 	const wi::ecs::Entity serialized_source = runtime.Resolve(reused);
+	scene.gameplay_actors.GetComponent(serialized_source)->health = -17;
+	scene.gameplay_actors.GetComponent(serialized_source)->enabled = false;
+	scene.gameplay_actors.GetComponent(serialized_source)->score = UINT32_MAX;
+	scene.gameplay_actors.GetComponent(serialized_source)->multiplier = -0.0;
+	scene.gameplay_actors.GetComponent(serialized_source)->lifetime_ticks = INT64_MIN;
+	scene.gameplay_actors.GetComponent(serialized_source)->flags = UINT64_MAX;
 	const wi::ecs::Entity serialized_target = scene.Entity_CreateTransform("Serialized Reference Target");
 	scene.gameplay_actors.Create(serialized_target).type_id = ACTOR_COMPONENT_TYPE;
 	auto& serialized_script = scene.actor_scripts.Create(serialized_source);
@@ -260,9 +306,16 @@ int main()
 	wi::ecs::Entity loaded_target = wi::ecs::INVALID_ENTITY;
 	wi::ecs::Entity loaded_null = 99;
 	std::span<const ActorScriptComponent::StructField> loaded_fields;
+	const auto* loaded_source_component = loaded_scene.gameplay_actors.GetComponent(loaded_reference_source);
 	if (!Check(loaded_scene.gameplay_actors.GetCount() == 2, "gameplay components were not serialized") ||
 		!Check(loaded_scene.gameplay_actors[0].type_id == ACTOR_COMPONENT_TYPE, "serialized type ID changed") ||
 		!Check(loaded_scene.gameplay_actors[0].move_speed == 1.0f, "serialized component property changed") ||
+		!Check(loaded_source_component != nullptr && loaded_source_component->health == -17 &&
+			!loaded_source_component->enabled && loaded_source_component->score == UINT32_MAX &&
+			std::bit_cast<uint64_t>(loaded_source_component->multiplier) ==
+				std::bit_cast<uint64_t>(-0.0) &&
+			loaded_source_component->lifetime_ticks == INT64_MIN && loaded_source_component->flags == UINT64_MAX,
+			"typed native properties were not preserved by scene serialization") ||
 		!Check(loaded_scene.actor_scripts.GetCount() == 1 &&
 			loaded_reference_source != serialized_source &&
 			loaded_scene.gameplay_actors.GetComponent(loaded_reference_source) != nullptr &&
@@ -275,6 +328,24 @@ int main()
 			loaded_fields.size() == 1 && loaded_fields.front().type == ActorScriptComponent::VariableType::Object &&
 			loaded_fields.front().value == loaded_target,
 			"nested struct object reference was remapped with its parent actor"))
+		return 1;
+	wi::Archive legacy_actor_archive;
+	wi::ecs::EntitySerializer legacy_actor_writer;
+	legacy_actor_writer.version = 1;
+	ActorComponent legacy_actor;
+	legacy_actor.type_id = ACTOR_COMPONENT_TYPE;
+	legacy_actor.move_speed = 3.0f;
+	legacy_actor.health = -10;
+	legacy_actor.enabled = false;
+	legacy_actor.Serialize(legacy_actor_archive, legacy_actor_writer);
+	legacy_actor_archive.SetReadModeAndResetPos(true);
+	wi::ecs::EntitySerializer legacy_actor_reader;
+	legacy_actor_reader.version = 1;
+	ActorComponent migrated_actor;
+	migrated_actor.Serialize(legacy_actor_archive, legacy_actor_reader);
+	if (!Check(migrated_actor.type_id == ACTOR_COMPONENT_TYPE && migrated_actor.move_speed == 3.0f &&
+		migrated_actor.health == 100 && migrated_actor.enabled,
+		"version-one actor components migrate typed properties to defaults"))
 		return 1;
 	wi::Archive legacy_archive;
 	legacy_archive.SetReadModeAndResetPos(false);

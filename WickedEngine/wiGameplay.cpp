@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <limits>
@@ -61,6 +62,29 @@ namespace wi::gameplay
 				type == ActorScriptComponent::VariableType::I64 || type == ActorScriptComponent::VariableType::U64 ||
 				value <= std::numeric_limits<uint32_t>::max();
 		}
+
+		bool ValidPropertyPayload(PropertyType type, uint64_t value) noexcept
+		{
+			switch (type)
+			{
+			case PropertyType::Bool:
+				return value <= 1;
+			case PropertyType::I32:
+			case PropertyType::U32:
+				return value <= std::numeric_limits<uint32_t>::max();
+			case PropertyType::F32:
+				return value <= std::numeric_limits<uint32_t>::max() &&
+					std::isfinite(std::bit_cast<float>(static_cast<uint32_t>(value)));
+			case PropertyType::F64:
+				return std::isfinite(std::bit_cast<double>(value));
+			case PropertyType::I64:
+			case PropertyType::U64:
+				return true;
+			default:
+				return false;
+			}
+		}
+
 		bool ValidStructFields(std::span<const ActorScriptComponent::StructField> fields,
 			size_t depth, size_t& field_budget, size_t& string_budget)
 		{
@@ -160,17 +184,44 @@ namespace wi::gameplay
 
 	}
 
-	void ActorComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer&)
+	void ActorComponent::Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer)
 	{
 		if (archive.IsReadMode())
 		{
 			archive >> type_id;
 			archive >> move_speed;
+			if (serializer.GetVersion() >= 2)
+			{
+				archive >> health;
+				archive >> enabled;
+				archive >> score;
+				archive >> multiplier;
+				archive >> lifetime_ticks;
+				archive >> flags;
+			}
+			else
+			{
+				health = 100;
+				enabled = true;
+				score = 0;
+				multiplier = 1.0;
+				lifetime_ticks = 0;
+				flags = 0;
+			}
 		}
 		else
 		{
 			archive << type_id;
 			archive << move_speed;
+			if (serializer.GetVersion() >= 2)
+			{
+				archive << health;
+				archive << enabled;
+				archive << score;
+				archive << multiplier;
+				archive << lifetime_ticks;
+				archive << flags;
+			}
 		}
 	}
 
@@ -572,8 +623,9 @@ namespace wi::gameplay
 
 	bool TypeRegistry::RegisterProperty(TypeId type, PropertyDescriptor descriptor)
 	{
-		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.type != PropertyType::Float
-			|| descriptor.read_float == nullptr || descriptor.write_float == nullptr)
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() ||
+			static_cast<uint8_t>(descriptor.type) > static_cast<uint8_t>(PropertyType::U64) ||
+			descriptor.read == nullptr || descriptor.write == nullptr)
 			return false;
 
 		auto it = types.find(type);
@@ -1148,12 +1200,14 @@ namespace wi::gameplay
 		return true;
 	}
 
-	bool ObjectRuntime::ReadFloat(ObjectHandle handle, MemberId property, float& value) const
+	bool ObjectRuntime::ReadProperty(ObjectHandle handle, MemberId property, PropertyType expected_property_type,
+		uint64_t& value) const
 	{
-		return ReadFloat(handle, 0, property, value);
+		return ReadProperty(handle, 0, property, expected_property_type, value);
 	}
 
-	bool ObjectRuntime::ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const
+	bool ObjectRuntime::ReadProperty(ObjectHandle handle, TypeId expected_type, MemberId property,
+		PropertyType expected_property_type, uint64_t& value) const
 	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
@@ -1163,10 +1217,55 @@ namespace wi::gameplay
 			return false;
 		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
 		const TypeDescriptor* type = registry->FindType(actor->type_id);
-		if (descriptor == nullptr || type == nullptr)
+		if (descriptor == nullptr || descriptor->type != expected_property_type || type == nullptr)
 			return false;
 		void* component = type->get_component(*scene, entity);
-		return component != nullptr && descriptor->read_float(component, value);
+		if (component == nullptr)
+			return false;
+		uint64_t read_value = 0;
+		if (!descriptor->read(component, read_value) || !ValidPropertyPayload(expected_property_type, read_value))
+			return false;
+		value = read_value;
+		return true;
+	}
+
+	bool ObjectRuntime::WriteProperty(ObjectHandle handle, MemberId property, PropertyType expected_property_type,
+		uint64_t value)
+	{
+		return WriteProperty(handle, 0, property, expected_property_type, value);
+	}
+
+	bool ObjectRuntime::WriteProperty(ObjectHandle handle, TypeId expected_type, MemberId property,
+		PropertyType expected_property_type, uint64_t value)
+	{
+		if (!ValidPropertyPayload(expected_property_type, value))
+			return false;
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
+		if (expected_type != 0 && actor->type_id != expected_type)
+			return false;
+		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
+		const TypeDescriptor* type = registry->FindType(actor->type_id);
+		if (descriptor == nullptr || descriptor->type != expected_property_type || type == nullptr)
+			return false;
+		void* component = type->get_component(*scene, entity);
+		return component != nullptr && descriptor->write(component, value);
+	}
+
+	bool ObjectRuntime::ReadFloat(ObjectHandle handle, MemberId property, float& value) const
+	{
+		return ReadFloat(handle, 0, property, value);
+	}
+
+	bool ObjectRuntime::ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const
+	{
+		uint64_t payload = 0;
+		if (!ReadProperty(handle, expected_type, property, PropertyType::F32, payload))
+			return false;
+		value = std::bit_cast<float>(static_cast<uint32_t>(payload));
+		return true;
 	}
 
 	bool ObjectRuntime::WriteFloat(ObjectHandle handle, MemberId property, float value)
@@ -1176,18 +1275,8 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::WriteFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float value)
 	{
-		const wi::ecs::Entity entity = Resolve(handle);
-		if (entity == wi::ecs::INVALID_ENTITY)
-			return false;
-		const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
-		if (expected_type != 0 && actor->type_id != expected_type)
-			return false;
-		const PropertyDescriptor* descriptor = registry->FindProperty(actor->type_id, property);
-		const TypeDescriptor* type = registry->FindType(actor->type_id);
-		if (descriptor == nullptr || type == nullptr)
-			return false;
-		void* component = type->get_component(*scene, entity);
-		return component != nullptr && descriptor->write_float(component, value);
+		return WriteProperty(handle, expected_type, property, PropertyType::F32,
+			std::bit_cast<uint32_t>(value));
 	}
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, MemberId function)
@@ -1282,17 +1371,97 @@ namespace wi::gameplay
 			return scene.gameplay_actors.GetComponent(entity);
 		}
 
-		bool ReadMoveSpeed(void* component, float& value)
+		bool ReadMoveSpeed(void* component, uint64_t& value)
 		{
-			value = static_cast<ActorComponent*>(component)->move_speed;
+			value = std::bit_cast<uint32_t>(static_cast<ActorComponent*>(component)->move_speed);
 			return true;
 		}
 
-		bool WriteMoveSpeed(void* component, float value)
+		bool WriteMoveSpeed(void* component, uint64_t value)
 		{
-			if (!std::isfinite(value))
+			if (!ValidPropertyPayload(PropertyType::F32, value))
 				return false;
-			static_cast<ActorComponent*>(component)->move_speed = value;
+			static_cast<ActorComponent*>(component)->move_speed = std::bit_cast<float>(static_cast<uint32_t>(value));
+			return true;
+		}
+
+		bool ReadHealth(void* component, uint64_t& value)
+		{
+			value = std::bit_cast<uint32_t>(static_cast<ActorComponent*>(component)->health);
+			return true;
+		}
+
+		bool WriteHealth(void* component, uint64_t value)
+		{
+			if (!ValidPropertyPayload(PropertyType::I32, value))
+				return false;
+			static_cast<ActorComponent*>(component)->health = std::bit_cast<int32_t>(static_cast<uint32_t>(value));
+			return true;
+		}
+
+		bool ReadEnabled(void* component, uint64_t& value)
+		{
+			value = static_cast<ActorComponent*>(component)->enabled ? 1 : 0;
+			return true;
+		}
+
+		bool WriteEnabled(void* component, uint64_t value)
+		{
+			if (!ValidPropertyPayload(PropertyType::Bool, value))
+				return false;
+			static_cast<ActorComponent*>(component)->enabled = value != 0;
+			return true;
+		}
+
+		bool ReadScore(void* component, uint64_t& value)
+		{
+			value = static_cast<ActorComponent*>(component)->score;
+			return true;
+		}
+
+		bool WriteScore(void* component, uint64_t value)
+		{
+			if (!ValidPropertyPayload(PropertyType::U32, value))
+				return false;
+			static_cast<ActorComponent*>(component)->score = static_cast<uint32_t>(value);
+			return true;
+		}
+
+		bool ReadMultiplier(void* component, uint64_t& value)
+		{
+			value = std::bit_cast<uint64_t>(static_cast<ActorComponent*>(component)->multiplier);
+			return true;
+		}
+
+		bool WriteMultiplier(void* component, uint64_t value)
+		{
+			if (!ValidPropertyPayload(PropertyType::F64, value))
+				return false;
+			static_cast<ActorComponent*>(component)->multiplier = std::bit_cast<double>(value);
+			return true;
+		}
+
+		bool ReadLifetimeTicks(void* component, uint64_t& value)
+		{
+			value = std::bit_cast<uint64_t>(static_cast<ActorComponent*>(component)->lifetime_ticks);
+			return true;
+		}
+
+		bool WriteLifetimeTicks(void* component, uint64_t value)
+		{
+			static_cast<ActorComponent*>(component)->lifetime_ticks = std::bit_cast<int64_t>(value);
+			return true;
+		}
+
+		bool ReadFlags(void* component, uint64_t& value)
+		{
+			value = static_cast<ActorComponent*>(component)->flags;
+			return true;
+		}
+
+		bool WriteFlags(void* component, uint64_t value)
+		{
+			static_cast<ActorComponent*>(component)->flags = value;
 			return true;
 		}
 
@@ -1321,9 +1490,64 @@ namespace wi::gameplay
 		PropertyDescriptor speed;
 		speed.id = ACTOR_MOVE_SPEED_PROPERTY;
 		speed.name = "move_speed";
-		speed.read_float = ReadMoveSpeed;
-		speed.write_float = WriteMoveSpeed;
+		speed.type = PropertyType::F32;
+		speed.read = ReadMoveSpeed;
+		speed.write = WriteMoveSpeed;
 		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(speed)))
+			return false;
+
+		PropertyDescriptor health;
+		health.id = ACTOR_HEALTH_PROPERTY;
+		health.name = "health";
+		health.type = PropertyType::I32;
+		health.read = ReadHealth;
+		health.write = WriteHealth;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(health)))
+			return false;
+
+		PropertyDescriptor enabled;
+		enabled.id = ACTOR_ENABLED_PROPERTY;
+		enabled.name = "enabled";
+		enabled.type = PropertyType::Bool;
+		enabled.read = ReadEnabled;
+		enabled.write = WriteEnabled;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(enabled)))
+			return false;
+
+		PropertyDescriptor score;
+		score.id = ACTOR_SCORE_PROPERTY;
+		score.name = "score";
+		score.type = PropertyType::U32;
+		score.read = ReadScore;
+		score.write = WriteScore;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(score)))
+			return false;
+
+		PropertyDescriptor multiplier;
+		multiplier.id = ACTOR_MULTIPLIER_PROPERTY;
+		multiplier.name = "multiplier";
+		multiplier.type = PropertyType::F64;
+		multiplier.read = ReadMultiplier;
+		multiplier.write = WriteMultiplier;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(multiplier)))
+			return false;
+
+		PropertyDescriptor lifetime_ticks;
+		lifetime_ticks.id = ACTOR_LIFETIME_TICKS_PROPERTY;
+		lifetime_ticks.name = "lifetime_ticks";
+		lifetime_ticks.type = PropertyType::I64;
+		lifetime_ticks.read = ReadLifetimeTicks;
+		lifetime_ticks.write = WriteLifetimeTicks;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(lifetime_ticks)))
+			return false;
+
+		PropertyDescriptor flags;
+		flags.id = ACTOR_FLAGS_PROPERTY;
+		flags.name = "flags";
+		flags.type = PropertyType::U64;
+		flags.read = ReadFlags;
+		flags.write = WriteFlags;
+		if (!registry.RegisterProperty(ACTOR_COMPONENT_TYPE, std::move(flags)))
 			return false;
 
 		FunctionDescriptor boost;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Compiler.h"
+#include "EngineBindingTypes.h"
 #include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
@@ -58,10 +59,13 @@ namespace bitforge::scripting
 					return {};
 			for (const auto& property : type->properties)
 			{
+				const auto value_type = ScriptPropertyValueType(property.type);
+				if (!value_type)
+					return {};
 				const auto read = BindingId{id, PropertyReadBindingMemberId(property.id)};
 				const auto write = BindingId{id, PropertyWriteBindingMemberId(property.id)};
-				if (!result.emplace(read, Signature{{}, ValueType::F32}).second ||
-					!result.emplace(write, Signature{{ValueType::F32}, ValueType::Void}).second)
+				if (!result.emplace(read, Signature{{}, *value_type}).second ||
+					!result.emplace(write, Signature{{*value_type}, ValueType::Void}).second)
 					return {};
 			}
 		}

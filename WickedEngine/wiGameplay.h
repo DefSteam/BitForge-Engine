@@ -115,6 +115,12 @@ namespace wi::gameplay
 	{
 		TypeId type_id = 0;
 		float move_speed = 1.0f;
+		int32_t health = 100;
+		bool enabled = true;
+		uint32_t score = 0;
+		double multiplier = 1.0;
+		int64_t lifetime_ticks = 0;
+		uint64_t flags = 0;
 
 		void Serialize(wi::Archive& archive, wi::ecs::EntitySerializer& serializer);
 	};
@@ -184,16 +190,25 @@ namespace wi::gameplay
 
 	enum class PropertyType
 	{
-		Float,
+		Bool,
+		I32,
+		F32,
+		U32,
+		F64,
+		I64,
+		U64,
+		Float = F32, // compatibility name for the original reflected float property
 	};
 
 	struct PropertyDescriptor
 	{
 		MemberId id = 0;
 		std::string name;
-		PropertyType type = PropertyType::Float;
-		bool (*read_float)(void* component, float& value) = nullptr;
-		bool (*write_float)(void* component, float value) = nullptr;
+		PropertyType type = PropertyType::F32;
+		// Payloads use canonical scalar bits: Bool is 0/1, narrow values use
+		// their low 32 bits, and wide values retain all 64 bits.
+		bool (*read)(void* component, uint64_t& value) = nullptr;
+		bool (*write)(void* component, uint64_t value) = nullptr;
 	};
 
 	struct FunctionDescriptor
@@ -289,6 +304,14 @@ namespace wi::gameplay
 		bool ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const;
 		bool WriteFloat(ObjectHandle handle, MemberId property, float value);
 		bool WriteFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float value);
+		bool ReadProperty(ObjectHandle handle, MemberId property, PropertyType expected_property_type,
+			uint64_t& value) const;
+		bool ReadProperty(ObjectHandle handle, TypeId expected_type, MemberId property,
+			PropertyType expected_property_type, uint64_t& value) const;
+		bool WriteProperty(ObjectHandle handle, MemberId property, PropertyType expected_property_type,
+			uint64_t value);
+		bool WriteProperty(ObjectHandle handle, TypeId expected_type, MemberId property,
+			PropertyType expected_property_type, uint64_t value);
 		bool Invoke(ObjectHandle handle, MemberId function);
 		// A binding resolves against its registered receiver type before dispatch.
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);
@@ -328,9 +351,15 @@ namespace wi::gameplay
 
 	inline constexpr TypeId ACTOR_COMPONENT_TYPE = StableId("bitforge.gameplay.ActorComponent");
 	inline constexpr MemberId ACTOR_MOVE_SPEED_PROPERTY = StableId("bitforge.gameplay.ActorComponent.move_speed");
+	inline constexpr MemberId ACTOR_HEALTH_PROPERTY = StableId("bitforge.gameplay.ActorComponent.health");
+	inline constexpr MemberId ACTOR_ENABLED_PROPERTY = StableId("bitforge.gameplay.ActorComponent.enabled");
+	inline constexpr MemberId ACTOR_SCORE_PROPERTY = StableId("bitforge.gameplay.ActorComponent.score");
+	inline constexpr MemberId ACTOR_MULTIPLIER_PROPERTY = StableId("bitforge.gameplay.ActorComponent.multiplier");
+	inline constexpr MemberId ACTOR_LIFETIME_TICKS_PROPERTY = StableId("bitforge.gameplay.ActorComponent.lifetime_ticks");
+	inline constexpr MemberId ACTOR_FLAGS_PROPERTY = StableId("bitforge.gameplay.ActorComponent.flags");
 	inline constexpr MemberId ACTOR_BOOST_SPEED_FUNCTION = StableId("bitforge.gameplay.ActorComponent.BoostSpeed");
 
-	// Explicitly registers the example native actor type, float property, and
-	// native function. Call before freezing the registry.
+	// Explicitly registers the example native actor type, typed scalar properties,
+	// and native function. Call before freezing the registry.
 	bool RegisterExampleActorType(TypeRegistry& registry);
 }

@@ -242,8 +242,15 @@ namespace
 		};
 		const auto actor = session.InspectActor(world);
 		Require(actor && actor->entity == actors[0] && actor->asset == boost.asset && actor->name == "Breakpoint actor" &&
-			actor->native_type == "bitforge.gameplay.ActorComponent" && actor->properties.size() == 4 &&
+			actor->native_type == "bitforge.gameplay.ActorComponent" && actor->properties.size() == 10 &&
 			read_float(*script_watch, 1.5f) && read_float(*native_watch, 2), "inspect the owner of the paused invocation");
+		const auto native_health = session.InspectWatch(
+			DebugActorWatch{DebugActorWatch::Kind::NativeProperty, ACTOR_HEALTH_PROPERTY}, &world);
+		const auto native_enabled = session.InspectWatch(
+			DebugActorWatch{DebugActorWatch::Kind::NativeProperty, ACTOR_ENABLED_PROPERTY}, &world);
+		Require(native_health && native_health->type == ValueType::I32 && native_health->value == 100 &&
+			native_enabled && native_enabled->type == ValueType::Bool && native_enabled->value == 1,
+			"native property watches preserve reflected scalar types");
 		const auto field = [&](Id member) {
 			return session.InspectWatch(DebugActorWatch{DebugActorWatch::Kind::ScriptField, member}, &world);
 		};
@@ -1994,7 +2001,7 @@ namespace
 		const auto object = object_value && object_value->type == ValueType::Object ?
 			session.InspectObject(inspect_world, object_value->value) : std::nullopt;
 		Require(object && object->entity == inspect_target && object->name == "Object inspection target" &&
-			object->native_type == "bitforge.gameplay.ActorComponent" && object->properties.size() == 1 &&
+			object->native_type == "bitforge.gameplay.ActorComponent" && object->properties.size() == 7 &&
 			object_value->text && object_value->text->find("Object inspection target") != std::string::npos,
 			"paused object references inspect the target actor and reflected properties");
 		const auto strong_value = session.InspectWatch(
