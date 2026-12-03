@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace bitforge::scripting
@@ -101,21 +102,26 @@ namespace bitforge::scripting
 		ScriptWorldTaskScope(const ScriptWorldTaskScope&) = delete;
 		ScriptWorldTaskScope& operator=(const ScriptWorldTaskScope&) = delete;
 
-		bool Valid() const noexcept { return world != nullptr && handler_id != 0; }
+		bool Valid() const noexcept { return OnOwnerThread() && world != nullptr && handler_id != 0; }
 		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 			std::vector<Scalar> arguments, Limits limits, std::string& error,
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
 			std::shared_ptr<const StringTaskRoots> string_roots = {});
-		bool Ready() const noexcept { return tasks.Ready(); }
-		bool Running(std::size_t index) const noexcept { return tasks.Running(index); }
-		void Wait() const { tasks.Wait(); }
-		std::size_t Size() const noexcept { return tasks.Size(); }
-		std::optional<RunResult> Result(std::size_t index) const noexcept { return tasks.Result(index); }
+		bool Ready() const noexcept { return OnOwnerThread() && tasks.Ready(); }
+		bool Running(std::size_t index) const noexcept { return OnOwnerThread() && tasks.Running(index); }
+		void Wait() const { if (OnOwnerThread()) tasks.Wait(); }
+		std::size_t Size() const noexcept { return OnOwnerThread() ? tasks.Size() : 0; }
+		std::optional<RunResult> Result(std::size_t index) const noexcept
+		{
+			return OnOwnerThread() ? tasks.Result(index) : std::nullopt;
+		}
 
 	private:
 		static void Stop(void* context) noexcept;
+		bool OnOwnerThread() const noexcept { return owner_thread == std::this_thread::get_id(); }
 		ScriptWorld* world = nullptr;
 		std::uint64_t handler_id = 0;
+		std::thread::id owner_thread;
 		ScriptTaskGroup tasks;
 	};
 }

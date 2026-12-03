@@ -401,6 +401,25 @@ namespace
 		Require(world.Start({}), "start empty task play world");
 		ScriptWorldTaskScope tasks(world);
 		Require(tasks.Valid(), "attach a task scope to the running play world");
+		bool worker_valid = true;
+		bool worker_ready = true;
+		bool worker_running = true;
+		bool worker_has_result = true;
+		std::size_t worker_size = 1;
+		std::string worker_error;
+		std::thread worker([&] {
+			worker_valid = tasks.Valid();
+			worker_ready = tasks.Ready();
+			worker_running = tasks.Running(0);
+			worker_size = tasks.Size();
+			worker_has_result = tasks.Result(0).has_value();
+			tasks.Wait();
+			worker_valid = worker_valid || tasks.Spawn(program, {200, 201}, {1}, {}, worker_error);
+		});
+		worker.join();
+		Require(!worker_valid && !worker_ready && !worker_running && !worker_has_result && worker_size == 0 &&
+			worker_error == "script task scope may only be used on its play-world owner thread",
+			"reject task-scope access and spawning from a worker thread without touching group state");
 		Limits limits;
 		limits.instructions = std::numeric_limits<std::size_t>::max();
 		std::string error;

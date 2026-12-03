@@ -4,6 +4,7 @@
 #include "wiJobSystem.h"
 
 #include <algorithm>
+#include <exception>
 #include <limits>
 #include <set>
 #include <utility>
@@ -430,7 +431,7 @@ namespace bitforge::scripting
 	}
 
 	ScriptWorldTaskScope::ScriptWorldTaskScope(ScriptWorld& owner)
-		: world(&owner)
+		: world(&owner), owner_thread(std::this_thread::get_id())
 	{
 		handler_id = world->AddStopHandler(this, Stop);
 		if (handler_id == 0)
@@ -439,6 +440,11 @@ namespace bitforge::scripting
 
 	ScriptWorldTaskScope::~ScriptWorldTaskScope()
 	{
+		// The registered callback stores this object's address. Destroying the
+		// scope elsewhere could race ScriptWorld::Stop() and leave a dangling
+		// callback context, so fail loudly instead of risking use-after-free.
+		if (!OnOwnerThread())
+			std::terminate();
 		if (world && handler_id != 0)
 			world->RemoveStopHandler(handler_id);
 		tasks.CancelAndWait();
@@ -449,6 +455,11 @@ namespace bitforge::scripting
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
 		std::shared_ptr<const StringTaskRoots> string_roots)
 	{
+		if (!OnOwnerThread())
+		{
+			error = "script task scope may only be used on its play-world owner thread";
+			return false;
+		}
 		if (!Valid())
 		{
 			error = "script task scope is not attached to a running play world";
@@ -461,6 +472,8 @@ namespace bitforge::scripting
 	void ScriptWorldTaskScope::Stop(void* context) noexcept
 	{
 		auto& scope = *static_cast<ScriptWorldTaskScope*>(context);
+		if (!scope.OnOwnerThread())
+			std::terminate();
 		scope.handler_id = 0;
 		scope.world = nullptr;
 		scope.tasks.CancelAndWait();
