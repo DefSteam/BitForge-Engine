@@ -3,6 +3,7 @@
 #include "EngineBindingSignatures.h"
 #include "EngineBinding.h"
 #include "ScriptObjectStorage.h"
+#include "ScriptTask.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
@@ -654,6 +655,8 @@ namespace bitforge::scripting
 		std::set<FunctionId> debug_routes;
 		bool debug_routes_dirty = true;
 		ScriptWorld* update_world = nullptr;
+		ScriptWorld* task_world = nullptr;
+		std::unique_ptr<ScriptWorldTaskScope> task_scope;
 		ScriptWorld* stop_world = nullptr;
 		ScriptWorld::StopHandlerId stop_handler_id = 0;
 		std::size_t update_actor = 0;
@@ -733,6 +736,8 @@ namespace bitforge::scripting
 
 	DebugSession::~DebugSession()
 	{
+		state->task_scope.reset();
+		state->task_world = nullptr;
 		if (state->stop_world && state->stop_handler_id != 0)
 			state->stop_world->RemoveStopHandler(state->stop_handler_id);
 		state->stop_world = nullptr;
@@ -1102,6 +1107,8 @@ namespace bitforge::scripting
 
 	void DebugSession::Stop()
 	{
+		state->task_scope.reset();
+		state->task_world = nullptr;
 		if (state->stop_world && state->stop_handler_id != 0)
 			state->stop_world->RemoveStopHandler(state->stop_handler_id);
 		state->stop_world = nullptr;
@@ -1113,6 +1120,7 @@ namespace bitforge::scripting
 	}
 
 	bool DebugSession::Running() const { return state->running; }
+	ScriptWorldTaskScope* DebugSession::TaskScope() noexcept { return state->task_scope.get(); }
 	bool DebugSession::WaitingForNative() const { return state->latest != nullptr; }
 	bool DebugSession::NativeBuildReady() const noexcept
 	{
@@ -1495,6 +1503,18 @@ namespace bitforge::scripting
 		{
 			DiscardPausedUpdate();
 			return false;
+		}
+		if (s.task_world != &world || !s.task_scope || !s.task_scope->Valid())
+		{
+			s.task_scope.reset();
+			s.task_scope = std::make_unique<ScriptWorldTaskScope>(world);
+			s.task_world = s.task_scope->Valid() ? &world : nullptr;
+			if (!s.task_scope->Valid())
+			{
+				s.task_scope.reset();
+				DiscardPausedUpdate();
+				return false;
+			}
 		}
 		if (s.stop_world != &world)
 		{

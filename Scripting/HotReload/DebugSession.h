@@ -2,6 +2,7 @@
 
 #include "Bytecode.h"
 #include "PatchModule.h"
+#include "ScriptTask.h"
 
 #include <array>
 #include <memory>
@@ -151,6 +152,8 @@ namespace bitforge::scripting
 		// VM state. The actor binding is reacquired on every resume.
 		void SetBreakpoint(FunctionId graph, Id node, bool enabled, std::optional<DebugCondition> condition = {});
 		bool UpdateWorld(ScriptWorld& world, float dt, DebugResume action = DebugResume::Wait);
+		// Debug play's world-bound task group. Available after the first world update.
+		ScriptWorldTaskScope* TaskScope() noexcept;
 		bool Paused() const noexcept;
 		std::optional<BytecodeFrameView> InspectPaused(std::size_t from_top = 0) const noexcept;
 	// The view expires when the paused update completes or is discarded.

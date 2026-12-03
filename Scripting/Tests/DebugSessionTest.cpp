@@ -2,6 +2,7 @@
 #include "StringStorage.h"
 #include "StructStorage.h"
 #include "ScriptObjectStorage.h"
+#include "ScriptTask.h"
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "ScriptWorld.h"
@@ -279,6 +280,8 @@ namespace
 		Require(session.UpdateWorld(world, 1.0f / 60) && paused_at(304) &&
 			scene.gameplay_actors[0].move_speed == 2 && scene.gameplay_actors[1].move_speed == 2,
 			"conditional breakpoint pauses before either actor's native work");
+		Require(session.TaskScope() != nullptr && session.TaskScope()->Valid(),
+			"Debug play owns a task scope attached to its running world");
 		const auto initial = session.InspectWatch(*local);
 		Require(initial && initial->type == ValueType::F32 && DecodeF32(initial->value) == 0 &&
 			!session.InspectWatch(*caller_argument) && !session.InspectWatch(DebugFrameWatch{0, {DebugSlot::Kind::Local, 1}}),
@@ -345,8 +348,8 @@ namespace
 		Require(teardown_session.UpdateWorld(teardown_world, 1.0f / 60) && teardown_session.Paused(),
 			"pause an invocation before direct world shutdown");
 		teardown_world.Stop();
-		Require(!teardown_session.Paused(),
-			"world teardown discards paused VM frames and roots before ObjectRuntime destruction");
+		Require(!teardown_session.Paused() && teardown_session.TaskScope() && !teardown_session.TaskScope()->Valid(),
+			"world teardown discards paused VM frames and invalidates its task scope before ObjectRuntime destruction");
 	}
 
 	void CheckHybridBreakpoints(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,

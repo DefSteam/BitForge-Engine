@@ -397,7 +397,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_BUILD_TYPE STREQUAL "Debug")
         HotReload/PatchModule.cpp
     )
     target_include_directories(BitForgeScriptDebug PUBLIC HotReload)
-    target_link_libraries(BitForgeScriptDebug PUBLIC BitForgeScriptVM PRIVATE
+    target_link_libraries(BitForgeScriptDebug PUBLIC BitForgeScriptVM BitForgeScriptTasks PRIVATE
         BitForgeScriptCppBackend BitForgeScriptWorld WickedEngine ${CMAKE_DL_LIBS})
     bitforge_enable_exceptions(BitForgeScriptDebug)
 
