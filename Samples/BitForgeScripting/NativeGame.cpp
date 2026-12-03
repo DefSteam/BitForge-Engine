@@ -1,5 +1,6 @@
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
+#include "ScriptObjectStorage.h"
 #include "ScriptWorld.h"
 #include "StringStorage.h"
 #include "StructStorage.h"
@@ -191,6 +192,60 @@ namespace
 		return !invalid.Start(generated::ActorLifecycle());
 	}
 
+	bool CheckStrongActorField(const wi::gameplay::TypeRegistry& registry)
+	{
+		using namespace bitforge::scripting;
+		using namespace wi::gameplay;
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto owner = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Strong field native owner");
+		if (!owner)
+			return false;
+		const auto owner_entity = setup.Resolve(owner);
+		auto& component = scene.actor_scripts.Create(owner_entity);
+		component.asset = 390;
+		component.update = 720;
+		ScriptWorld world(scene, registry);
+		if (!world.Start(generated::ActorLifecycle()))
+			return false;
+		auto* objects = world.Objects();
+		const auto actor = objects->TrackActor(owner_entity);
+		auto target = objects->CreateManagedActor(ACTOR_COMPONENT_TYPE, "Strong field native target");
+		const auto target_handle = target.Handle();
+		const auto target_entity = objects->Resolve(target_handle);
+		const auto weak = EncodeU64(objects->ObjectValue(target_handle));
+		StrongObjectStorage write_storage(*objects);
+		ActorBinding binding{*objects, actor, registry, &component, component.asset};
+		binding.objects = MakeObjectAccess(*objects);
+		binding.strong_objects = write_storage.Access();
+		const auto retained = generated::graph_390_730(binding.Host(), weak);
+		wi::ecs::Entity stored_target = wi::ecs::INVALID_ENTITY;
+		if (!target.IsValid() || target_entity == wi::ecs::INVALID_ENTITY || !actor || weak == 0 ||
+			retained.fault != Fault::None || !write_storage.Access().Valid(retained.value) ||
+			generated::graph_390_760(binding.Host(), retained.value).fault != Fault::None ||
+			!component.ReadStrongObject(392, stored_target) || stored_target != target_entity)
+			return false;
+		target.Reset();
+		write_storage.Reset();
+		if (!world.Update(0) || objects->Resolve(target_handle) != target_entity)
+			return false;
+
+		StrongObjectStorage read_storage(*objects);
+		binding.strong_objects = read_storage.Access();
+		const auto loaded = generated::graph_390_770(binding.Host());
+		Scalar loaded_weak = 0;
+		if (loaded.fault != Fault::None || !read_storage.Access().Valid(loaded.value) ||
+			!read_storage.Access().ToObject(loaded.value, loaded_weak) || loaded_weak != weak)
+			return false;
+		read_storage.Reset();
+		binding.strong_objects = write_storage.Access();
+		if (generated::graph_390_760(binding.Host(), 0).fault != Fault::None ||
+			!world.Update(0) || objects->Resolve(target_handle) != wi::ecs::INVALID_ENTITY)
+			return false;
+		world.Stop();
+		return true;
+	}
+
 }
 
 int main()
@@ -351,6 +406,7 @@ int main()
 		!CheckActorField(registry, {2600, 2601}, 2650, FieldType::U64, UINT64_MAX, uint64_t{1} << 63) ||
 		!CheckActorField(registry, {2600, 2621}, 2651, FieldType::I64, uint64_t{1} << 63,
 			DecodeU64(-INT64_C(9007199254740993))) ||
+		!CheckStrongActorField(registry) ||
 		script_speed.fault != Fault::None || DecodeF32(script_speed.value) != 4.0f ||
 		member_initial.fault != Fault::None || DecodeF32(member_initial.value) != 1.5f ||
 		member_write.fault != Fault::None || member_updated.fault != Fault::None ||

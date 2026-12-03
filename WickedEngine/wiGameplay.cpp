@@ -860,12 +860,19 @@ namespace wi::gameplay
 			return {};
 		Slot& slot = slots[handle.index];
 		if (slot.managed)
-			return Retain(handle);
+		{
+			auto retained = Retain(handle);
+			if (retained.IsValid())
+				return retained;
+			if (!slot.managed_state.expired())
+				return {};
+		}
 
 		auto state = wi::allocator::make_shared<detail::ManagedObjectState>();
 		state->handle = handle;
+		if (!slot.managed)
+			slot.destroy_on_runtime_shutdown = false;
 		slot.managed = true;
-		slot.destroy_on_runtime_shutdown = false;
 		slot.managed_state = state;
 		return StrongObjectRef{std::move(state)};
 	}
