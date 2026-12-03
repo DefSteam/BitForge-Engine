@@ -442,7 +442,10 @@ namespace
 			auto& observation = *static_cast<RootReleaseObservation*>(context);
 			observation.expired = observation.roots.expired();
 		}) != 0, "observe root release before runtime teardown");
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const auto running_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (!tasks.Running(0) && !tasks.Ready() && std::chrono::steady_clock::now() < running_deadline)
+			std::this_thread::yield();
+		Require(tasks.Running(0), "world-bound task entered bytecode before shutdown");
 		world.Stop();
 		const auto result = tasks.Result(0);
 		Require(!world.Running() && tasks.Ready() && result && result->fault == Fault::Cancelled,

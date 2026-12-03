@@ -401,6 +401,11 @@ namespace bitforge::scripting
 			task.ReleaseStrongRoots();
 	}
 
+	bool ScriptTaskGroup::Running(std::size_t index) const noexcept
+	{
+		return index < tasks.size() && tasks[index].Running();
+	}
+
 	bool ScriptTaskGroup::Ready() const noexcept
 	{
 		return std::ranges::all_of(tasks, [](const ScriptTask& task) { return task.Ready(); });

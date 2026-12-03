@@ -79,6 +79,7 @@ namespace bitforge::scripting
 			std::shared_ptr<const StringTaskRoots> string_roots = {});
 		void Cancel() noexcept;
 		void CancelAndWait() noexcept;
+		bool Running(std::size_t index) const noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;
 		std::size_t Size() const noexcept { return tasks.size(); }
@@ -106,6 +107,7 @@ namespace bitforge::scripting
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
 			std::shared_ptr<const StringTaskRoots> string_roots = {});
 		bool Ready() const noexcept { return tasks.Ready(); }
+		bool Running(std::size_t index) const noexcept { return tasks.Running(index); }
 		void Wait() const { tasks.Wait(); }
 		std::size_t Size() const noexcept { return tasks.Size(); }
 		std::optional<RunResult> Result(std::size_t index) const noexcept { return tasks.Result(index); }
