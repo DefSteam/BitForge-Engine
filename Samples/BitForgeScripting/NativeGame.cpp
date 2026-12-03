@@ -42,9 +42,46 @@ namespace
 		}
 		ActorBinding binding{*runtime, runtime->TrackActor(entity), registry, instance, 8000};
 		const auto read = generated::graph_8000_8020(binding.Host());
-		const bool valid = read.fault == Fault::None && read.value == inherited &&
-			inherited == EncodeF32(1.5f) && local == 3;
+		if (read.fault != Fault::None || read.value != inherited || inherited != EncodeF32(1.5f) || local != 3 ||
+			!instance->WriteVariable(350, ActorScriptComponent::VariableType::F32,
+				static_cast<uint32_t>(EncodeF32(4.75f))) ||
+			!instance->WriteVariable(8500, ActorScriptComponent::VariableType::I32, 9))
+		{
+			world.Stop();
+			return false;
+		}
 		world.Stop();
+
+		wi::Archive archive;
+		archive.SetReadModeAndResetPos(false);
+		scene.Serialize(archive);
+		archive.SetReadModeAndResetPos(true);
+		wi::scene::Scene restored_scene;
+		restored_scene.Serialize(archive);
+		if (restored_scene.actor_scripts.GetCount() != 1)
+			return false;
+		ScriptWorld restored(restored_scene, registry);
+		if (!restored.Start(generated::ActorLifecycle()))
+			return false;
+		auto* restored_instance = restored_scene.actor_scripts.GetComponent(
+			restored_scene.actor_scripts.GetEntity(0));
+		uint64_t restored_inherited = 0, restored_local = 0;
+		auto* restored_runtime = restored.Objects();
+		if (restored_instance == nullptr || restored_runtime == nullptr ||
+			!restored_instance->ReadVariable(350, ActorScriptComponent::VariableType::F32, restored_inherited) ||
+			!restored_instance->ReadVariable(8500, ActorScriptComponent::VariableType::I32, restored_local))
+		{
+			restored.Stop();
+			return false;
+		}
+		const auto restored_entity = restored_scene.actor_scripts.GetEntity(0);
+		ActorBinding restored_binding{*restored_runtime, restored_runtime->TrackActor(restored_entity), registry,
+			restored_instance, 8000};
+		const auto restored_read = generated::graph_8000_8020(restored_binding.Host());
+		const bool valid = restored.Update(0) && restored_read.fault == Fault::None &&
+			restored_read.value == EncodeF32(4.75f) &&
+			restored_inherited == EncodeF32(4.75f) && restored_local == 9;
+		restored.Stop();
 		return valid;
 	}
 
