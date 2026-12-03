@@ -39,6 +39,23 @@ if(NOT "${diagnostic_path}" STREQUAL "${invalid_source_path}" OR "${asset_id}" S
     message(FATAL_ERROR "JSON diagnostic lost its source or graph location: ${output}")
 endif()
 
+set(malformed_source_path "${WORK_DIR}/Malformed source.bf")
+file(WRITE "${malformed_source_path}" "bitforge-source 99\n")
+execute_process(COMMAND "${CLI}" --json validate "${malformed_source_path}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 1 OR NOT error STREQUAL "")
+    message(FATAL_ERROR "JSON parse diagnostic returned the wrong streams or exit code: ${output}${error}")
+endif()
+string(JSON severity ERROR_VARIABLE json_error GET "${output}" severity)
+string(JSON diagnostic_path ERROR_VARIABLE json_error GET "${output}" path)
+string(JSON line ERROR_VARIABLE json_error GET "${output}" line)
+string(JSON exit_code ERROR_VARIABLE json_error GET "${output}" exit_code)
+if(NOT "${json_error}" STREQUAL "NOTFOUND" OR NOT "${severity}" STREQUAL "error" OR
+    NOT "${diagnostic_path}" STREQUAL "${malformed_source_path}" OR NOT "${line}" STREQUAL "1" OR
+    NOT "${exit_code}" STREQUAL "1")
+    message(FATAL_ERROR "JSON parse diagnostic lost its source line: ${output} (${json_error})")
+endif()
+
 execute_process(COMMAND "${CLI}" --json unknown-command
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 2 OR NOT error STREQUAL "")

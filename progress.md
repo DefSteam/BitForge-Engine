@@ -973,7 +973,7 @@ At this first-source checkpoint, the next step was to lower a sample function in
 ## Machine-readable CLI diagnostics
 
 - Added the global `bitforge --json <command> ...` mode. Failed commands emit a single JSON object on standard output with severity, escaped message, UTF-8 path, source line when present, structured stable asset/graph/node/pin IDs for compiler locations, and exit code. Usage failures report exit code 2; command failures report exit code 1. Default text output and its existing fault messages remain unchanged.
-- `BitForgeScriptCliWorkflow` verifies valid JSON parsing, a path containing spaces, all compiler location IDs, standard error remaining empty, and the usage-error exit code. It passed in Development, Release, and ASan/UBSan Debug (`ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`). `git diff --check` passed.
+- `BitForgeScriptCliWorkflow` verifies valid JSON parsing, paths containing spaces, parser line numbers, all compiler location IDs, standard error remaining empty, and the usage-error exit code. It passed in Development, Release, and ASan/UBSan Debug (`ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`). `git diff --check` passed.
 - This is diagnostic output only; successful command output remains the existing human-readable format. Machine-readable result records and JSON search/diff streams are not implemented.
 
 ## Enforce task-root release after worker completion
