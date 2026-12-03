@@ -207,29 +207,29 @@ namespace wi::gameplay
 		PropertyType type = PropertyType::F32;
 		// Payloads use canonical scalar bits: Bool is 0/1, narrow values use
 		// their low 32 bits, and wide values retain all 64 bits.
-		bool (*read)(void* component, uint64_t& value) = nullptr;
-		bool (*write)(void* component, uint64_t value) = nullptr;
+		bool (*read)(void* component, uint64_t& value) noexcept = nullptr;
+		bool (*write)(void* component, uint64_t value) noexcept = nullptr;
 	};
 
 	struct FunctionDescriptor
 	{
 		MemberId id = 0;
 		std::string name;
-		bool (*invoke)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+		bool (*invoke)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
 	};
 
 	struct LifecycleCallbacks
 	{
-		void (*start)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
-		void (*update)(wi::scene::Scene& scene, wi::ecs::Entity entity, float dt) = nullptr;
-		void (*stop)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+		void (*start)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
+		void (*update)(wi::scene::Scene& scene, wi::ecs::Entity entity, float dt) noexcept = nullptr;
+		void (*stop)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
 	};
 
 	struct TypeDescriptor
 	{
 		TypeId id = 0;
 		std::string name;
-		void* (*get_component)(wi::scene::Scene& scene, wi::ecs::Entity entity) = nullptr;
+		void* (*get_component)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
 		LifecycleCallbacks lifecycle;
 		std::vector<PropertyDescriptor> properties;
 		std::vector<FunctionDescriptor> functions;

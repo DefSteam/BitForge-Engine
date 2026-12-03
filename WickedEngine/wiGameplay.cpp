@@ -1366,18 +1366,18 @@ namespace wi::gameplay
 
 	namespace
 	{
-		void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity)
+		void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
 		{
 			return scene.gameplay_actors.GetComponent(entity);
 		}
 
-		bool ReadMoveSpeed(void* component, uint64_t& value)
+		bool ReadMoveSpeed(void* component, uint64_t& value) noexcept
 		{
 			value = std::bit_cast<uint32_t>(static_cast<ActorComponent*>(component)->move_speed);
 			return true;
 		}
 
-		bool WriteMoveSpeed(void* component, uint64_t value)
+		bool WriteMoveSpeed(void* component, uint64_t value) noexcept
 		{
 			if (!ValidPropertyPayload(PropertyType::F32, value))
 				return false;
@@ -1385,13 +1385,13 @@ namespace wi::gameplay
 			return true;
 		}
 
-		bool ReadHealth(void* component, uint64_t& value)
+		bool ReadHealth(void* component, uint64_t& value) noexcept
 		{
 			value = std::bit_cast<uint32_t>(static_cast<ActorComponent*>(component)->health);
 			return true;
 		}
 
-		bool WriteHealth(void* component, uint64_t value)
+		bool WriteHealth(void* component, uint64_t value) noexcept
 		{
 			if (!ValidPropertyPayload(PropertyType::I32, value))
 				return false;
@@ -1399,13 +1399,13 @@ namespace wi::gameplay
 			return true;
 		}
 
-		bool ReadEnabled(void* component, uint64_t& value)
+		bool ReadEnabled(void* component, uint64_t& value) noexcept
 		{
 			value = static_cast<ActorComponent*>(component)->enabled ? 1 : 0;
 			return true;
 		}
 
-		bool WriteEnabled(void* component, uint64_t value)
+		bool WriteEnabled(void* component, uint64_t value) noexcept
 		{
 			if (!ValidPropertyPayload(PropertyType::Bool, value))
 				return false;
@@ -1413,13 +1413,13 @@ namespace wi::gameplay
 			return true;
 		}
 
-		bool ReadScore(void* component, uint64_t& value)
+		bool ReadScore(void* component, uint64_t& value) noexcept
 		{
 			value = static_cast<ActorComponent*>(component)->score;
 			return true;
 		}
 
-		bool WriteScore(void* component, uint64_t value)
+		bool WriteScore(void* component, uint64_t value) noexcept
 		{
 			if (!ValidPropertyPayload(PropertyType::U32, value))
 				return false;
@@ -1427,13 +1427,13 @@ namespace wi::gameplay
 			return true;
 		}
 
-		bool ReadMultiplier(void* component, uint64_t& value)
+		bool ReadMultiplier(void* component, uint64_t& value) noexcept
 		{
 			value = std::bit_cast<uint64_t>(static_cast<ActorComponent*>(component)->multiplier);
 			return true;
 		}
 
-		bool WriteMultiplier(void* component, uint64_t value)
+		bool WriteMultiplier(void* component, uint64_t value) noexcept
 		{
 			if (!ValidPropertyPayload(PropertyType::F64, value))
 				return false;
@@ -1441,31 +1441,31 @@ namespace wi::gameplay
 			return true;
 		}
 
-		bool ReadLifetimeTicks(void* component, uint64_t& value)
+		bool ReadLifetimeTicks(void* component, uint64_t& value) noexcept
 		{
 			value = std::bit_cast<uint64_t>(static_cast<ActorComponent*>(component)->lifetime_ticks);
 			return true;
 		}
 
-		bool WriteLifetimeTicks(void* component, uint64_t value)
+		bool WriteLifetimeTicks(void* component, uint64_t value) noexcept
 		{
 			static_cast<ActorComponent*>(component)->lifetime_ticks = std::bit_cast<int64_t>(value);
 			return true;
 		}
 
-		bool ReadFlags(void* component, uint64_t& value)
+		bool ReadFlags(void* component, uint64_t& value) noexcept
 		{
 			value = static_cast<ActorComponent*>(component)->flags;
 			return true;
 		}
 
-		bool WriteFlags(void* component, uint64_t value)
+		bool WriteFlags(void* component, uint64_t value) noexcept
 		{
 			static_cast<ActorComponent*>(component)->flags = value;
 			return true;
 		}
 
-		bool BoostMoveSpeed(wi::scene::Scene& scene, wi::ecs::Entity entity)
+		bool BoostMoveSpeed(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
 		{
 			ActorComponent* component = scene.gameplay_actors.GetComponent(entity);
 			if (component == nullptr || !std::isfinite(component->move_speed))

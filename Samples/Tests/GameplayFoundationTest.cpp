@@ -20,23 +20,23 @@ namespace
 		return condition;
 	}
 
-	void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity)
+	void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
 	{
 		return scene.gameplay_actors.GetComponent(entity);
 	}
 
-	void OnStart(wi::scene::Scene&, wi::ecs::Entity)
+	void OnStart(wi::scene::Scene&, wi::ecs::Entity) noexcept
 	{
 		++start_count;
 	}
 
-	void OnUpdate(wi::scene::Scene&, wi::ecs::Entity, float dt)
+	void OnUpdate(wi::scene::Scene&, wi::ecs::Entity, float dt) noexcept
 	{
 		++update_count;
 		last_delta_time = dt;
 	}
 
-	void OnStop(wi::scene::Scene&, wi::ecs::Entity)
+	void OnStop(wi::scene::Scene&, wi::ecs::Entity) noexcept
 	{
 		++stop_count;
 	}

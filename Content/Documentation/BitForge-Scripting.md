@@ -109,6 +109,22 @@ Set `meta "base_class" "300"` on a class asset to name its base by stable asset 
 
 `ScriptWorld` is a play-host-owned bridge on the scene update thread. It snapshots current attachments at start and tracks their existing actor components through `ObjectRuntime`. The scene owns all ECS data. Runtime handles are generation-checked, unique to one runtime, and recreated for each start. Each callback reacquires its actor through the handle. Start runs in scene attachment order, update follows the native object runtime update, and stop runs in reverse attachment order. Removing an actor from the scene invalidates its handle and future script events skip it. The registered actor command adapter checks both the handle and expected receiver type. Commands are synchronous, main-thread calls and must not unwind through the legacy engine boundary. Engine hosts can borrow `ScriptWorld::Objects()` while the play world is running to create or resolve actors in its runtime; the pointer is owner-thread-only and expires when the world stops.
 
+### Native callback and ownership boundaries
+
+`TypeRegistry` is populated before play and frozen before runtime use. Its component lookup, property read/write, registered function, and actor lifecycle callbacks have `noexcept` function types. Implementations must translate expected failures to `false`; C++ exceptions must not cross the legacy engine boundary. `ObjectRuntime` validates runtime ID, slot generation, entity presence, and expected registered type before dispatch, and all callback dispatch stays on its creator thread. `ScriptWorld::Lifecycle()` is the scene-bound callback entry point. Script-to-native calls use explicit registered binding IDs and signatures through `NativeHost::call`; this is not a general C++-to-script invocation API. A host must keep each `NativeHost` context alive only for the synchronous invocation that receives it.
+
+The current roots and their lifetime boundaries are:
+
+| Root owner | What it retains | Release or collection boundary |
+| --- | --- | --- |
+| Synchronous VM/native invocation | Owned strings, struct values, and promoted `strong_object` references | Invocation completion or fault on the `ObjectRuntime` owner thread |
+| Paused Debug update | VM continuation and its object root domain; native code remains held by the captured patch snapshot | Continue, fault, discard, or stop before releasing the world |
+| Serialized actor script fields | Scene entity identities for `object` and `strong_object`; managed strong roots are rebuilt from the loaded scene | Field clear/removal at a world safe point; serialized strong targets remain in the scene across runtime teardown |
+| C++ managed actor fields | `StrongObjectRef` graph edges, including cycles | `CollectManagedActors()` after worker jobs and external reference changes quiesce |
+| Detached script tasks | Verified code and scalar arguments/results only | Completion, cancellation and join; object references and engine bindings are rejected |
+
+Globals, queued/pending events, object-bearing detached tasks, and general suspended script tasks do not exist yet, so they do not currently own managed roots. Any future version must add those roots to shutdown, collection and structural-reload quiescence before allowing strong values to escape an invocation.
+
 The scene, registry and backend must outlive the play world. Stop script events and release their object runtime before destroying the scene. In Debug, stop the play world and release the scripting session before shutting down engine jobs. The sample creates a separate play scene using the engine archive to demonstrate authored scene isolation.
 
 `ObjectRuntime::CreateManagedActor()` returns a C++ `StrongObjectRef` backed by Wicked Engine's `wi::allocator` shared pointer; `Weaken()`, `Retain()` and `Lock()` provide weak conversion, checked retention and owner-thread promotion. Actor components remain in the scene ECS. Releasing the final strong reference does not mutate the scene on the releasing thread: `CollectManagedActors()` reclaims unreferenced actors on the owner thread, and `Update()` currently calls it before lifecycle callbacks. Callers must ensure worker jobs and external reference acquisition or release are quiescent at that safe point. Explicit destruction and runtime teardown invalidate outstanding tokens. Scene-attached actors tracked with `TrackActor()` remain non-owning.
