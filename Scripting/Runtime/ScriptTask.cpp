@@ -372,7 +372,7 @@ namespace bitforge::scripting
 
 	ScriptTaskGroup::~ScriptTaskGroup()
 	{
-		CancelAndWait();
+		CancelAndWaitUnchecked();
 	}
 
 	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
@@ -380,6 +380,11 @@ namespace bitforge::scripting
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
 		std::shared_ptr<const StringTaskRoots> string_roots)
 	{
+		if (!OnOwnerThread())
+		{
+			error = "script task group may only be used on its owner thread";
+			return false;
+		}
 		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error,
 			std::move(strong_roots), std::move(string_roots));
 		if (!task)
@@ -390,44 +395,58 @@ namespace bitforge::scripting
 
 	void ScriptTaskGroup::Cancel() noexcept
 	{
+		if (!OnOwnerThread())
+			return;
 		for (auto& task : tasks)
 			task.Cancel();
 	}
 
 	void ScriptTaskGroup::CancelAndWait() noexcept
 	{
-		Cancel();
-		Wait();
+		if (!OnOwnerThread())
+			return;
+		CancelAndWaitUnchecked();
+	}
+
+	void ScriptTaskGroup::CancelAndWaitUnchecked() noexcept
+	{
+		for (auto& task : tasks)
+			task.Cancel();
+		for (const auto& task : tasks)
+			task.Wait();
 		for (auto& task : tasks)
 			task.ReleaseStrongRoots();
 	}
 
 	bool ScriptTaskGroup::Running(std::size_t index) const noexcept
 	{
-		return index < tasks.size() && tasks[index].Running();
+		return OnOwnerThread() && index < tasks.size() && tasks[index].Running();
 	}
 
 	bool ScriptTaskGroup::Ready() const noexcept
 	{
-		return std::ranges::all_of(tasks, [](const ScriptTask& task) { return task.Ready(); });
+		return OnOwnerThread() &&
+			std::ranges::all_of(tasks, [](const ScriptTask& task) { return task.Ready(); });
 	}
 
 	void ScriptTaskGroup::Wait() const
 	{
+		if (!OnOwnerThread())
+			return;
 		for (const auto& task : tasks)
 			task.Wait();
 	}
 
 	std::optional<RunResult> ScriptTaskGroup::Result(std::size_t index) const noexcept
 	{
-		if (index >= tasks.size())
+		if (!OnOwnerThread() || index >= tasks.size())
 			return std::nullopt;
 		return tasks[index].Result();
 	}
 
 	bool ScriptTaskGroup::ReadStringResult(std::size_t index, std::string& value) const noexcept
 	{
-		return index < tasks.size() && tasks[index].ReadStringResult(value);
+		return OnOwnerThread() && index < tasks.size() && tasks[index].ReadStringResult(value);
 	}
 
 	ScriptWorldTaskScope::ScriptWorldTaskScope(ScriptWorld& owner)

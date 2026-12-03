@@ -5,6 +5,7 @@
 #include "wiJobSystem.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -87,6 +88,46 @@ namespace
 			const auto expected = value ? value * (value - 1) / 2 : 0;
 			Require(result && result->fault == Fault::None && result->value == expected,
 				"parallel task stress keeps invocation results isolated");
+		}
+
+		ScriptTaskGroup guarded_group;
+		Limits long_limits;
+		long_limits.instructions = std::numeric_limits<std::size_t>::max();
+		for (int index = 0; index < 2; ++index)
+			Require(guarded_group.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+		std::atomic_bool begin_group_queries = false;
+		std::atomic_bool group_queries_passed = true;
+		std::thread group_worker([&] {
+			while (!begin_group_queries.load(std::memory_order_acquire))
+				std::this_thread::yield();
+			for (int iteration = 0; iteration < 10000; ++iteration)
+			{
+				std::string worker_error;
+				std::string worker_string;
+				const bool accepted = guarded_group.Size() != 0 || guarded_group.Ready() ||
+					guarded_group.Running(0) || guarded_group.Result(0).has_value() ||
+					guarded_group.ReadStringResult(0, worker_string);
+				const bool spawned = guarded_group.Spawn(program, {200, 201}, {1}, {}, worker_error);
+				if (accepted || spawned || worker_error != "script task group may only be used on its owner thread")
+					group_queries_passed.store(false, std::memory_order_release);
+				guarded_group.Cancel();
+				guarded_group.CancelAndWait();
+				guarded_group.Wait();
+			}
+		});
+		begin_group_queries.store(true, std::memory_order_release);
+		for (int index = 0; index < 16; ++index)
+			Require(guarded_group.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+		group_worker.join();
+		Require(group_queries_passed.load(std::memory_order_acquire) && guarded_group.Size() == 18,
+			"off-thread task-group calls fail closed while the owner appends children");
+		guarded_group.CancelAndWait();
+		Require(guarded_group.Ready(), "task-group cancellation joins all children");
+		for (std::size_t index = 0; index < guarded_group.Size(); ++index)
+		{
+			const auto result = guarded_group.Result(index);
+			Require(result && result->fault == Fault::Cancelled,
+				"owner-thread cancellation reaches every task-group child");
 		}
 
 		auto loop = ScriptParallelLoop::Start(program, {200, 201}, 64, {}, error);

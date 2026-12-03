@@ -69,6 +69,8 @@ namespace bitforge::scripting
 	class ScriptTaskGroup
 	{
 	public:
+		// Create, use, and observe the group on one owner thread. Destruction may
+		// happen elsewhere and still cancels and joins its children.
 		ScriptTaskGroup() = default;
 		~ScriptTaskGroup();
 		ScriptTaskGroup(const ScriptTaskGroup&) = delete;
@@ -83,11 +85,14 @@ namespace bitforge::scripting
 		bool Running(std::size_t index) const noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;
-		std::size_t Size() const noexcept { return tasks.size(); }
+		std::size_t Size() const noexcept { return OnOwnerThread() ? tasks.size() : 0; }
 		std::optional<RunResult> Result(std::size_t index) const noexcept;
 		bool ReadStringResult(std::size_t index, std::string& value) const noexcept;
 
 	private:
+		bool OnOwnerThread() const noexcept { return owner_thread == std::this_thread::get_id(); }
+		void CancelAndWaitUnchecked() noexcept;
+		std::thread::id owner_thread = std::this_thread::get_id();
 		std::vector<ScriptTask> tasks;
 	};
 
