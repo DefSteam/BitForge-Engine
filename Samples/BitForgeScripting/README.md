@@ -176,6 +176,15 @@ Use `debug` to check compilation failure during play, `hybrid` to check live rep
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5301 42 42
 ```
 
+The CLI accepts struct arguments and expected struct results with explicit nominal and stable field IDs. Every field is required; strings are quoted and nested structs repeat the same format. These check direct and nested value inputs and returns:
+
+```sh
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5221 42 'struct:5290{2=42,10="Café",27=18446744073709551615}'
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5501 17 'struct:5292{1=struct:5290{2=17,10="slot",27=18446744073709551615}}'
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5201 'struct:5290{2=42,10="Café",27=18446744073709551615}' 42
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 5200 5570 'struct:5292{1=struct:5290{2=0,10="",27=18446744073709551615}}' 'struct:5292{1=struct:5290{2=0,10="",27=18446744073709551615}}'
+```
+
 In the editor, open the project and choose **Make Item** and **Read Item.Count** from the node palette. Connect the typed value between them and return the count. The Linux smoke driver’s `struct-values` mode authors this graph, saves it, and waits for native patch activation before testing the saved source.
 
 `Actor/StructFields.bf` stores the same `Item` type on an actor. Open the class from `NativeDemo.bfproj`, assign its event to **Start**, and play. The event sets the item’s count to 42, label to Café and state to Running if the count is zero. The native demo verifies a scene archive round trip with an embedded NUL in the label and rejects a saved enum case outside the declared set.

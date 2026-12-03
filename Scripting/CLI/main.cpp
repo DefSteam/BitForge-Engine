@@ -14,15 +14,19 @@
 #include "wiScene.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <random>
+#include <sstream>
 #include <string_view>
 
 using namespace bitforge::scripting;
@@ -375,11 +379,11 @@ namespace
 			return Report(path, {0, "test target is not a compiled function graph"});
 
 		const auto& signature = function->second.signature;
-		if (IsStructType(signature.result) || signature.result == ValueType::StrongObject ||
+		if (signature.result == ValueType::StrongObject ||
 			std::ranges::any_of(signature.parameters, [](ValueType type) {
-				return IsStructType(type) || type == ValueType::StrongObject;
+				return type == ValueType::StrongObject;
 			}))
-			return Report(path, {0, "test requires scalar, enum, string, or nullable object inputs and a supported result"});
+			return Report(path, {0, "test supports scalar, enum, string, nullable object, and struct inputs with a supported result"});
 		wi::scene::Scene scene;
 		wi::gameplay::ObjectRuntime objects(scene, registry);
 		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
@@ -392,7 +396,96 @@ namespace
 		StructStorage structs;
 		StringStorage strings;
 		const auto access = strings.Access();
-		const auto parse = [&](ValueType type, std::string_view text, Scalar& value) {
+		const auto parse = [&](auto&& self, ValueType type, std::string_view text, Scalar& value,
+			bool quoted_string = false) -> bool {
+			const auto trim = [](std::string_view input) {
+				while (!input.empty() && std::isspace(static_cast<unsigned char>(input.front()))) input.remove_prefix(1);
+				while (!input.empty() && std::isspace(static_cast<unsigned char>(input.back()))) input.remove_suffix(1);
+				return input;
+			};
+			if (type != ValueType::String || quoted_string)
+				text = trim(text);
+			if (IsStructType(type))
+			{
+				if (!text.starts_with("struct:"))
+					return false;
+				const auto brace = text.find('{');
+				Id type_id = 0;
+				if (brace == std::string_view::npos || text.back() != '}' ||
+					!ParseId(text.substr(7, brace - 7), type_id) || std::to_string(type_id) != text.substr(7, brace - 7) ||
+					type_id != StructTypeId(type))
+					return false;
+				const auto layout = FindStructLayout(function->second.struct_layouts, type);
+				if (layout.empty() || layout.size() > MaxStructFields)
+					return false;
+				std::map<Id, std::string_view> supplied;
+				auto body = text.substr(brace + 1, text.size() - brace - 2);
+				std::size_t cursor = 0;
+				while (cursor < body.size())
+				{
+					while (cursor < body.size() && std::isspace(static_cast<unsigned char>(body[cursor]))) ++cursor;
+					const auto id_start = cursor;
+					while (cursor < body.size() && body[cursor] != '=') ++cursor;
+					if (cursor == body.size()) return false;
+					const auto id_text = trim(body.substr(id_start, cursor - id_start));
+					Id field_id = 0;
+					if (!ParseId(id_text, field_id) || std::to_string(field_id) != id_text || ++cursor == body.size())
+						return false;
+					while (cursor < body.size() && std::isspace(static_cast<unsigned char>(body[cursor]))) ++cursor;
+					const auto value_start = cursor;
+					std::size_t depth = 0;
+					bool quoted = false;
+					bool escaped = false;
+					for (; cursor < body.size(); ++cursor)
+					{
+						const char character = body[cursor];
+						if (quoted)
+						{
+							if (escaped) escaped = false;
+							else if (character == '\\') escaped = true;
+							else if (character == '"') quoted = false;
+							continue;
+						}
+						if (character == '"') quoted = true;
+						else if (character == '{') ++depth;
+						else if (character == '}')
+						{
+							if (depth == 0) return false;
+			--depth;
+						}
+						else if (character == ',' && depth == 0) break;
+					}
+					if (quoted || depth != 0) return false;
+					const auto literal = trim(body.substr(value_start, cursor - value_start));
+					if (literal.empty() || !supplied.emplace(field_id, literal).second) return false;
+					if (cursor < body.size())
+					{
+						++cursor;
+						if (cursor == body.size()) return false;
+					}
+				}
+				if (supplied.size() != layout.size()) return false;
+				std::array<StructField, MaxStructFields> fields{};
+				for (std::size_t index = 0; index < layout.size(); ++index)
+				{
+					const auto& declaration = layout[index];
+					const auto literal = supplied.find(declaration.id);
+					if (literal == supplied.end() || !self(self, declaration.type, literal->second, fields[index].value,
+						declaration.type == ValueType::String))
+						return false;
+					fields[index].id = declaration.id;
+					fields[index].type = declaration.type;
+				}
+				return structs.Access().Create(type, {fields.data(), layout.size()}, value);
+			}
+			if (type == ValueType::String && quoted_string)
+			{
+				std::istringstream input{std::string(text)};
+				std::string decoded;
+				input >> std::quoted(decoded);
+				input >> std::ws;
+				return input.eof() && access.Intern(decoded, value);
+			}
 			if (type == ValueType::Object)
 			{
 				if (text == "null")
@@ -409,6 +502,11 @@ namespace
 					return true;
 				}
 				return false;
+			}
+			if (type == ValueType::StrongObject && text == "null")
+			{
+				value = 0;
+				return true;
 			}
 			if (type == ValueType::String)
 				return access.Intern(text, value);
@@ -448,7 +546,7 @@ namespace
 				std::string("32-bit integer") : std::string(TypeName(type));
 		};
 		for (std::size_t i = 0; i < arguments.size(); ++i)
-			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
+			if (!parse(parse, signature.parameters[i], argument_text[i], arguments[i]))
 				return Report(path, {0, "invalid " + type_label(signature.parameters[i]) +
 					" argument at slot " + std::to_string(i)});
 		Scalar expected = 0;
@@ -460,9 +558,33 @@ namespace
 			else if (expected_text != "null")
 				return Report(path, {0, "expected object result must be 'valid' or 'null'"});
 		}
-		else if (signature.result != ValueType::String && !parse(signature.result, expected_text, expected))
+		else if (signature.result != ValueType::String && !parse(parse, signature.result, expected_text, expected))
 			return Report(path, {0, "invalid expected " + type_label(signature.result) + " result"});
+		const auto equal = [&](auto&& self, ValueType type, Scalar left, Scalar right) -> bool {
+			if (IsStructType(type))
+			{
+				std::span<const StructField> left_fields;
+				std::span<const StructField> right_fields;
+				if (!structs.Access().Read(type, left, left_fields) || !structs.Access().Read(type, right, right_fields) ||
+					left_fields.size() != right_fields.size())
+					return false;
+				for (std::size_t index = 0; index < left_fields.size(); ++index)
+					if (left_fields[index].id != right_fields[index].id || left_fields[index].type != right_fields[index].type ||
+						!self(self, left_fields[index].type, left_fields[index].value, right_fields[index].value))
+						return false;
+				return true;
+			}
+			if (type == ValueType::String)
+			{
+				std::string_view left_text;
+				std::string_view right_text;
+				return access.Read(left, left_text) && access.Read(right, right_text) && left_text == right_text;
+			}
+			return left == right;
+		};
 		const auto format = [&](Scalar value) {
+			if (IsStructType(signature.result))
+				return std::string(TypeName(signature.result));
 			if (signature.result == ValueType::Object)
 				return DecodeU64(value) == 0 ? std::string("null") : std::string("valid");
 			if (signature.result == ValueType::F32)
@@ -518,6 +640,13 @@ namespace
 			if (actual_valid != expected_object_valid)
 				return Report(path, {0, "expected " + std::string(expected_object_valid ? "valid" : "null") +
 					" object result, received " + format(result.value)});
+			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';
+			return 0;
+		}
+		if (IsStructType(signature.result))
+		{
+			if (!equal(equal, signature.result, result.value, expected))
+				return Report(path, {0, "returned struct does not match the expected literal"});
 			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';
 			return 0;
 		}
@@ -617,7 +746,7 @@ namespace
 			"       bitforge validate <asset.bf> [layout.bflayout]\n"
 			"       bitforge validate <project.bfproj>\n"
 			"       bitforge compile <asset.bf|project.bfproj> <output-directory>\n"
-			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-scalar> [argument-scalar ...]\n"
+			"       bitforge test <project.bfproj> <asset-id> <graph-id> <expected-value> [argument-value ...]\n"
 			"       bitforge canonicalize <asset.bf|layout.bflayout|project.bfproj>\n"
 			"       bitforge ir <asset.bf|project.bfproj>\n"
 			"       bitforge emit-cpp <asset.bf|project.bfproj> <output.cpp>\n"

@@ -37,6 +37,42 @@ execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 553
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5534 returned 17")
     message(FATAL_ERROR "nested struct defaults and replacement failed: ${output}${error}")
 endif()
+set(item_literal [=[struct:5290{2=42,10="Café",27=18446744073709551615}]=])
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5221 42 "${item_literal}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5221 returned 42")
+    message(FATAL_ERROR "typed struct CLI argument failed: ${output}${error}")
+endif()
+set(slot_literal [=[struct:5292{1=struct:5290{2=17,10="slot",27=18446744073709551615}}]=])
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5501 17 "${slot_literal}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5501 returned 17")
+    message(FATAL_ERROR "nested struct CLI argument failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5201
+    "struct:5290{2=42,10=\"Café\",27=18446744073709551615}" 42
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5201 returned struct:5290")
+    message(FATAL_ERROR "struct return assertion failed: ${output}${error}")
+endif()
+set(default_slot_literal [=[struct:5292{1=struct:5290{2=0,10="",27=18446744073709551615}}]=])
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5570
+    "${default_slot_literal}" "${default_slot_literal}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 5200/5570 returned struct:5292")
+    message(FATAL_ERROR "nested struct return assertion failed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5201
+    "struct:5290{2=43,10=\"Café\",27=18446744073709551615}" 42
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "returned struct does not match the expected literal")
+    message(FATAL_ERROR "struct result mismatch was not rejected: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 5200 5221 42 "struct:5290{2=42}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid struct:5290 argument at slot 0")
+    message(FATAL_ERROR "incomplete struct CLI argument was accepted: ${output}${error}")
+endif()
 execute_process(COMMAND "${CLI}" validate "${project}"
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "1 graph\\(s\\) semantically validated")
