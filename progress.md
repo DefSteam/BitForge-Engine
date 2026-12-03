@@ -4,7 +4,7 @@
 
 - `master` tracks the BitForge fork at `git@github.com:DefSteam/BitForge-Engine.git`. The Wicked Engine `upstream` remote is retained. Push checkpoints to `origin/master`.
 - `25e3549` is the unmodified baseline. `873d960` established the foundation. `4d6203f` finished the Linux build options and recorded early validation. `61f69a2` and `50c4da2` recorded the prior audit.
-- The latest feature checkpoint is `32a2779` (`Add stable-ID project content renaming`), preceded by `5b460d5` (`Add safe project content folder creation`); this branch remains `master` on the verified BitForge `origin` with Wicked Engine retained as `upstream`.
+- Recent Phase 3 checkpoints include `687207f` (transactional project asset deletion), `13b10b5` (stable-ID project asset duplication), `32a2779` (stable-ID content renaming), and `5b460d5` (safe folder creation). This branch remains `master` on the verified BitForge `origin` with Wicked Engine retained as `upstream`.
 - Preserve the supplied untracked `instructions.md`, `BitForgeScripting-Design.md`, root `VeyraUI/`, and ignored build artifacts; these inputs remain outside commits. Upstream MIT and third-party notices, sample scripts and models were checked against the baseline.
 
 ## Milestones
