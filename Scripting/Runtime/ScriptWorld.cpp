@@ -19,6 +19,8 @@ namespace bitforge::scripting
 		const auto component_type = StoredScriptType(type);
 		if (!component_type || !ValidScalar(type, value))
 			return false;
+		if (type == ValueType::Object)
+			return component->InitializeObject(member, wi::ecs::INVALID_ENTITY);
 		const auto payload = ToStoredScriptValue(type, value);
 		return component->InitializeVariable(member, *component_type, payload);
 	}
@@ -73,7 +75,7 @@ namespace bitforge::scripting
 				return StoredStructMatches(stored, StructType(type), schema, invalid_field);
 			auto budget = MaxExpandedStructFields;
 			Component::StructField root;
-			return StoreStructDefault({member, StructType(type), 0}, schema, root, budget, 0) &&
+			return StoreStructDefault({member, StructType(type), 0}, schema, {}, root, budget, 0) &&
 				component->InitializeStruct(member, type, std::move(root.fields));
 		}
 		catch (...)
@@ -218,7 +220,8 @@ namespace bitforge::scripting
 		}
 		StringStorage strings;
 		StructStorage structs;
-		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access()};
+		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access(),
+			MakeObjectAccess(*objects)};
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;

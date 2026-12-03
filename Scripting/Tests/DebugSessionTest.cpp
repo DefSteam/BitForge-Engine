@@ -314,7 +314,8 @@ namespace
 		source.graphs.emplace(middle.graph, std::move(intermediate));
 		const Source* input[]{&source};
 		DebugSession session(toolchain, bindings);
-		Require(session.ManualCompile(input), "compile hybrid breakpoint fixture");
+		if (!session.ManualCompile(input))
+			throw std::runtime_error("compile hybrid breakpoint fixture: " + session.Diagnostic().message);
 		WaitForPatch(session);
 		Require(session.Target(boost) == TargetKind::Native && session.Target(root) == TargetKind::Native &&
 			session.Target(leaf) == TargetKind::Native, "all actor updates start native");
@@ -1891,6 +1892,57 @@ namespace
 		Require(replaced_call.fault == Fault::None && DecodeF32(replaced_call.value) == 3.75f,
 			"f32 callers observe the edited native target");
 	}
+
+	void CheckObjectValues(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto source = Read(samples / "Actor" / "ObjectReferences.bf");
+		const Source* input[]{&source};
+		DebugSession session(toolchain, bindings, DebugMode::Hybrid);
+		if (!session.ManualCompile(input))
+			throw std::runtime_error("compile hybrid object fixture: " + session.Diagnostic().message);
+
+		wi::scene::Scene scene;
+		ObjectRuntime runtime(scene, registry);
+		const auto actor = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Object value owner");
+		const auto target = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Object value target");
+		const auto entity = runtime.Resolve(actor);
+		Require(actor && target && entity != wi::ecs::INVALID_ENTITY, "create object value actors");
+		auto& attachment = scene.actor_scripts.Create(entity);
+		attachment.asset = source.id;
+		Require(attachment.InitializeObject(391, wi::ecs::INVALID_ENTITY), "initialize object field");
+		ActorBinding binding{runtime, actor, registry, &attachment, source.id};
+		binding.objects = MakeObjectAccess(runtime);
+		const auto target_entity = runtime.Resolve(target);
+		const auto target_value = EncodeU64(runtime.ObjectValue(target));
+		const std::array<Scalar, 1> argument{target_value};
+		const FunctionId read{source.id, 680}, write{source.id, 690};
+		const auto run = [&](DebugSession& debug)
+		{
+			const auto stored = debug.RunLifecycle(write, argument, binding.Host());
+			const auto loaded = debug.RunLifecycle(read, {}, binding.Host());
+			uint64_t value = wi::ecs::INVALID_ENTITY;
+			return stored.fault == Fault::None && loaded.fault == Fault::None && loaded.value == target_value &&
+				attachment.ReadObject(391, value) && value == target_entity;
+		};
+		Require(target_value != 0 && target_entity != wi::ecs::INVALID_ENTITY && session.Target(read) == TargetKind::Bytecode &&
+			run(session), "object values cross the interpreted debug call path");
+		WaitForPatch(session);
+		Require(session.Target(read) == TargetKind::Native && run(session),
+			"object values cross the v8 native patch host");
+
+		const std::array<Scalar, 1> null_argument{0};
+		const auto null_write = session.RunLifecycle(write, null_argument, binding.Host());
+		uint64_t stored = target_entity;
+		Require(null_write.fault == Fault::None && session.RunLifecycle(read, {}, binding.Host()).value == 0 &&
+			attachment.ReadObject(391, stored) && stored == wi::ecs::INVALID_ENTITY,
+			"debug patch preserves nullable object values");
+		Require(runtime.DestroyActor(target), "destroy object value target");
+		const auto stale_write = session.RunLifecycle(write, argument, binding.Host());
+		Require(stale_write.fault == Fault::InvalidArguments &&
+			attachment.ReadObject(391, stored) && stored == wi::ecs::INVALID_ENTITY,
+			"debug patch rejects a stale object token before changing the field");
+	}
 }
 
 int main(int argc, char** argv)
@@ -1937,6 +1989,7 @@ int main(int argc, char** argv)
 		CheckInFlight(samples, toolchain, bindings);
 		CheckModes(samples, toolchain);
 		CheckF32Hybrid(samples, toolchain);
+		CheckObjectValues(samples, toolchain, registry, bindings);
 	}
 	catch (const std::exception& error)
 	{

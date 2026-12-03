@@ -86,7 +86,7 @@ namespace bitforge::scripting
 					++prior;
 				if (prior == stored.end() || prior->id != field.id)
 				{
-					if (!StoreStructDefault(field, schema, next.emplace_back(), budget, depth))
+					if (!StoreStructDefault(field, schema, {}, next.emplace_back(), budget, depth))
 						return false;
 					continue;
 				}
@@ -112,7 +112,7 @@ namespace bitforge::scripting
 
 				Scalar converted;
 				if (!ConvertNumeric(source, field.type, FromStoredScriptValue(source, prior->value), converted,
-					NumericConversion::Exact) || !StoreStructField({field.id, field.type, converted}, {}, next.emplace_back()))
+					NumericConversion::Exact) || !StoreStructField({field.id, field.type, converted}, {}, {}, next.emplace_back()))
 					return false;
 			}
 			return true;
@@ -140,10 +140,13 @@ namespace bitforge::scripting
 			for (const auto& field : stored)
 			{
 				const auto type = *ScriptType(field.type, field.enum_type, field.struct_type);
-				auto& value = output.emplace_back(DebugStructField{field.id, type,
-					IsEnumType(type) ? EncodeU64(field.value) : FromStoredScriptValue(type, field.value)});
+				const Scalar payload = IsEnumType(type) || type == ValueType::Object ?
+					EncodeU64(field.value) : FromStoredScriptValue(type, field.value);
+				auto& value = output.emplace_back(DebugStructField{field.id, type, payload});
 				if (type == ValueType::String)
 					value.text = field.text;
+				else if (type == ValueType::Object)
+					value.text = field.value == wi::ecs::INVALID_ENTITY ? "null" : "entity:" + std::to_string(field.value);
 				if (IsStructType(type))
 					ReadDebugStruct(field.fields, value.fields);
 			}
@@ -420,7 +423,7 @@ namespace bitforge::scripting
 					return finish(fault(Fault::InvalidArguments));
 				for (std::size_t i = 0; i < count; ++i)
 					if (!IsEnumType(parameters[i]) && !IsStructType(parameters[i]) &&
-						!ValidValue(parameters[i], args[i], invocation.native.strings))
+						!ValidValue(parameters[i], args[i], invocation.native.strings, invocation.native.objects))
 						return finish(fault(Fault::InvalidArguments));
 
 				ProfileClock::time_point started;
@@ -438,7 +441,7 @@ namespace bitforge::scripting
 					{
 						const auto entry = target.module->Find(id);
 						const PatchHost host{&invocation, Call, Native, invocation.Operations(true),
-							invocation.native.strings, invocation.native.structs};
+							invocation.native.strings, invocation.native.structs, invocation.native.objects};
 						result = entry ? entry(host, args, count) : fault(Fault::InvalidEntry);
 					}
 					else
@@ -1189,6 +1192,7 @@ namespace bitforge::scripting
 			return result;
 		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
+		binding.objects = MakeObjectAccess(*world.objects);
 		const auto host = binding.Host();
 		const BindingId id{ScriptVariableBindingTypeId(script->asset), ScriptVariableReadBindingMemberId(field->member, field->type)};
 		Scalar value = 0;
@@ -1196,7 +1200,15 @@ namespace bitforge::scripting
 			return std::nullopt;
 		if (IsEnumType(field->type) && !std::ranges::binary_search(field->cases, DecodeU64(value)))
 			return std::nullopt;
-		return DebugValue{field->type, value};
+		DebugValue result{field->type, value};
+		if (field->type == ValueType::Object)
+		{
+			const auto target = world.objects->ResolveObjectEntity(DecodeU64(value));
+			if (value != 0 && target == wi::ecs::INVALID_ENTITY)
+				return std::nullopt;
+			result.text = target == wi::ecs::INVALID_ENTITY ? "null" : "entity:" + std::to_string(target);
+		}
+		return result;
 	}
 
 	std::optional<std::string_view> DebugSession::ReadPausedString(Scalar value) const noexcept
@@ -1328,7 +1340,7 @@ namespace bitforge::scripting
 				probe.step_node = false;
 			}
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
-				s.paused_strings.Access(), s.paused_structs.Access()};
+				s.paused_strings.Access(), s.paused_structs.Access(), MakeObjectAccess(*world.objects)};
 			const auto capture = s.profile;
 			Invocation observer;
 			observer.profile = capture.get();

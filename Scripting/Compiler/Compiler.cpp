@@ -103,6 +103,8 @@ namespace bitforge::scripting
 
 	std::optional<ValueType> ParsePinType(std::string_view name)
 	{
+		if (name == "object")
+			return ValueType::Object;
 		if (name.starts_with("enum:"))
 		{
 			Id id = 0;
@@ -169,6 +171,8 @@ namespace bitforge::scripting
 
 	bool ValidPinLiteral(ValueType type, std::string_view text)
 	{
+		if (type == ValueType::Object)
+			return text == "null";
 		if (IsEnumType(type))
 		{
 			Id id;
@@ -211,6 +215,7 @@ namespace bitforge::scripting
 		case ValueType::F32: return "f32";
 		case ValueType::F64: return "f64";
 		case ValueType::String: return "string";
+		case ValueType::Object: return "object";
 		}
 		return "?";
 	}
@@ -310,6 +315,11 @@ namespace bitforge::scripting
 				if (!ValidPinLiteral(type, text))
 					return {};
 				value.text = text;
+			}
+			else if (type == ValueType::Object)
+			{
+				if (text != "null")
+					return {};
 			}
 			else if (!ParseScalarLiteral(type, text, value.number))
 				return {};

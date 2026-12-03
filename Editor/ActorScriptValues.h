@@ -43,6 +43,10 @@ namespace bitforge::editor
 		case wi::gameplay::ActorScriptComponent::VariableType::Enum:
 			text << "enum:" << variable.enum_type << " = " << variable.value;
 			break;
+		case wi::gameplay::ActorScriptComponent::VariableType::Object:
+			text << "object = " << (variable.value == wi::ecs::INVALID_ENTITY ? "null" :
+				"entity:" + std::to_string(variable.value));
+			break;
 		default:
 			text << "unknown type";
 			break;

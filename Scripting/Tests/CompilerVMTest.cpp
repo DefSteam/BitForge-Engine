@@ -1710,15 +1710,19 @@ namespace
 		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
 		auto signatures = ExportActorBindings(registry, actor_types);
 		auto boost = Load(samples / "Actor" / "Boost.bf");
-		const Source* inputs[]{&boost};
+		auto object_asset = Load(samples / "Actor" / "ObjectReferences.bf");
+		const Source* inputs[]{&boost, &object_asset};
 		Require(ExtendScriptVariableBindings(inputs, signatures), "export stable script member accessors");
 		ProgramIR ir;
 		CompileError error;
 		Require(!Compile(inputs, {}, ir, error) && error.location.node == 304, "reject missing native registration");
 		Require(Compile(inputs, signatures, ir, error), "compile registered native binding");
-		const auto defaults = ir.class_variables.find(boost.id);
-		Require(defaults != ir.class_variables.end() && defaults->second.size() == 1 &&
-			defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)},
+		const auto boost_defaults = ir.class_variables.find(boost.id);
+		const auto object_defaults = ir.class_variables.find(object_asset.id);
+		Require(boost_defaults != ir.class_variables.end() && boost_defaults->second.size() == 1 &&
+			boost_defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)} &&
+			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 1 &&
+			object_defaults->second.front() == ScriptVariableDefinition{391, ValueType::Object, 0},
 			"compiler retains validated class defaults for native and VM lifecycle setup");
 		std::ostringstream default_ir;
 		WriteIR(default_ir, ir);
@@ -1735,8 +1739,9 @@ namespace
 		wi::gameplay::ActorScriptComponent instance;
 		instance.asset = boost.id;
 		Require(instance.InitializeVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32,
-			static_cast<uint32_t>(EncodeF32(1.5f))), "initialize stable script variable");
+			static_cast<uint32_t>(EncodeF32(1.5f))), "initialize stable script variables");
 		ActorBinding context{runtime, original, registry, &instance, boost.id};
+		context.objects = MakeObjectAccess(runtime);
 		const auto executed = Execute(*verified, {300, 301}, {}, context.Host());
 		float speed;
 		Require(executed.fault == Fault::None && runtime.ReadFloat(original, ACTOR_MOVE_SPEED_PROPERTY, speed) &&
@@ -1776,6 +1781,41 @@ namespace
 			instance.ReadVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32, stored_member) &&
 			std::bit_cast<float>(static_cast<uint32_t>(stored_member)) == 3.25f,
 			"script member write updates serialized instance storage in both backends");
+		wi::gameplay::ActorScriptComponent object_instance;
+		object_instance.asset = object_asset.id;
+		Require(object_instance.InitializeObject(391, wi::ecs::INVALID_ENTITY), "initialize nullable object field");
+		ActorBinding object_context{runtime, original, registry, &object_instance, object_asset.id};
+		object_context.objects = MakeObjectAccess(runtime);
+		const auto target = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Script object target");
+		const auto target_entity = runtime.Resolve(target);
+		const auto target_value = EncodeU64(runtime.ObjectValue(target));
+		const std::array<Scalar, 1> target_argument{target_value};
+		const auto object_write = Execute(*verified, {390, 690}, target_argument, object_context.Host());
+		const auto object_write_native = generated::graph_390_690(object_context.Host(), target_value);
+		uint64_t stored_target = 0;
+		Require(target && target_entity != wi::ecs::INVALID_ENTITY && target_value != 0 &&
+			object_write.fault == Fault::None && object_write_native.fault == Fault::None &&
+			object_instance.ReadObject(391, stored_target) && stored_target == target_entity,
+			"typed object writes resolve runtime tokens into persistent actor identities in both backends");
+		const auto object_read = Execute(*verified, {390, 680}, {}, object_context.Host());
+		const auto object_read_native = generated::graph_390_680(object_context.Host());
+		Require(object_read.fault == Fault::None && object_read_native.fault == object_read.fault &&
+			object_read.value == target_value && object_read_native.value == target_value &&
+			runtime.ResolveObjectEntity(DecodeU64(object_read.value)) == target_entity,
+			"typed object reads return an opaque, runtime-validated value in both backends");
+		const std::array<Scalar, 1> null_argument{0};
+		Require(Execute(*verified, {390, 690}, null_argument, object_context.Host()).fault == Fault::None &&
+			generated::graph_390_690(object_context.Host(), 0).fault == Fault::None &&
+			object_instance.ReadObject(391, stored_target) && stored_target == wi::ecs::INVALID_ENTITY,
+			"nullable object values round-trip as null in both backends");
+		Require(object_instance.WriteObject(391, target_entity), "restore object field for remaining binding checks");
+		Require(runtime.DestroyActor(target), "destroy script object target");
+		const auto stale_object_write = Execute(*verified, {390, 690}, target_argument, object_context.Host());
+		const auto stale_object_write_native = generated::graph_390_690(object_context.Host(), target_value);
+		Require(stale_object_write.fault == Fault::InvalidArguments &&
+			stale_object_write_native.fault == stale_object_write.fault &&
+			object_instance.ReadObject(391, stored_target) && stored_target == target_entity,
+			"stale object tokens are rejected at the VM and native entry boundary without changing stored state");
 		auto invalid_member = boost;
 		invalid_member.members.at(350).default_value = "nan";
 		const Source* invalid_member_inputs[]{&invalid_member};

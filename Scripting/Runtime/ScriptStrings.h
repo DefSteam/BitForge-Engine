@@ -9,6 +9,41 @@ namespace bitforge::scripting
 {
 	inline constexpr std::size_t MaxScriptStringBytes = 4 * 1024 * 1024;
 
+	// Object payloads are opaque, runtime-scoped values. They are translated
+	// to persistent engine identities only by a host that owns the object world.
+	struct ObjectAccess
+	{
+		void* context = nullptr;
+		bool (*validate)(void*, Scalar) noexcept = nullptr;
+		bool (*from_entity)(void*, std::uint64_t, Scalar&) noexcept = nullptr;
+		bool (*to_entity)(void*, Scalar, std::uint64_t&) noexcept = nullptr;
+
+		bool Valid(Scalar value) const noexcept
+		{
+			return value == 0 || (validate && validate(context, value));
+		}
+
+		bool FromEntity(std::uint64_t entity, Scalar& value) const noexcept
+		{
+			if (entity == 0)
+			{
+				value = 0;
+				return true;
+			}
+			return from_entity && from_entity(context, entity, value);
+		}
+
+		bool ToEntity(Scalar value, std::uint64_t& entity) const noexcept
+		{
+			if (value == 0)
+			{
+				entity = 0;
+				return true;
+			}
+			return to_entity && to_entity(context, value, entity);
+		}
+	};
+
 	// Handles name immutable bytes in one host-owned domain. Zero is the
 	// universal empty string. Borrowed bytes expire when the domain is reset.
 	struct StringAccess
@@ -66,8 +101,10 @@ namespace bitforge::scripting
 		}
 	};
 
-	inline bool ValidValue(ValueType type, Scalar value, StringAccess strings) noexcept
+	inline bool ValidValue(ValueType type, Scalar value, StringAccess strings, ObjectAccess objects = {}) noexcept
 	{
+		if (type == ValueType::Object)
+			return objects.Valid(value);
 		if (type != ValueType::String)
 			return ValidScalar(type, value);
 		std::string_view ignored;

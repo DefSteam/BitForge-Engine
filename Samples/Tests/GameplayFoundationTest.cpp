@@ -108,6 +108,15 @@ int main()
 	ObjectRuntime other_runtime(other_scene, registry);
 	if (!Check(other_runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY, "handle resolved in another runtime"))
 		return 1;
+	const uint64_t actor_value = runtime.ObjectValue(actor);
+	const auto other_actor = other_runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Other runtime actor");
+	const uint64_t other_actor_value = other_runtime.ObjectValue(other_actor);
+	if (!Check(actor_value != 0 && runtime.ResolveObjectValue(actor_value) == actor &&
+		runtime.ResolveObjectEntity(actor_value) == runtime.Resolve(actor), "opaque object value did not resolve in its owner runtime") ||
+		!Check(other_actor_value != 0 && other_actor_value != actor_value &&
+			!other_runtime.IsObjectValueValid(actor_value) && !runtime.IsObjectValueValid(other_actor_value),
+			"opaque object value escaped its owning runtime"))
+		return 1;
 
 	runtime.Start();
 	const TypeId lifecycle_id = StableId("bitforge.tests.LifecycleActor");
@@ -126,14 +135,18 @@ int main()
 		return 1;
 	const ObjectHandle reused = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Reused Slot");
 	if (!Check(reused.IsValid() && reused.index == old_index && reused.generation != old_generation, "reused slot did not advance its generation") ||
-		!Check(runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY, "stale generation resolved after slot reuse"))
+		!Check(runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY && !runtime.IsObjectValueValid(actor_value),
+			"stale generation or object value resolved after slot reuse"))
 		return 1;
 
 	const ObjectHandle externally_removed = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Externally Removed");
+	const uint64_t externally_removed_value = runtime.ObjectValue(externally_removed);
 	const wi::ecs::Entity external_entity = runtime.Resolve(externally_removed);
 	scene.Entity_Remove(external_entity);
 	if (!Check(runtime.Resolve(externally_removed) == wi::ecs::INVALID_ENTITY, "external scene removal left a resolvable handle") ||
-		!Check(!runtime.DestroyActor(externally_removed), "destroy accepted an entity already removed by Scene"))
+		!Check(!runtime.DestroyActor(externally_removed), "destroy accepted an entity already removed by Scene") ||
+		!Check(externally_removed_value != 0 && !runtime.IsObjectValueValid(externally_removed_value),
+			"external scene removal left an opaque object value valid"))
 		return 1;
 
 	StrongObjectRef managed = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Managed Actor");

@@ -13,6 +13,20 @@ namespace wi::gameplay
 {
 	namespace
 	{
+		std::atomic<uint64_t> next_object_value{ 1 };
+
+		uint64_t AllocateObjectValue() noexcept
+		{
+			auto value = next_object_value.load(std::memory_order_relaxed);
+			while (value != 0 && value != std::numeric_limits<uint64_t>::max())
+			{
+				if (next_object_value.compare_exchange_weak(value, value + 1,
+					std::memory_order_relaxed, std::memory_order_relaxed))
+					return value;
+			}
+			return 0;
+		}
+
 		template<typename Variables>
 		auto ScriptVariablePosition(Variables& variables, uint64_t id)
 		{
@@ -703,6 +717,56 @@ namespace wi::gameplay
 		return handle;
 	}
 
+	uint64_t ObjectRuntime::ObjectValue(ObjectHandle handle)
+	{
+		if (!Matches(handle) || Resolve(handle) == wi::ecs::INVALID_ENTITY)
+			return 0;
+		if (const auto existing = object_values.find(handle); existing != object_values.end())
+			return existing->second;
+
+		const uint64_t value = AllocateObjectValue();
+		if (value == 0)
+			return 0;
+		const auto [value_it, value_inserted] = object_values.emplace(handle, value);
+		if (!value_inserted)
+			return value_it->second;
+		const auto [handle_it, handle_inserted] = object_handles.emplace(value, handle);
+		if (!handle_inserted)
+		{
+			object_values.erase(handle);
+			return 0;
+		}
+		return handle_it->first;
+	}
+
+	uint64_t ObjectRuntime::ObjectValueForEntity(wi::ecs::Entity entity)
+	{
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return 0;
+		return ObjectValue(TrackActor(entity));
+	}
+
+	ObjectHandle ObjectRuntime::ResolveObjectValue(uint64_t value) const
+	{
+		if (!IsOwnerThread() || value == 0)
+			return {};
+		const auto it = object_handles.find(value);
+		if (it == object_handles.end() || !Matches(it->second) || Resolve(it->second) == wi::ecs::INVALID_ENTITY)
+			return {};
+		return it->second;
+	}
+
+	wi::ecs::Entity ObjectRuntime::ResolveObjectEntity(uint64_t value) const
+	{
+		const auto handle = ResolveObjectValue(value);
+		return handle ? Resolve(handle) : wi::ecs::INVALID_ENTITY;
+	}
+
+	bool ObjectRuntime::IsObjectValueValid(uint64_t value) const
+	{
+		return ResolveObjectValue(value).IsValid();
+	}
+
 	StrongObjectRef ObjectRuntime::CreateManagedActor(TypeId type, const std::string& name)
 	{
 		const ObjectHandle handle = CreateActor(type, name);
@@ -794,6 +858,12 @@ namespace wi::gameplay
 	void ObjectRuntime::Invalidate(uint32_t index)
 	{
 		Slot& slot = slots[index];
+		const ObjectHandle invalidated{ index, slot.generation, runtime_id };
+		if (const auto value = object_values.find(invalidated); value != object_values.end())
+		{
+			object_handles.erase(value->second);
+			object_values.erase(value);
+		}
 		auto state = slot.managed_state.lock();
 		if (state.IsValid())
 			state->alive.store(false, std::memory_order_release);

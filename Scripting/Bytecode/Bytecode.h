@@ -20,7 +20,7 @@ namespace bitforge::scripting
 		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide,
 		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide,
 		Widen, TryConvert, Bitwise, BitNot, Predicate, BoolNot, Remainder, Negate, StringConstant, StringConcat, StringByteLength,
-		EnumConstant, MakeStruct, GetStructField, WithStructField
+		EnumConstant, MakeStruct, GetStructField, WithStructField, ObjectConstant
 	};
 
 	struct BytecodeOp
@@ -134,7 +134,8 @@ namespace bitforge::scripting
 	{
 	public:
 		BytecodeExecution(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-			std::span<const Scalar> arguments = {}, Limits limits = {}, StringAccess strings = {}, StructAccess structs = {});
+			std::span<const Scalar> arguments = {}, Limits limits = {}, StringAccess strings = {}, StructAccess structs = {},
+			ObjectAccess objects = {});
 		~BytecodeExecution();
 		BytecodeExecution(const BytecodeExecution&) = delete;
 		BytecodeExecution& operator=(const BytecodeExecution&) = delete;

@@ -48,6 +48,15 @@ namespace wi::gameplay
 		constexpr bool operator==(const ObjectHandle&) const = default;
 	};
 
+	struct ObjectHandleHash
+	{
+		std::size_t operator()(const ObjectHandle& handle) const noexcept
+		{
+			const auto mixed = handle.runtime ^ (static_cast<uint64_t>(handle.index) << 32) ^ handle.generation;
+			return static_cast<std::size_t>(mixed ^ (mixed >> 32));
+		}
+	};
+
 	class StrongObjectRef;
 	class WeakObjectRef;
 	class ObjectRuntime;
@@ -250,6 +259,13 @@ namespace wi::gameplay
 		// Register an actor already present in the scene, such as after loading
 		// its components from an archive. Tracking does not transfer ownership.
 		ObjectHandle TrackActor(wi::ecs::Entity entity);
+		// VM object payloads are opaque tokens scoped to this runtime. They are
+		// validated against the full generation-checked handle before resolving.
+		uint64_t ObjectValue(ObjectHandle handle);
+		uint64_t ObjectValueForEntity(wi::ecs::Entity entity);
+		ObjectHandle ResolveObjectValue(uint64_t value) const;
+		wi::ecs::Entity ResolveObjectEntity(uint64_t value) const;
+		bool IsObjectValueValid(uint64_t value) const;
 		bool DestroyActor(ObjectHandle handle);
 		wi::ecs::Entity Resolve(ObjectHandle handle) const;
 		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
@@ -284,6 +300,8 @@ namespace wi::gameplay
 		std::vector<Slot> slots;
 		std::vector<uint32_t> free_slots;
 		std::unordered_map<wi::ecs::Entity, uint32_t> tracked_entities;
+		std::unordered_map<ObjectHandle, uint64_t, ObjectHandleHash> object_values;
+		std::unordered_map<uint64_t, ObjectHandle> object_handles;
 		bool started = false;
 
 		bool Matches(ObjectHandle handle) const;

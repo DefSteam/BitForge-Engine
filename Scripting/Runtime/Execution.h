@@ -137,6 +137,7 @@ namespace bitforge::scripting
 		bool (*call)(void*, BindingId, std::span<const Scalar>, Scalar&) noexcept = nullptr;
 		StringAccess strings{};
 		StructAccess structs{};
+		ObjectAccess objects{};
 	};
 	// Class defaults are applied through the scene-owned component adapter. An
 	// existing value with a matching type is preserved by the adapter.
