@@ -8,14 +8,18 @@
 #include "StructStorage.h"
 #include "wiScene.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <random>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 
@@ -41,6 +45,120 @@ namespace
 		if (!ReadSource(input, source, error))
 			throw std::runtime_error(error.message);
 		return source;
+	}
+
+	RunResult RunRandomizedArithmeticNative(std::size_t index, NativeHost host, std::int32_t value)
+	{
+		switch (index)
+		{
+		case 0: return generated::graph_8100000_8100001(host, value);
+		case 1: return generated::graph_8100000_8100002(host, value);
+		case 2: return generated::graph_8100000_8100003(host, value);
+		case 3: return generated::graph_8100000_8100004(host, value);
+		case 4: return generated::graph_8100000_8100005(host, value);
+		case 5: return generated::graph_8100000_8100006(host, value);
+		case 6: return generated::graph_8100000_8100007(host, value);
+		case 7: return generated::graph_8100000_8100008(host, value);
+		case 8: return generated::graph_8100000_8100009(host, value);
+		case 9: return generated::graph_8100000_8100010(host, value);
+		case 10: return generated::graph_8100000_8100011(host, value);
+		case 11: return generated::graph_8100000_8100012(host, value);
+		case 12: return generated::graph_8100000_8100013(host, value);
+		case 13: return generated::graph_8100000_8100014(host, value);
+		case 14: return generated::graph_8100000_8100015(host, value);
+		case 15: return generated::graph_8100000_8100016(host, value);
+		case 16: return generated::graph_8100000_8100017(host, value);
+		case 17: return generated::graph_8100000_8100018(host, value);
+		case 18: return generated::graph_8100000_8100019(host, value);
+		case 19: return generated::graph_8100000_8100020(host, value);
+		case 20: return generated::graph_8100000_8100021(host, value);
+		case 21: return generated::graph_8100000_8100022(host, value);
+		case 22: return generated::graph_8100000_8100023(host, value);
+		case 23: return generated::graph_8100000_8100024(host, value);
+		default: return {Fault::InvalidEntry};
+		}
+	}
+
+	void CheckRandomizedGraphDifferential(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "Randomized" / "DifferentialArithmetic.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), error.message);
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), error.message);
+		std::mt19937 random(0xB17F0A6E);
+		std::uniform_int_distribution<std::int32_t> values(-256, 256);
+		std::map<Id, Id> incoming;
+		const auto checked_i32 = [](std::int64_t value) {
+			Require(value >= INT32_MIN && value <= INT32_MAX, "random differential reference overflowed");
+			return static_cast<std::int32_t>(value);
+		};
+		for (std::size_t graph_index = 0; graph_index < 24; ++graph_index)
+		{
+			const FunctionId id{source.id, 8100001 + graph_index};
+			const auto& graph = source.graphs.at(id.graph);
+			incoming.clear();
+			for (const auto& edge : graph.edges)
+				incoming.emplace(edge.destination, edge.source);
+			const auto find_pin = [](const Node& node, std::string_view name) -> const Pin& {
+				const auto pin = std::ranges::find_if(node.pins,
+					[&](const auto& entry) { return entry.second.name == name; });
+				if (pin == node.pins.end())
+					throw std::runtime_error("random differential graph is missing a named pin");
+				return pin->second;
+			};
+			const auto find_pin_id = [](const Node& node, std::string_view name) -> Id {
+				const auto pin = std::ranges::find_if(node.pins,
+					[&](const auto& entry) { return entry.second.name == name; });
+				return pin == node.pins.end() ? 0 : pin->first;
+			};
+			const auto owner = [&](Id pin) -> const Node& {
+				for (const auto& [node_id, node] : graph.nodes)
+					if (node.pins.contains(pin))
+						return node;
+				throw std::runtime_error("random differential graph has a dangling data pin");
+			};
+			const auto evaluate_output = [&](auto&& self, Id output, std::int32_t input) -> std::int32_t {
+				const auto& node = owner(output);
+				if (node.operation == "entry")
+					return input;
+				if (node.operation != "add" && node.operation != "subtract" && node.operation != "multiply")
+					throw std::runtime_error("random differential graph contains an unsupported operation");
+				const auto evaluate_input = [&](std::string_view name) {
+					const Id pin = find_pin_id(node, name);
+					if (const auto edge = incoming.find(pin); edge != incoming.end())
+						return self(self, edge->second, input);
+					const auto& descriptor = find_pin(node, name);
+					Scalar value = 0;
+					Require(descriptor.type == "i32" && ParseScalarLiteral(ValueType::I32,
+						descriptor.default_value, value), "random differential graph has an invalid literal");
+					return static_cast<std::int32_t>(value);
+				};
+				const std::int64_t left = evaluate_input("left");
+				const std::int64_t right = evaluate_input("right");
+				if (node.operation == "add") return checked_i32(left + right);
+				if (node.operation == "subtract") return checked_i32(left - right);
+				return checked_i32(left * right);
+			};
+			Id return_input = 0;
+			for (const auto& [node_id, node] : graph.nodes)
+				if (node.operation == "return")
+					return_input = find_pin_id(node, "value");
+			Require(return_input != 0 && incoming.contains(return_input), "random differential graph has no return value");
+			for (int attempt = 0; attempt < 128; ++attempt)
+			{
+				const std::int32_t input = values(random);
+				const std::array arguments{Scalar{input}};
+				const auto vm = Execute(*verified, id, arguments);
+				const auto native = RunRandomizedArithmeticNative(graph_index, {}, input);
+				const auto expected = evaluate_output(evaluate_output, incoming.at(return_input), input);
+				Require(vm.fault == Fault::None && native.fault == Fault::None &&
+					vm.value == expected && native.value == expected && vm.location == native.location,
+					"seeded randomized valid graph differs between reference, VM, and generated C++");
+			}
+		}
 	}
 
 	void* GetScriptNativeDerivedComponent(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
@@ -2480,6 +2598,7 @@ int main(int argc, char** argv)
 		Require(argc == 2, "expected sample directory");
 		const std::filesystem::path samples = argv[1];
 		CheckCompile(samples);
+		CheckRandomizedGraphDifferential(samples);
 		CheckExecution(samples);
 		CheckResumableExecution(samples);
 		CheckFloatingPoint(samples);

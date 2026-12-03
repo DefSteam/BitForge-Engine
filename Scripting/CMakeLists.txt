@@ -229,6 +229,7 @@ file(GLOB_RECURSE bitforge_sample_sources CONFIGURE_DEPENDS
     "${bitforge_sample_dir}/Unsigned/*.bf"
     "${bitforge_sample_dir}/Double/*.bf"
     "${bitforge_sample_dir}/WideInteger/*.bf"
+    "${bitforge_sample_dir}/Randomized/*.bf"
 )
 set(bitforge_sample_generated "${CMAKE_CURRENT_BINARY_DIR}/NativeDemo")
 add_custom_command(
