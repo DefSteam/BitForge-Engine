@@ -19,6 +19,7 @@ int main()
 		return 2;
 
 	wi::scene::Scene scene;
+	scene.Entity_CreateTransform("Non-actor query target");
 	ObjectRuntime runtime(scene, registry);
 	const auto actor = runtime.CreateActor(native_actor_type, "Module-backed actor");
 	if (!actor)
@@ -50,6 +51,9 @@ int main()
 	const auto query_result = generated::graph_6187382519971469249_6187382519971469310(binding.Host());
 	if (query_result.fault != Fault::None || DecodeU32(query_result.value) != 1)
 		return 10;
+	const auto entity_query_result = generated::graph_6187382519971469249_6187382519971469470(binding.Host());
+	if (entity_query_result.fault != Fault::None || DecodeU32(entity_query_result.value) != 1)
+		return 16;
 	const auto actor_object = generated::graph_6187382519971469249_6187382519971469330(binding.Host());
 	if (actor_object.fault != Fault::None ||
 		runtime.ResolveObjectEntity(DecodeU64(actor_object.value)) != runtime.Resolve(actor))

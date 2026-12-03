@@ -16,6 +16,8 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints.i32");
 	constexpr wi::gameplay::MemberId count_campaign_actors_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CountCampaignActors");
+	constexpr wi::gameplay::MemberId count_non_actor_entities_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.CountNonActorSceneEntities");
 	constexpr wi::gameplay::MemberId find_campaign_actor_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.FindCampaignActor");
 	constexpr wi::gameplay::MemberId is_campaign_actor_function =
@@ -76,6 +78,27 @@ namespace
 			required_components, {}, {}, total, written) ||
 			written != 0 || total > std::numeric_limits<uint32_t>::max())
 			return false;
+		result = total;
+		return true;
+	}
+
+	bool CountNonActorSceneEntities(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		constexpr std::array<std::string_view, 1> required{"wi::scene::Scene::transforms"};
+		constexpr std::array<std::string_view, 1> excluded{"bitforge::scene::Scene::gameplay_actors"};
+		std::array<wi::gameplay::SceneEntityHandle, 4> entities{};
+		std::size_t total = 0;
+		std::size_t written = 0;
+		if (!arguments.empty() || !context.objects.QueryEntities(required, excluded, entities, total, written) ||
+			total != written || total > std::numeric_limits<uint32_t>::max())
+			return false;
+		for (std::size_t i = 0; i < written; ++i)
+		{
+			const auto entity = context.objects.ResolveEntity(entities[i]);
+			if (entity == wi::ecs::INVALID_ENTITY || context.scene.gameplay_actors.Contains(entity))
+				return false;
+		}
 		result = total;
 		return true;
 	}
@@ -187,6 +210,15 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	count.result_type = wi::gameplay::PropertyType::U32;
 	count.invoke_with_context = CountCampaignActors;
 	if (!registry.RegisterFunction(sample_native_actor_type, std::move(count)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor count_entities;
+	count_entities.id = count_non_actor_entities_function;
+	count_entities.name = "CountNonActorSceneEntities";
+	count_entities.has_result = true;
+	count_entities.result_type = wi::gameplay::PropertyType::U32;
+	count_entities.invoke_with_context = CountNonActorSceneEntities;
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(count_entities)))
 		return false;
 
 	wi::gameplay::FunctionDescriptor find;

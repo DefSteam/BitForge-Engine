@@ -334,3 +334,33 @@ graph 6187382519971469440 function "Add campaign points overloads"
   edge 6187382519971469455 6187382519971469461
   edge 6187382519971469458 6187382519971469462
 endgraph
+graph 6187382519971469470 function "Count non-actor scene entities"
+  node 6187382519971469471 "entry"
+    pin 6187382519971469472 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469473 "native"
+    meta "member" "2471271873947339516"
+    meta "result" "6187382519971469480"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469474 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469475 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469480 "local"
+    pin 6187382519971469481 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469482 data-out "value" "u32" ""
+    endpin
+  endnode
+  node 6187382519971469476 "return"
+    pin 6187382519971469477 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469478 data-in "value" "u32" ""
+    endpin
+  endnode
+  edge 6187382519971469472 6187382519971469474
+  edge 6187382519971469475 6187382519971469477
+  edge 6187382519971469482 6187382519971469478
+endgraph

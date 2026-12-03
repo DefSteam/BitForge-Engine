@@ -336,6 +336,9 @@ if(BITFORGE_PROJECT_FILE)
         add_test(NAME BitForgeProjectNativeModuleQueryVM
             COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
                 6187382519971469249 6187382519971469310 1)
+        add_test(NAME BitForgeProjectNativeModuleEntityQueryVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469470 1)
         add_test(NAME BitForgeProjectNativeModuleObjectQueryVM
             COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
                 6187382519971469249 6187382519971469330 valid)

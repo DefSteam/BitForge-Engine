@@ -381,6 +381,7 @@ namespace
 
 		const auto& signature = function->second.signature;
 		wi::scene::Scene scene;
+		scene.Entity_CreateTransform("Non-actor CLI query target");
 		wi::gameplay::ObjectRuntime objects(scene, registry);
 		auto actor_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
 		if (const auto class_type = program.class_native_types.find(entry.asset);
