@@ -48,6 +48,8 @@ key_symbol = bind(x,"XStringToKeysym",W,[c.c_char_p])
 motion = bind(xt,"XTestFakeMotionEvent",I,[D,I,I,I,W])
 button = bind(xt,"XTestFakeButtonEvent",I,[D,U,I,W])
 key = bind(xt,"XTestFakeKeyEvent",I,[D,U,I,W])
+get_geometry = bind(x,"XGetGeometry",U,[D,W,c.POINTER(W),c.POINTER(I),c.POINTER(I),
+                                         c.POINTER(U),c.POINTER(U),c.POINTER(U),c.POINTER(U)])
 
 class ClientData(c.Union):
     _fields_=[("b",c.c_char*20),("s",c.c_short*10),("l",c.c_long*5)]
@@ -91,7 +93,7 @@ def wait_for(check, seconds=60):
     raise RuntimeError("timed out waiting for " + str(check))
 
 def click(px,py):
-    motion(display,-1,offset_x.value+px,offset_y.value+py,0)
+    motion(display,-1,offset_x.value+round(px*scale_x),offset_y.value+round(py*scale_y),0)
     button(display, 1, 1, 0)
     flush(display)
     time.sleep(.18 if long_input_events else .085)
@@ -100,11 +102,11 @@ def click(px,py):
     time.sleep(.20 if long_input_events else .12)
 
 def drag(a,b):
-    motion(display,-1,offset_x.value+a[0],offset_y.value+a[1],0)
+    motion(display,-1,offset_x.value+round(a[0]*scale_x),offset_y.value+round(a[1]*scale_y),0)
     button(display, 1, 1, 0)
     flush(display)
     time.sleep(.13)
-    motion(display, -1, offset_x.value + b[0], offset_y.value + b[1], 0)
+    motion(display, -1, offset_x.value + round(b[0]*scale_x), offset_y.value + round(b[1]*scale_y), 0)
     flush(display)
     time.sleep(.13)
     button(display, 1, 0, 0)
@@ -364,6 +366,14 @@ with log.open("w") as output:
         offset_x,offset_y=I(),I()
         child=W()
         translate(display,window,root,0,0,c.byref(offset_x),c.byref(offset_y),c.byref(child))
+        geometry_root,geometry_x,geometry_y= W(),I(),I()
+        window_width,window_height,border_width,window_depth=U(),U(),U(),U()
+        assert get_geometry(display,window,c.byref(geometry_root),c.byref(geometry_x),c.byref(geometry_y),
+                            c.byref(window_width),c.byref(window_height),c.byref(border_width),c.byref(window_depth))
+        scale_x=window_width.value/1280
+        # SDL's HiDPI scale is uniform; the window can keep extra vertical
+        # space when its logical aspect ratio differs from the UI layout.
+        scale_y=scale_x
         def text():
             return log.read_text(errors="replace")
         def see(s):
@@ -1106,10 +1116,18 @@ with log.open("w") as output:
             type_text("bonus:f32=2.75")
             click(1145,682)
             see("Class variable updated")
+            click(1145,646)
+            keyboard("a",True)
+            type_text("native:bitforge.gameplay.ActorComponent")
+            click(1145,682)
+            see("Native base updated")
             click(510,26)
             see("Graph saved")
             wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
-            capture("class-variable.png")
+            assert re.search(r'meta "native_base" "[1-9][0-9]*"', graph.read_text())
+            click(585,26)
+            see("Compile succeeded")
+            capture("class-native-base.png")
         elif args.mode=="conditions":
             click(405,128)
             keyboard("F9",True)

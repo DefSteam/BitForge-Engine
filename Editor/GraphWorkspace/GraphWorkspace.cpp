@@ -496,9 +496,10 @@ namespace bitforge::editor
 			play_stats = Place(ui.create_text_box(controls,""),10,510,rail-20,30,true);
 			member_list = Place(ui.create_dropdown(controls,{"New variable"},0,[this] { SelectMember(); }),
 				10,547,rail-20,29,true);
-			member_spec = Place(ui.create_editable_text(controls,"variable:i32=0 or base:<class name/ID>"),
+			member_spec = Place(ui.create_editable_text(controls,
+				"variable:i32=0, base:<class name/ID>, native:<registered type name/ID>"),
 				10,582,rail-20,29,true);
-			Button("Apply variable / base",Action::ApplyVariable,10,616,rail-20,true);
+			Button("Apply variable / base type",Action::ApplyVariable,10,616,rail-20,true);
 			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
 			built = true;
 			RefreshAssets();
@@ -842,6 +843,73 @@ namespace bitforge::editor
 				return true;
 			}
 			(void)document->SetBaseClass(base_class, diagnostic);
+			return true;
+		}
+
+		bool ApplyNativeBaseSpec(std::string_view text, Diagnostic& diagnostic)
+		{
+			if (!text.starts_with("native:"))
+				return false;
+			diagnostic = {};
+			if (!document || document->Current().logic.kind != AssetKind::Class)
+			{
+				diagnostic.message = "only class assets can declare a native base type";
+				return true;
+			}
+
+			const std::string_view target = text.substr(7);
+			wi::gameplay::TypeId native_type = 0;
+			if (target != "none" && target != "0")
+			{
+				const auto parsed = std::from_chars(target.data(), target.data() + target.size(), native_type);
+				if (target.empty() || parsed.ec != std::errc{} || parsed.ptr != target.data() + target.size() ||
+					std::to_string(native_type) != target)
+				{
+					native_type = wi::gameplay::StableId(target);
+					const auto* descriptor = registry.FindType(native_type);
+					if (target.empty() || descriptor == nullptr || descriptor->name != target)
+					{
+						diagnostic.message = "native base must be a registered type name or stable type ID";
+						return true;
+					}
+				}
+				if (registry.FindType(native_type) == nullptr)
+				{
+					diagnostic.message = "native base type is not registered";
+					return true;
+				}
+			}
+
+			Source candidate = document->Current().logic;
+			if (native_type == 0)
+				candidate.metadata.erase(NativeBaseClassMetadataKey);
+			else
+				candidate.metadata[NativeBaseClassMetadataKey] = std::to_string(native_type);
+			const auto sources = ClassSources(&candidate);
+			std::map<Id, std::vector<ClassVariableMember>> members;
+			ClassBaseAssets bases;
+			ClassNativeTypes native_types;
+			ClassInheritanceError inheritance_error;
+			if (!ResolveClassInheritance(sources, members, inheritance_error, &bases, &native_types))
+			{
+				diagnostic.message = std::move(inheritance_error.message);
+				return true;
+			}
+			if (native_type != 0 && candidate.metadata.contains(NativeBaseClassMetadataKey))
+			{
+				const auto visual_bases = bases.find(candidate.id);
+				if (visual_bases != bases.end() && !visual_bases->second.empty())
+				{
+					const auto inherited = native_types.find(visual_bases->second.front());
+					if (inherited != native_types.end() && inherited->second != 0 &&
+						!registry.IsA(native_type, inherited->second))
+					{
+						diagnostic.message = "native base must derive from the visual base class native type";
+						return true;
+					}
+				}
+			}
+			(void)document->SetNativeBaseType(native_type, diagnostic);
 			return true;
 		}
 
@@ -3036,7 +3104,14 @@ namespace bitforge::editor
 				if (id != source.id)
 					sources.push_back(&asset.source);
 			const wi::gameplay::TypeId types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
-			const auto engine_signatures = ExportActorCommands(registry,types);
+			BindingSignatures engine_signatures;
+			ClassInheritanceError binding_error;
+			if (!ExportProjectActorBindings(registry,sources,types,engine_signatures,nullptr,&binding_error))
+			{
+				Report({{},binding_error.message.empty() ? "could not initialize project actor bindings" :
+					std::move(binding_error.message)});
+				return;
+			}
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			if (!debug)
 			{
@@ -3240,10 +3315,18 @@ namespace bitforge::editor
 							Status(diag.message);
 						break;
 					}
+					if (ApplyNativeBaseSpec(value.value(),diag))
+					{
+						if (diag.message.empty())
+							Status("Native base updated");
+						else
+							Status(diag.message);
+						break;
+					}
 					std::string name, type, default_value;
 					if (!ParseVariableSpec(value.value(),name,type,default_value))
 					{
-						Status("Use name:type=value, or base:<class name/ID> (base:none clears it).");
+						Status("Use name:type=value, base:<class name/ID>, or native:<registered type name/ID> (use none to clear).");
 						break;
 					}
 					if (selected_member != 0)

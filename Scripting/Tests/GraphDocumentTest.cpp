@@ -504,13 +504,21 @@ int main(int argc, char** argv)
 			class_document->Current().logic.metadata.at(BaseClassMetadataKey) == "901" && class_document->Redo() &&
 			class_document->SetBaseClass(901, diagnostic),
 			"clearing a base class is undoable");
+		Require(class_document->SetNativeBaseType(901, diagnostic) &&
+			class_document->Current().logic.metadata.at(NativeBaseClassMetadataKey) == "901" &&
+			class_document->Undo() && !class_document->Current().logic.metadata.contains(NativeBaseClassMetadataKey) &&
+			class_document->Redo() && class_document->Current().logic.metadata.at(NativeBaseClassMetadataKey) == "901" &&
+			class_document->SetNativeBaseType(0, diagnostic) &&
+			!class_document->Current().logic.metadata.contains(NativeBaseClassMetadataKey) && class_document->Undo(),
+			"native base type metadata is canonical and participates in undo and redo");
 		const auto variable_path = project.path / "Variables.bf";
 		Require(class_document->Save(variable_path, diagnostic), "save class variable source");
 		auto variables_reopened = GraphDocument::Open(variable_path, diagnostic);
 		Require(variables_reopened && variables_reopened->Current().logic.members.at(variable_id).name == "charge" &&
 			variables_reopened->Current().logic.members.at(variable_id).default_value == "3.25" &&
-			variables_reopened->Current().logic.metadata.at(BaseClassMetadataKey) == "901",
-			"round trip class variables and base-class metadata");
+			variables_reopened->Current().logic.metadata.at(BaseClassMetadataKey) == "901" &&
+			variables_reopened->Current().logic.metadata.at(NativeBaseClassMetadataKey) == "901",
+			"round trip class variables, visual base, and native base metadata");
 
 		const auto path = project.path / "Edited.bf";
 		Require(document.Save(path, diagnostic) && !document.IsDirty(), "save logic and layout");

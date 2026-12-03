@@ -27,7 +27,6 @@ namespace bitforge::scripting
 	};
 	using ClassBaseAssets = std::map<Id, std::vector<Id>>;
 	using ClassNativeTypes = std::map<Id, Id>;
-	inline constexpr char NativeBaseClassMetadataKey[] = "native_base";
 
 	// Returns class variables in base-to-derived order. Classes may not shadow
 	// inherited variable names or stable IDs. When requested, returns each class's

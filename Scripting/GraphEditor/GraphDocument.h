@@ -39,6 +39,7 @@ namespace bitforge::scripting
 		bool AddVariable(Id id, std::string name, std::string type, std::string default_value,
 			Diagnostic& diagnostic);
 		bool SetBaseClass(Id base_class, Diagnostic& diagnostic);
+		bool SetNativeBaseType(Id native_base_type, Diagnostic& diagnostic);
 		bool UpdateVariable(Id id, std::string name, std::string type, std::string default_value,
 			Diagnostic& diagnostic);
 		bool AddGraph(Id id, GraphKind kind, std::string name, Diagnostic& diagnostic);

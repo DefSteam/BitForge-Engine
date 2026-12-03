@@ -239,6 +239,18 @@ namespace bitforge::scripting
 		return GraphEdit(std::move(revision), diagnostic);
 	}
 
+	bool GraphDocument::SetNativeBaseType(Id native_base_type, Diagnostic& diagnostic)
+	{
+		auto revision = Current();
+		if (revision.logic.kind != AssetKind::Class)
+			return Fail(diagnostic, "only class assets can declare a native base type");
+		if (native_base_type == 0)
+			revision.logic.metadata.erase(NativeBaseClassMetadataKey);
+		else
+			revision.logic.metadata[NativeBaseClassMetadataKey] = std::to_string(native_base_type);
+		return GraphEdit(std::move(revision), diagnostic);
+	}
+
 	bool GraphDocument::UpdateVariable(Id id, std::string name, std::string type,
 		std::string default_value, Diagnostic& diagnostic)
 	{
