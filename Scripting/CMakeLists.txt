@@ -201,7 +201,7 @@ if(WICKED_TESTS)
     target_link_libraries(BitForgeScriptTaskTest PRIVATE BitForgeScriptTasks)
     bitforge_enable_exceptions(BitForgeScriptTaskTest)
     add_test(NAME BitForgeScriptTaskTest COMMAND BitForgeScriptTaskTest
-        "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting/ControlFlow/Flow.bf")
+        "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")
 endif()
 
 set(bitforge_sample_dir "${PROJECT_SOURCE_DIR}/Samples/BitForgeScripting")

@@ -3,6 +3,7 @@
 #include "Bytecode.h"
 #include "ScriptObjectStorage.h"
 #include "StringStorage.h"
+#include "StructStorage.h"
 
 #include <memory>
 #include <cstdint>
@@ -15,10 +16,13 @@ namespace bitforge::scripting
 {
 	class ScriptWorld;
 
-	// A detached bytecode invocation on the engine's shared job system. Values are
-	// scalar values plus string arguments copied from an immutable snapshot and
-	// strong-object tokens covered by an owner-thread root snapshot. Worker code
-	// cannot resolve objects or call engine bindings.
+	// A detached bytecode invocation on the engine's shared job system. Value
+	// struct arguments are copied on the owner thread into task-owned storage;
+	// nested strings and strong-object tokens use explicit immutable snapshots.
+	// Weak object values and engine bindings are rejected. Worker code cannot
+	// resolve actors or call engine bindings.
+	// The optional StructAccess argument to Start/Spawn is borrowed only for the
+	// synchronous owner-thread copy performed before the worker is scheduled.
 	// Dropping the last task handle requests cancellation and joins its job.
 	class ScriptTask
 	{
@@ -26,7 +30,7 @@ namespace bitforge::scripting
 		static std::optional<ScriptTask> Start(std::shared_ptr<const VerifiedBytecode> program,
 			FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
-			std::shared_ptr<const StringTaskRoots> string_roots = {});
+			std::shared_ptr<const StringTaskRoots> string_roots = {}, StructAccess structs = {});
 
 		void Cancel() noexcept;
 		bool Running() const noexcept;
@@ -80,7 +84,7 @@ namespace bitforge::scripting
 		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 			std::vector<Scalar> arguments, Limits limits, std::string& error,
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
-			std::shared_ptr<const StringTaskRoots> string_roots = {});
+			std::shared_ptr<const StringTaskRoots> string_roots = {}, StructAccess structs = {});
 		void Cancel() noexcept;
 		void CancelAndWait() noexcept;
 		bool Running(std::size_t index) const noexcept;
@@ -112,7 +116,7 @@ namespace bitforge::scripting
 		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 			std::vector<Scalar> arguments, Limits limits, std::string& error,
 			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
-			std::shared_ptr<const StringTaskRoots> string_roots = {});
+			std::shared_ptr<const StringTaskRoots> string_roots = {}, StructAccess structs = {});
 		bool Ready() const noexcept { return OnOwnerThread() && tasks.Ready(); }
 		bool Running(std::size_t index) const noexcept { return OnOwnerThread() && tasks.Running(index); }
 		void Wait() const { if (OnOwnerThread()) tasks.Wait(); }

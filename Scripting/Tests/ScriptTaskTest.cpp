@@ -12,6 +12,7 @@
 #include <iostream>
 #include <limits>
 #include <set>
+#include <source_location>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -20,10 +21,12 @@ using namespace bitforge::scripting;
 
 namespace
 {
-	void Require(bool condition, std::string_view message)
+	void Require(bool condition, std::string_view message,
+		std::source_location location = std::source_location::current())
 	{
 		if (!condition)
-			throw std::runtime_error(std::string(message));
+			throw std::runtime_error(std::string(message) + " [" + location.file_name() + ":" +
+				std::to_string(location.line()) + "]");
 	}
 
 	struct JobScope
@@ -179,7 +182,7 @@ namespace
 			auto task = ScriptTask::Start(std::make_shared<const VerifiedBytecode>(std::move(*verified)),
 				id, {0}, {}, error);
 			const std::string_view expected = type == ValueType::Object ?
-				"script tasks currently support scalar values only" :
+				"script task values must be scalar, string, strong_object, or bounded value structs without weak objects" :
 				"strong-object task graphs require an owner-thread root snapshot";
 			Require(!task && error == expected,
 				type == ValueType::Object ? "detached tasks reject weak object values" :
@@ -293,6 +296,166 @@ namespace
 			"task-owned string storage supports worker concatenation and copied results after source teardown");
 		Require(group.ReadStringResult(0, returned) && returned == "task string",
 			"task groups expose copied string results without leaking task-domain handles");
+	}
+
+	void CheckStructTaskSnapshots(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Structs.bf");
+		auto enums = Load(samples / "ControlFlow" / "Enums.bf");
+		const Source* assets[]{&source, &enums};
+		ProgramIR ir;
+		CompileError compile_error;
+		Require(Compile(assets, {}, ir, compile_error), compile_error.message);
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, compile_error);
+		Require(verified.has_value(), compile_error.message);
+		const auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+		std::string error;
+		auto struct_result = ScriptTask::Start(program, {5200, 5201}, {42}, {}, error);
+		Require(!struct_result && error == "detached task entry points cannot return value structs yet",
+			"struct task entry results fail explicitly until an owning result interface exists");
+		auto struct_parallel = ScriptParallelLoop::Start(program, {5200, 5301}, 4, {}, error);
+		Require(!struct_parallel && error == "parallel loop graphs currently accept scalar values only",
+			"parallel loops reject call graphs that require per-iteration struct storage");
+		StringStorage strings;
+		Scalar label = 0;
+		Require(strings.Access().Intern("Café", label), "intern a struct task string field");
+		StructStorage structs;
+		const std::array item_fields{
+			StructField{2, ValueType::I32, 42},
+			StructField{10, ValueType::String, label},
+			StructField{27, EnumType(4890), EncodeU64(UINT64_MAX)},
+		};
+		Scalar item = 0;
+		Require(structs.Access().Create(StructType(5290), item_fields, item), "create a struct task argument");
+		const auto string_roots = strings.CreateTaskRoots();
+		const std::array invalid_enum_fields{
+			StructField{2, ValueType::I32, 42},
+			StructField{10, ValueType::String, label},
+			StructField{27, EnumType(4890), EncodeU64(124)},
+		};
+		Scalar invalid_enum_item = 0;
+		Require(structs.Access().Create(StructType(5290), invalid_enum_fields, invalid_enum_item),
+			"create a struct with an undeclared enum value");
+		auto invalid_enum_task = ScriptTask::Start(program, {5200, 5221}, {invalid_enum_item}, {}, error,
+			{}, string_roots, structs.Access());
+		Require(!invalid_enum_task && error.find("snapshot") != std::string::npos,
+			"task argument snapshot validates enum leaves against the compiled type layout");
+		auto count = ScriptTask::Start(program, {5200, 5221}, {item}, {}, error,
+			{}, string_roots, structs.Access());
+		Require(count.has_value(), error.empty() ? "failed to start the struct-count task" : error);
+		std::string copied_label;
+		auto read_label = ScriptTask::Start(program, {5200, 5241}, {item}, {}, error,
+			{}, string_roots, structs.Access());
+		Require(read_label.has_value(), error.empty() ? "failed to start the struct-label task" : error);
+		ScriptTaskGroup grouped;
+		Require(grouped.Spawn(program, {5200, 5221}, {item}, {}, error,
+			{}, string_roots, structs.Access()), error);
+		strings.Reset();
+		structs.Reset();
+		count->Wait();
+		read_label->Wait();
+		grouped.Wait();
+		const auto count_result = count->Result();
+		Require(count_result && count_result->fault == Fault::None && count_result->value == 42,
+			"task receives an owner-thread snapshot of a value struct");
+		const auto grouped_count = grouped.Result(0);
+		Require(grouped_count && grouped_count->fault == Fault::None && grouped_count->value == 42,
+			"task groups snapshot value struct inputs before scheduling each child");
+		Require(read_label->ReadStringResult(copied_label) && copied_label == "Café",
+			"nested string fields are copied into task-owned storage before dispatch");
+
+		StringStorage nested_strings;
+		Scalar nested_label = 0;
+		Require(nested_strings.Access().Intern("Nested", nested_label), "intern a nested struct string");
+		StructStorage nested_structs;
+		const std::array nested_item_fields{
+			StructField{2, ValueType::I32, 73},
+			StructField{10, ValueType::String, nested_label},
+			StructField{27, EnumType(4890), EncodeU64(123)},
+		};
+		Scalar nested_item = 0;
+		Require(nested_structs.Access().Create(StructType(5290), nested_item_fields, nested_item),
+			"create the nested task item");
+		const std::array slot_fields{StructField{1, StructType(5290), nested_item}};
+		Scalar slot = 0;
+		Require(nested_structs.Access().Create(StructType(5292), slot_fields, slot),
+			"create a nested inventory slot task argument");
+		const auto nested_string_roots = nested_strings.CreateTaskRoots();
+		auto nested = ScriptTask::Start(program, {5200, 5501}, {slot}, {}, error,
+			{}, nested_string_roots, nested_structs.Access());
+		Require(nested.has_value(), error.empty() ? "failed to start the nested struct task" : error);
+		nested_strings.Reset();
+		nested_structs.Reset();
+		nested->Wait();
+		const auto nested_result = nested->Result();
+		Require(nested_result && nested_result->fault == Fault::None && nested_result->value == 73,
+			"task snapshots recursively nested value structs");
+
+		StructStorage invalid_structs;
+		Scalar invalid = 0;
+		const std::array invalid_fields{StructField{2, ValueType::Object, 0}};
+		Require(invalid_structs.Access().Create(StructType(5290), invalid_fields, invalid),
+			"construct an object-bearing malformed task value for boundary validation");
+		auto weak_object = ScriptTask::Start(program, {5200, 5221}, {invalid}, {}, error,
+			{}, {}, invalid_structs.Access());
+		Require(!weak_object && error.find("snapshot") != std::string::npos,
+			"detached struct arguments reject weak object fields before dispatch");
+		const FunctionId weak_entry{940, 941};
+		BytecodeFunction weak_struct_function;
+		weak_struct_function.signature = {{StructType(5390)}, ValueType::I32};
+		weak_struct_function.registers = {StructType(5390), ValueType::I32};
+		weak_struct_function.blocks = {0};
+		weak_struct_function.code = {{Opcode::I32Constant, 1, NoSlot, NoSlot, 7}, {Opcode::Return, 1}};
+		weak_struct_function.source = {{weak_entry, 942, 0}, {weak_entry, 943, 0}};
+		weak_struct_function.struct_layouts.emplace(StructType(5390),
+			std::vector<StructField>{{1, ValueType::Object, 0}});
+		CompileError weak_error;
+		auto weak_program = VerifiedBytecode::Verify({{weak_entry, std::move(weak_struct_function)}}, {}, weak_error);
+		Require(weak_program.has_value(), weak_error.message);
+		error.clear();
+		auto rejected_weak_layout = ScriptTask::Start(
+			std::make_shared<const VerifiedBytecode>(std::move(*weak_program)), weak_entry, {0}, {}, error);
+		Require(!rejected_weak_layout && error.find("weak objects") != std::string::npos,
+			"detached task validation rejects struct layouts containing weak object fields");
+
+		wi::gameplay::TypeRegistry registry;
+		Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze(),
+			"register the managed actor type for a nested strong task field");
+		wi::scene::Scene scene;
+		wi::gameplay::ObjectRuntime objects(scene, registry);
+		auto actor = objects.CreateManagedActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "Struct task root");
+		Require(actor.IsValid(), "create the actor retained by the nested struct field");
+		const auto handle = actor.Handle();
+		StrongObjectStorage invocation_roots(objects);
+		Scalar strong = 0;
+		const Scalar object = EncodeU64(objects.ObjectValue(handle));
+		Require(invocation_roots.Access().Create(object, strong), "retain the actor in the invocation domain");
+		auto strong_roots = invocation_roots.CreateTaskRoots();
+		StructStorage object_link_storage;
+		const std::array object_link_fields{StructField{1, ValueType::StrongObject, strong}};
+		Scalar object_link = 0;
+		Require(object_link_storage.Access(invocation_roots.Access()).Create(
+			StructType(5294), object_link_fields, object_link), "create a struct with an owned object field");
+		auto object_task = ScriptTask::Start(program, {5200, 5590}, {object_link}, {}, error,
+			strong_roots, {}, object_link_storage.Access(invocation_roots.Access()));
+		Require(object_task.has_value(), error.empty() ? "failed to start the nested strong-object task" : error);
+		invocation_roots.Reset();
+		object_link_storage.Reset();
+		actor.Reset();
+		Require(objects.CollectManagedActors() == 0 && objects.Resolve(handle) != wi::ecs::INVALID_ENTITY,
+			"task snapshot owns strong references nested inside copied structs");
+		object_task->Wait();
+		const auto object_result = object_task->Result();
+		Require(object_result && object_result->fault == Fault::None && object_result->value == strong,
+			"worker can safely read and return a nested strong-object token");
+		Scalar resolved = 0;
+		Require(strong_roots->ToObject(objects, object_result->value, resolved) &&
+			objects.ResolveObjectValue(DecodeU64(resolved)) == handle,
+			"owner thread resolves the strong token while the task retains its snapshot");
+		object_task.reset();
+		strong_roots.reset();
+		Require(objects.CollectManagedActors() == 1 && objects.Resolve(handle) == wi::ecs::INVALID_ENTITY,
+			"nested task roots release their actor after the task completes and is discarded");
 	}
 
 	void CheckBindingBoundary()
@@ -550,11 +713,13 @@ int main(int argc, char** argv)
 {
 	try
 	{
-		Require(argc == 2, "expected the flow graph path");
+		Require(argc == 2, "expected the sample directory");
 		JobScope jobs;
-		auto source = Load(argv[1]);
+		const std::filesystem::path samples = argv[1];
+		auto source = Load(samples / "ControlFlow" / "Flow.bf");
 		const auto program = Compile(source);
 		CheckValueTasks(program);
+		CheckStructTaskSnapshots(samples);
 		CheckObjectTasksRejected();
 		CheckStrongObjectTaskRoots();
 		CheckStringTaskRoots();

@@ -4,6 +4,7 @@
 #include "wiJobSystem.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <limits>
 #include <set>
@@ -25,6 +26,7 @@ namespace bitforge::scripting
 		Limits limits;
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots;
 		StringStorage strings;
+		StructStorage structs;
 		ValueType result_type = ValueType::Void;
 		wi::jobsystem::context job;
 		std::atomic_bool cancelled = false;
@@ -35,14 +37,36 @@ namespace bitforge::scripting
 
 	namespace
 	{
-		bool WorkerSafe(ValueType type)
+		bool WorkerSafe(ValueType type, const StructLayouts& layouts, bool& uses_structs,
+			bool& uses_strong_objects, bool& uses_strings, std::set<ValueType>& active, std::size_t depth = 1)
 		{
-			return type == ValueType::StrongObject || type == ValueType::String ||
-				(type != ValueType::Object && !IsStructType(type));
+			if (IsStructType(type))
+			{
+				uses_structs = true;
+				const auto layout = layouts.find(type);
+				if (depth > MaxStructDepth || layout == layouts.end() || layout->second.empty() ||
+					layout->second.size() > MaxStructFields || !active.insert(type).second)
+					return false;
+				for (const auto& field : layout->second)
+					if (!WorkerSafe(field.type, layouts, uses_structs, uses_strong_objects, uses_strings, active, depth + 1))
+					{
+						active.erase(type);
+						return false;
+					}
+				active.erase(type);
+				return true;
+			}
+			if (type == ValueType::Object)
+				return false;
+			if (type == ValueType::Void)
+				return true;
+			uses_strong_objects = uses_strong_objects || type == ValueType::StrongObject;
+			uses_strings = uses_strings || type == ValueType::String;
+			return true;
 		}
 
-		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, bool& uses_strong_objects,
-			bool& uses_strings, std::string& error)
+		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, bool& uses_structs,
+			bool& uses_strong_objects, bool& uses_strings, std::string& error)
 		{
 			const auto& functions = program.Functions();
 			std::set<FunctionId> visited;
@@ -60,26 +84,18 @@ namespace bitforge::scripting
 					return false;
 				}
 				const auto& body = function->second;
-				if (!WorkerSafe(body.signature.result) ||
-					!std::ranges::all_of(body.signature.parameters, WorkerSafe) ||
-					!std::ranges::all_of(body.registers, WorkerSafe) ||
-					!std::ranges::all_of(body.locals, [&](const LocalSlot& local) { return WorkerSafe(local.type); }))
+				const auto safe_type = [&](ValueType type) {
+					std::set<ValueType> active;
+					return WorkerSafe(type, body.struct_layouts, uses_structs, uses_strong_objects, uses_strings, active);
+				};
+				if (!safe_type(body.signature.result) ||
+					!std::ranges::all_of(body.signature.parameters, safe_type) ||
+					!std::ranges::all_of(body.registers, safe_type) ||
+					!std::ranges::all_of(body.locals, [&](const LocalSlot& local) { return safe_type(local.type); }))
 				{
-					error = "script tasks currently support scalar values only";
+					error = "script task values must be scalar, string, strong_object, or bounded value structs without weak objects";
 					return false;
 				}
-				uses_strong_objects = uses_strong_objects || body.signature.result == ValueType::StrongObject ||
-					std::ranges::find(body.signature.parameters, ValueType::StrongObject) != body.signature.parameters.end() ||
-					std::ranges::find(body.registers, ValueType::StrongObject) != body.registers.end() ||
-					std::ranges::any_of(body.locals, [](const LocalSlot& local) {
-						return local.type == ValueType::StrongObject;
-					});
-				uses_strings = uses_strings || body.signature.result == ValueType::String ||
-					std::ranges::find(body.signature.parameters, ValueType::String) != body.signature.parameters.end() ||
-					std::ranges::find(body.registers, ValueType::String) != body.registers.end() ||
-					std::ranges::any_of(body.locals, [](const LocalSlot& local) {
-						return local.type == ValueType::String;
-					});
 				for (const auto& operation : body.code)
 				{
 					if (operation.opcode == Opcode::Native)
@@ -93,12 +109,89 @@ namespace bitforge::scripting
 			}
 			return true;
 		}
+
+		bool StructContains(ValueType type, const StructLayouts& layouts, ValueType wanted,
+			std::set<ValueType>& active, std::size_t depth = 1)
+		{
+			if (type == wanted)
+				return true;
+			if (!IsStructType(type) || depth > MaxStructDepth || !active.insert(type).second)
+				return false;
+			const auto layout = layouts.find(type);
+			if (layout == layouts.end())
+			{
+				active.erase(type);
+				return false;
+			}
+			for (const auto& field : layout->second)
+				if (StructContains(field.type, layouts, wanted, active, depth + 1))
+				{
+					active.erase(type);
+					return true;
+				}
+			active.erase(type);
+			return false;
+		}
+
+		bool CopyTaskValue(ValueType type, Scalar value, const StructLayouts& layouts, const EnumCases& enum_cases,
+			StructAccess source, StructAccess destination,
+			const StringTaskRoots* string_roots, StringStorage& strings, StrongObjectAccess strong_objects,
+			Scalar& copied, std::size_t depth = 1, std::size_t* budget = nullptr)
+		{
+			std::size_t local_budget = MaxExpandedStructFields;
+			if (budget == nullptr)
+				budget = &local_budget;
+			if (IsStructType(type))
+			{
+				if (depth > MaxStructDepth)
+					return false;
+				std::span<const StructField> fields;
+				if (!source.Read(type, value, fields) || fields.size() > *budget)
+					return false;
+				const auto layout = layouts.find(type);
+				if (layout == layouts.end() || layout->second.size() != fields.size() ||
+					!std::equal(fields.begin(), fields.end(), layout->second.begin(), [](const auto& field, const auto& declared) {
+						return field.id == declared.id && field.type == declared.type;
+					}))
+					return false;
+				*budget -= fields.size();
+				std::array<StructField, MaxStructFields> copy{};
+				std::ranges::copy(fields, copy.begin());
+				for (auto& field : std::span(copy).first(fields.size()))
+					if (!CopyTaskValue(field.type, field.value, layouts, enum_cases, source, destination,
+						string_roots, strings, strong_objects, field.value, depth + 1, budget))
+						return false;
+				return destination.Create(type, std::span(copy).first(fields.size()), copied);
+			}
+			if (type == ValueType::String)
+				return string_roots != nullptr && string_roots->CopyTo(value, strings, copied);
+			if (type == ValueType::StrongObject)
+			{
+				if (!strong_objects.Valid(value))
+					return false;
+				copied = value;
+				return true;
+			}
+			if (type == ValueType::Object || type == ValueType::Void)
+				return false;
+			if (IsEnumType(type))
+			{
+				const auto cases = enum_cases.find(type);
+				if (cases == enum_cases.end() ||
+					!std::binary_search(cases->second.begin(), cases->second.end(), DecodeU64(value)))
+					return false;
+			}
+			else if (!ValidScalar(type, value))
+				return false;
+			copied = value;
+			return true;
+		}
 	}
 
 	std::optional<ScriptTask> ScriptTask::Start(std::shared_ptr<const VerifiedBytecode> program,
 		FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
-		std::shared_ptr<const StringTaskRoots> string_roots)
+		std::shared_ptr<const StringTaskRoots> string_roots, StructAccess source_structs)
 	{
 		error.clear();
 		if (!program)
@@ -118,21 +211,54 @@ namespace bitforge::scripting
 			error = "script task argument count does not match its entry";
 			return std::nullopt;
 		}
+		if (IsStructType(root->second.signature.result))
+		{
+			error = "detached task entry points cannot return value structs yet";
+			return std::nullopt;
+		}
 
+		bool uses_structs = false;
 		bool uses_strong_objects = false;
 		bool uses_strings = false;
-		if (!WorkerSafeCallGraph(*program, entry, uses_strong_objects, uses_strings, error))
+		if (!WorkerSafeCallGraph(*program, entry, uses_structs, uses_strong_objects, uses_strings, error))
 			return std::nullopt;
 		if (uses_strong_objects && !strong_roots)
 		{
 			error = "strong-object task graphs require an owner-thread root snapshot";
 			return std::nullopt;
 		}
-		const bool string_arguments = std::ranges::find(root->second.signature.parameters, ValueType::String) !=
-			root->second.signature.parameters.end();
+		const bool struct_arguments = std::ranges::any_of(root->second.signature.parameters, IsStructType);
+		if (struct_arguments && (!source_structs.read || !source_structs.context))
+		{
+			error = "value-struct task arguments require an owner-thread struct snapshot";
+			return std::nullopt;
+		}
+		bool string_arguments = false;
+		bool strong_arguments = false;
+		for (const auto type : root->second.signature.parameters)
+		{
+			if (type == ValueType::String)
+				string_arguments = true;
+			if (type == ValueType::StrongObject)
+				strong_arguments = true;
+			if (IsStructType(type))
+			{
+				std::set<ValueType> active;
+				string_arguments = string_arguments || StructContains(type, root->second.struct_layouts,
+					ValueType::String, active);
+				active.clear();
+				strong_arguments = strong_arguments || StructContains(type, root->second.struct_layouts,
+					ValueType::StrongObject, active);
+			}
+		}
 		if (string_arguments && !string_roots)
 		{
 			error = "string task graphs require an immutable argument snapshot";
+			return std::nullopt;
+		}
+		if (strong_arguments && !strong_roots)
+		{
+			error = "strong-object task arguments require an owner-thread root snapshot";
 			return std::nullopt;
 		}
 		if (strong_roots)
@@ -148,19 +274,33 @@ namespace bitforge::scripting
 
 		auto task = std::make_shared<State>();
 		const auto result_type = root->second.signature.result;
-		if (string_roots)
+		const auto destination_structs = task->structs.Access(strong_roots ? strong_roots->Access() : StrongObjectAccess{});
+		std::size_t struct_field_budget = MaxExpandedStructFields;
+		for (std::size_t i = 0; i < arguments.size(); ++i)
 		{
-			for (std::size_t i = 0; i < arguments.size(); ++i)
-				if (root->second.signature.parameters[i] == ValueType::String)
+			const auto type = root->second.signature.parameters[i];
+			if (type == ValueType::String)
+			{
+				Scalar copied = 0;
+				if (!string_roots->CopyTo(arguments[i], task->strings, copied))
 				{
-					Scalar copied = 0;
-					if (!string_roots->CopyTo(arguments[i], task->strings, copied))
-					{
-						error = "string task argument is not present in its root snapshot";
-						return std::nullopt;
-					}
-					arguments[i] = copied;
+					error = "string task argument is not present in its root snapshot";
+					return std::nullopt;
 				}
+				arguments[i] = copied;
+			}
+			else if (IsStructType(type))
+			{
+				Scalar copied = 0;
+				if (!CopyTaskValue(type, arguments[i], root->second.struct_layouts, root->second.enum_cases,
+					source_structs, destination_structs, string_roots.get(), task->strings,
+					strong_roots ? strong_roots->Access() : StrongObjectAccess{}, copied, 1, &struct_field_budget))
+				{
+					error = "value-struct task argument is not valid in its supplied snapshots";
+					return std::nullopt;
+				}
+				arguments[i] = copied;
+			}
 		}
 		task->program = std::move(program);
 		task->entry = entry;
@@ -178,6 +318,7 @@ namespace bitforge::scripting
 				host.strings = task_state->strings.Access();
 				if (task_state->strong_roots)
 					host.strong_objects = task_state->strong_roots->Access();
+				host.structs = task_state->structs.Access(host.strong_objects);
 				task_state->result = Execute(*task_state->program, task_state->entry, task_state->arguments,
 					host, task_state->limits);
 			}
@@ -294,13 +435,14 @@ namespace bitforge::scripting
 			error = "script parallel loop index exceeds the i32 range";
 			return std::nullopt;
 		}
+		bool uses_structs = false;
 		bool uses_strong_objects = false;
 		bool uses_strings = false;
-		if (!WorkerSafeCallGraph(*program, body, uses_strong_objects, uses_strings, error))
+		if (!WorkerSafeCallGraph(*program, body, uses_structs, uses_strong_objects, uses_strings, error))
 			return std::nullopt;
-		if (uses_strong_objects || uses_strings)
+		if (uses_structs || uses_strong_objects || uses_strings)
 		{
-			error = "parallel loop graphs do not accept strings or managed object references";
+			error = "parallel loop graphs currently accept scalar values only";
 			return std::nullopt;
 		}
 
@@ -380,7 +522,7 @@ namespace bitforge::scripting
 	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 		std::vector<Scalar> arguments, Limits limits, std::string& error,
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
-		std::shared_ptr<const StringTaskRoots> string_roots)
+		std::shared_ptr<const StringTaskRoots> string_roots, StructAccess structs)
 	{
 		if (!OnOwnerThread())
 		{
@@ -388,7 +530,7 @@ namespace bitforge::scripting
 			return false;
 		}
 		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error,
-			std::move(strong_roots), std::move(string_roots));
+			std::move(strong_roots), std::move(string_roots), structs);
 		if (!task)
 			return false;
 		tasks.push_back(std::move(*task));
@@ -474,7 +616,7 @@ namespace bitforge::scripting
 	bool ScriptWorldTaskScope::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 		std::vector<Scalar> arguments, Limits limits, std::string& error,
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
-		std::shared_ptr<const StringTaskRoots> string_roots)
+		std::shared_ptr<const StringTaskRoots> string_roots, StructAccess structs)
 	{
 		if (!OnOwnerThread())
 		{
@@ -487,7 +629,7 @@ namespace bitforge::scripting
 			return false;
 		}
 		return tasks.Spawn(std::move(program), entry, std::move(arguments), limits, error,
-			std::move(strong_roots), std::move(string_roots));
+		std::move(strong_roots), std::move(string_roots), structs);
 	}
 
 	void ScriptWorldTaskScope::Stop(void* context) noexcept
