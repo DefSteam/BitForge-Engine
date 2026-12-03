@@ -221,13 +221,16 @@ namespace wi::gameplay
 		// Component-oriented bindings can share a base implementation safely
 		// after TypeRegistry adjusts the pointer through the declared base chain.
 		bool (*invoke_component)(void* component) noexcept = nullptr;
-		// Initial typed native calls support bounded scalar arguments. Values use
-		// PropertyType payload encoding and callbacks remain scene-thread-bound.
+		// Initial typed native calls support bounded scalar arguments and an
+		// optional scalar result. Values use PropertyType payload encoding and
+		// callbacks remain scene-thread-bound.
 		std::vector<PropertyType> parameters;
+		bool has_result = false;
+		PropertyType result_type = PropertyType::I32;
 		bool (*invoke_with_args)(wi::scene::Scene& scene, wi::ecs::Entity entity,
-			std::span<const uint64_t> arguments) noexcept = nullptr;
+			std::span<const uint64_t> arguments, uint64_t& result) noexcept = nullptr;
 		bool (*invoke_component_with_args)(void* component,
-			std::span<const uint64_t> arguments) noexcept = nullptr;
+			std::span<const uint64_t> arguments, uint64_t& result) noexcept = nullptr;
 	};
 
 	struct LifecycleCallbacks
@@ -358,6 +361,8 @@ namespace wi::gameplay
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
 			std::span<const uint64_t> arguments);
+		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
+			std::span<const uint64_t> arguments, uint64_t& result);
 		bool IsOwnerThread() const noexcept { return std::this_thread::get_id() == owner_thread; }
 
 		void Start();

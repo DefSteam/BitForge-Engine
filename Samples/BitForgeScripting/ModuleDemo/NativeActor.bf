@@ -8,6 +8,7 @@ graph 6187382519971469250 event "Apply campaign points"
   endnode
   node 6187382519971469253 "native"
     meta "member" "16782165815403036732"
+    meta "result" "6187382519971469302"
     meta "type" "5501781180575623304"
     pin 6187382519971469254 exec-in "in" "" ""
     endpin
@@ -20,6 +21,12 @@ graph 6187382519971469250 event "Apply campaign points"
     pin 6187382519971469257 exec-in "in" "" ""
     endpin
   endnode
+  node 6187382519971469302 "local"
+    pin 6187382519971469303 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469304 data-out "value" "u32" ""
+    endpin
+  endnode
   edge 6187382519971469252 6187382519971469254
   edge 6187382519971469255 6187382519971469257
 endgraph
@@ -30,6 +37,7 @@ graph 6187382519971469260 function "Apply points from a function"
   endnode
   node 6187382519971469263 "native"
     meta "member" "16782165815403036732"
+    meta "result" "6187382519971469269"
     meta "type" "5501781180575623304"
     pin 6187382519971469264 exec-in "in" "" ""
     endpin
@@ -44,15 +52,6 @@ graph 6187382519971469260 function "Apply points from a function"
     pin 6187382519971469271 data-out "value" "u32" ""
     endpin
   endnode
-  node 6187382519971469272 "property_get"
-    meta "member" "2458984354307108975"
-    meta "result" "6187382519971469269"
-    meta "type" "5501781180575623304"
-    pin 6187382519971469273 exec-in "in" "" ""
-    endpin
-    pin 6187382519971469274 exec-out "then" "" ""
-    endpin
-  endnode
   node 6187382519971469266 "return"
     pin 6187382519971469267 exec-in "in" "" ""
     endpin
@@ -60,8 +59,7 @@ graph 6187382519971469260 function "Apply points from a function"
     endpin
   endnode
   edge 6187382519971469262 6187382519971469264
-  edge 6187382519971469265 6187382519971469273
-  edge 6187382519971469274 6187382519971469267
+  edge 6187382519971469265 6187382519971469267
   edge 6187382519971469271 6187382519971469268
 endgraph
 graph 6187382519971469280 function "Set and read campaign points"

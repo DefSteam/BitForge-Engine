@@ -778,7 +778,10 @@ namespace wi::gameplay
 			static_cast<unsigned>(descriptor.invoke_component_with_args != nullptr);
 		const bool typed = descriptor.invoke_with_args != nullptr || descriptor.invoke_component_with_args != nullptr;
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || callbacks != 1 ||
-			(!typed && !descriptor.parameters.empty()) || descriptor.parameters.size() > MAX_NATIVE_FUNCTION_PARAMETERS ||
+			(!typed && (!descriptor.parameters.empty() || descriptor.has_result)) ||
+			(descriptor.has_result &&
+				static_cast<uint8_t>(descriptor.result_type) > static_cast<uint8_t>(PropertyType::U64)) ||
+			descriptor.parameters.size() > MAX_NATIVE_FUNCTION_PARAMETERS ||
 			std::ranges::any_of(descriptor.parameters, [](PropertyType value) {
 				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::U64);
 			}))
@@ -804,7 +807,9 @@ namespace wi::gameplay
 			if ((inherited_by_id != nullptr || inherited_by_name != nullptr) &&
 				(inherited_by_id == nullptr || inherited_by_name == nullptr ||
 					inherited_by_id->id != descriptor.id || inherited_by_id->name != descriptor.name ||
-					inherited_by_id->parameters != descriptor.parameters))
+					inherited_by_id->parameters != descriptor.parameters ||
+					inherited_by_id->has_result != descriptor.has_result ||
+					(inherited_by_id->has_result && inherited_by_id->result_type != descriptor.result_type)))
 				return false;
 		}
 
@@ -1517,11 +1522,19 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function)
 	{
-		return Invoke(handle, expected_type, function, {});
+		uint64_t ignored = 0;
+		return Invoke(handle, expected_type, function, {}, ignored);
 	}
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
 		std::span<const uint64_t> arguments)
+	{
+		uint64_t ignored = 0;
+		return Invoke(handle, expected_type, function, arguments, ignored);
+	}
+
+	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
+		std::span<const uint64_t> arguments, uint64_t& result)
 	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
@@ -1539,15 +1552,20 @@ namespace wi::gameplay
 		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		if (component == nullptr)
 			return false;
+		uint64_t call_result = 0;
+		bool succeeded = false;
 		if (descriptor->invoke_component_with_args != nullptr)
-			return descriptor->invoke_component_with_args(component, arguments);
-		if (descriptor->invoke_with_args != nullptr)
-			return descriptor->invoke_with_args(*scene, entity, arguments);
-		if (!arguments.empty())
+			succeeded = descriptor->invoke_component_with_args(component, arguments, call_result);
+		else if (descriptor->invoke_with_args != nullptr)
+			succeeded = descriptor->invoke_with_args(*scene, entity, arguments, call_result);
+		else if (arguments.empty() && descriptor->invoke_component != nullptr)
+			succeeded = descriptor->invoke_component(component);
+		else if (arguments.empty() && descriptor->invoke != nullptr)
+			succeeded = descriptor->invoke(*scene, entity);
+		if (!succeeded || (descriptor->has_result && !ValidPropertyPayload(descriptor->result_type, call_result)))
 			return false;
-		if (descriptor->invoke_component != nullptr)
-			return descriptor->invoke_component(component);
-		return descriptor->invoke != nullptr && descriptor->invoke(*scene, entity);
+		result = call_result;
+		return true;
 	}
 
 	void ObjectRuntime::Start()

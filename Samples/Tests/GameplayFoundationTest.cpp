@@ -163,27 +163,30 @@ namespace
 		return true;
 	}
 
-	bool AddNativeBasePoints(void* component, std::span<const uint64_t> arguments) noexcept
+	bool AddNativeBasePoints(void* component, std::span<const uint64_t> arguments, uint64_t& result) noexcept
 	{
-		if (arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max())
+		if (component == nullptr || arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max())
 			return false;
 		auto& points = static_cast<NativeBaseComponent*>(component)->points;
 		const auto amount = static_cast<uint32_t>(arguments.front());
 		if (points > std::numeric_limits<uint32_t>::max() - amount)
 			return false;
 		points += amount;
+		result = points;
 		return true;
 	}
 
-	bool AddNativeDerivedPoints(void* component, std::span<const uint64_t> arguments) noexcept
+	bool AddNativeDerivedPoints(void* component, std::span<const uint64_t> arguments, uint64_t& result) noexcept
 	{
-		if (arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max() / 2u)
+		if (component == nullptr || arguments.size() != 1 ||
+			arguments.front() > std::numeric_limits<uint32_t>::max() / 2u)
 			return false;
 		const auto amount = static_cast<uint32_t>(arguments.front()) * 2u;
 		auto& points = static_cast<NativeDerivedComponent*>(component)->base.points;
 		if (points > std::numeric_limits<uint32_t>::max() - amount)
 			return false;
 		points += amount;
+		result = points;
 		return true;
 	}
 
@@ -257,6 +260,8 @@ int main()
 	inherited_typed_call.id = INHERITED_TYPED_CALL;
 	inherited_typed_call.name = "AddPoints";
 	inherited_typed_call.parameters = {PropertyType::U32};
+	inherited_typed_call.has_result = true;
+	inherited_typed_call.result_type = PropertyType::U32;
 	inherited_typed_call.invoke_component_with_args = AddNativeBasePoints;
 	FunctionDescriptor base_only_call;
 	base_only_call.id = INHERITED_BASE_ONLY_CALL;
@@ -307,6 +312,9 @@ int main()
 	FunctionDescriptor invalid_typed_override = inherited_typed_call;
 	invalid_typed_override.parameters = {PropertyType::I32};
 	invalid_typed_override.invoke_component_with_args = AddNativeDerivedPoints;
+	FunctionDescriptor invalid_typed_result_override = inherited_typed_call;
+	invalid_typed_result_override.result_type = PropertyType::I32;
+	invalid_typed_result_override.invoke_component_with_args = AddNativeDerivedPoints;
 	FunctionDescriptor override_typed_call = inherited_typed_call;
 	override_typed_call.invoke_component_with_args = AddNativeDerivedPoints;
 	FunctionDescriptor too_many_parameters = inherited_typed_call;
@@ -316,6 +324,7 @@ int main()
 	if (!Check(!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_override) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_result_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, too_many_parameters) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_parameter_type),
 		"native override changed its stable identity") ||
@@ -355,6 +364,7 @@ int main()
 	const wi::ecs::Entity derived_entity = inheritance_runtime.Resolve(derived_actor);
 	float inherited_read = 0;
 	float derived_read = 0;
+	uint64_t points_result = 0;
 	if (!Check(derived_actor.IsValid() && inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_BASE_TYPE) &&
 			!inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_OTHER_TYPE) &&
 		inheritance_registry.GetComponentAs(inheritance_scene, derived_entity, INHERITANCE_DERIVED_TYPE,
@@ -376,8 +386,9 @@ int main()
 			native_derived_component.base.points == 0,
 			"typed native calls must reject missing and out-of-range arguments") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_TYPED_CALL,
-				std::array<uint64_t, 1>{5}) && native_derived_component.base.points == 10,
-			"typed native calls must dispatch through the derived component adapter") ||
+				std::array<uint64_t, 1>{5}, points_result) && native_derived_component.base.points == 10 &&
+			points_result == 10,
+			"typed native calls must return values through the derived component adapter") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
 			native_derived_component.base.inherited_calls == 1,
 			"native inherited base-only function did not receive an adjusted component pointer") ||

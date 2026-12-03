@@ -80,8 +80,12 @@ namespace bitforge::scripting
 							return {};
 						parameters.push_back(*value_type);
 					}
+					const auto return_type = member.has_result ? ScriptPropertyValueType(member.result_type) :
+						std::optional<ValueType>{ValueType::Void};
+					if (!return_type)
+						return {};
 					if (!result.emplace(BindingId{id, member.id},
-						Signature{std::move(parameters), ValueType::Void}).second)
+						Signature{std::move(parameters), *return_type}).second)
 						return {};
 				}
 				for (const auto& property : owner->properties)

@@ -418,8 +418,18 @@ namespace bitforge::scripting
 					return false;
 				native_arguments[i] = ToStoredScriptValue(*type, arguments[i]);
 			}
-			return binding.runtime.Invoke(binding.actor, id.type, id.member,
-				std::span<const std::uint64_t>{native_arguments.data(), arguments.size()});
+			std::uint64_t native_result = 0;
+			if (!binding.runtime.Invoke(binding.actor, id.type, id.member,
+				std::span<const std::uint64_t>{native_arguments.data(), arguments.size()}, native_result))
+				return false;
+			if (function->has_result)
+			{
+				const auto type = ScriptPropertyValueType(function->result_type);
+				if (!type)
+					return false;
+				result = FromStoredScriptValue(*type, native_result);
+			}
+			return true;
 		}, strings, structs, objects, strong_objects};
 	}
 

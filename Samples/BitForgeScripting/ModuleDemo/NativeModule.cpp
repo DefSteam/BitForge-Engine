@@ -23,7 +23,7 @@ namespace
 		return component;
 	}
 
-	bool AddCampaignPoints(void* component, std::span<const uint64_t> arguments) noexcept
+	bool AddCampaignPoints(void* component, std::span<const uint64_t> arguments, uint64_t& result) noexcept
 	{
 		if (component == nullptr || arguments.size() != 1 ||
 			arguments.front() > std::numeric_limits<uint32_t>::max())
@@ -33,6 +33,7 @@ namespace
 		if (score > std::numeric_limits<uint32_t>::max() - points)
 			return false;
 		score += points;
+		result = score;
 		return true;
 	}
 
@@ -76,6 +77,8 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	function.id = add_campaign_points_function;
 	function.name = "AddCampaignPoints";
 	function.parameters = {wi::gameplay::PropertyType::U32};
+	function.has_result = true;
+	function.result_type = wi::gameplay::PropertyType::U32;
 	function.invoke_component_with_args = AddCampaignPoints;
 	return registry.RegisterFunction(sample_native_actor_type, std::move(function));
 }
