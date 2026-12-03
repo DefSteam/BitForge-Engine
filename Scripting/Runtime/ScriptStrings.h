@@ -44,6 +44,42 @@ namespace bitforge::scripting
 		}
 	};
 
+	// Converts a validated non-owning object value into a strong value held by
+	// an invocation-owned retention domain. The domain must outlive every frame
+	// and suspended continuation that can observe its strong tokens.
+	struct StrongObjectAccess
+	{
+		void* context = nullptr;
+		bool (*create)(void*, Scalar, Scalar&) noexcept = nullptr;
+		bool (*to_object)(void*, Scalar, Scalar&) noexcept = nullptr;
+		bool (*validate)(void*, Scalar) noexcept = nullptr;
+
+		bool Create(Scalar object, Scalar& strong) const noexcept
+		{
+			if (object == 0)
+			{
+				strong = 0;
+				return true;
+			}
+			return create && create(context, object, strong);
+		}
+
+		bool ToObject(Scalar strong, Scalar& object) const noexcept
+		{
+			if (strong == 0)
+			{
+				object = 0;
+				return true;
+			}
+			return to_object && to_object(context, strong, object);
+		}
+
+		bool Valid(Scalar strong) const noexcept
+		{
+			return strong == 0 || (validate && validate(context, strong));
+		}
+	};
+
 	// Handles name immutable bytes in one host-owned domain. Zero is the
 	// universal empty string. Borrowed bytes expire when the domain is reset.
 	struct StringAccess

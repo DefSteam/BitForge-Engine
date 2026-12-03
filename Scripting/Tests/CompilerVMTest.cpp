@@ -3,6 +3,7 @@
 #include "EngineBinding.h"
 #include "EngineBindingSignatures.h"
 #include "StringStorage.h"
+#include "ScriptObjectStorage.h"
 #include "StructStorage.h"
 #include "wiScene.h"
 
@@ -1816,6 +1817,28 @@ namespace
 			stale_object_write_native.fault == stale_object_write.fault &&
 			object_instance.ReadObject(391, stored_target) && stored_target == target_entity,
 			"stale object tokens are rejected at the VM and native entry boundary without changing stored state");
+		StrongObjectStorage strong_objects(runtime);
+		const auto strong_access = strong_objects.Access();
+		auto managed_target = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Strong script value target");
+		const auto managed_handle = managed_target.Handle();
+		const auto managed_token = EncodeU64(runtime.ObjectValue(managed_handle));
+		Scalar strong_token = 0;
+		Scalar promoted_object = 0;
+		Require(managed_target.IsValid() && managed_token != 0 && strong_access.Create(managed_token, strong_token) &&
+			strong_access.Valid(strong_token) && strong_objects.Count() == 1 &&
+			strong_access.ToObject(strong_token, promoted_object) && promoted_object == managed_token,
+			"invocation strong-object storage retains a managed actor and round-trips its weak token");
+		const auto unmanaged_token = EncodeU64(runtime.ObjectValue(original));
+		Scalar rejected_strong = 0;
+		Require(unmanaged_token != 0 && !strong_access.Create(unmanaged_token, rejected_strong),
+			"invocation strong-object storage rejected an unmanaged scene actor");
+		managed_target.Reset();
+		Require(runtime.CollectManagedActors() == 0 && strong_access.Valid(strong_token),
+			"invocation strong-object storage roots a managed target after its external reference is released");
+		strong_objects.Reset();
+		Require(!strong_access.Valid(strong_token) && runtime.CollectManagedActors() == 1 &&
+			runtime.Resolve(managed_handle) == wi::ecs::INVALID_ENTITY,
+			"resetting invocation strong-object storage releases and invalidates its managed target");
 		auto invalid_member = boost;
 		invalid_member.members.at(350).default_value = "nan";
 		const Source* invalid_member_inputs[]{&invalid_member};

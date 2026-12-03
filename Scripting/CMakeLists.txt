@@ -19,8 +19,13 @@ target_include_directories(BitForgeScriptCppBackend PUBLIC Native)
 target_link_libraries(BitForgeScriptCppBackend PUBLIC BitForgeScriptCompiler)
 bitforge_enable_exceptions(BitForgeScriptCppBackend)
 
-add_library(BitForgeScriptValues STATIC Runtime/StringStorage.cpp Runtime/StructStorage.cpp)
+add_library(BitForgeScriptValues STATIC
+    Runtime/StringStorage.cpp
+    Runtime/StructStorage.cpp
+    Runtime/ScriptObjectStorage.cpp
+)
 target_include_directories(BitForgeScriptValues PUBLIC Runtime)
+target_link_libraries(BitForgeScriptValues PUBLIC WickedEngine)
 target_compile_features(BitForgeScriptValues PUBLIC cxx_std_20)
 bitforge_enable_exceptions(BitForgeScriptValues)
 
