@@ -31,8 +31,10 @@ namespace bitforge::editor
 		bool UpdatesScene() const noexcept;
 		bool Text(std::string_view utf8) noexcept;
 		bool CanExit() noexcept;
-	std::size_t ProjectAssetCount() const noexcept;
-	std::filesystem::path ProjectAssetPath(std::size_t index) const;
+		std::size_t ProjectAssetCount() const noexcept;
+		std::filesystem::path ProjectAssetPath(std::size_t index) const;
+		std::size_t ProjectContentRootCount() const noexcept;
+		std::filesystem::path ProjectContentRootPath(std::size_t index) const;
 		void Release() noexcept;
 		struct Placement
 		{

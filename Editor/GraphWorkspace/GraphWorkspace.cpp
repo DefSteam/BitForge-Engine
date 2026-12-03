@@ -4188,6 +4188,19 @@ namespace bitforge::editor
 		return asset->second.file;
 	}
 
+	std::size_t GraphWorkspace::ProjectContentRootCount() const noexcept
+	{
+		return state ? state->project_assets.Configuration().content_roots.size() : 0;
+	}
+
+	std::filesystem::path GraphWorkspace::ProjectContentRootPath(std::size_t index) const
+	{
+		if (!state || index >= state->project_assets.Configuration().content_roots.size())
+			return {};
+		return (state->project_file.parent_path() /
+			state->project_assets.Configuration().content_roots[index]).lexically_normal();
+	}
+
 	void GraphWorkspace::Release() noexcept { state.reset(); }
 
 	void GraphWorkspace::Update(const wi::Canvas& view,wi::scene::Scene& authored,

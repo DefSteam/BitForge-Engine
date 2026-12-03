@@ -1,6 +1,8 @@
 #include "stdafx.h"
 #include "ContentBrowserWindow.h"
 
+#include <set>
+
 using namespace wi::ecs;
 using namespace wi::scene;
 
@@ -271,6 +273,20 @@ void ContentBrowserWindow::RefreshContent()
 			current_selection = SELECTION_GRAPHS;
 		}
 	}
+	if (editor->graphWorkspace.ProjectContentRootCount() != 0)
+	{
+		wi::gui::Button& button = folderButtons[SELECTION_PROJECT_CONTENT];
+		button.Create("Project Content");
+		button.SetTooltip("Supported files under the open project's content roots");
+		button.SetLocalizationEnabled(false);
+		button.SetSize(XMFLOAT2(wid, hei));
+		button.OnClick([this](wi::gui::EventArgs args) {
+			SetSelection(SELECTION_PROJECT_CONTENT);
+		});
+		AddWidget(&button, wi::gui::Window::AttachmentOptions::NONE);
+		if (current_selection == SELECTION_COUNT)
+			current_selection = SELECTION_PROJECT_CONTENT;
+	}
 
 	for (size_t i = 0; i < editor->recentFolders.size(); ++i)
 	{
@@ -351,6 +367,43 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 				const std::filesystem::path path = editor->graphWorkspace.ProjectAssetPath(i);
 				if (!path.empty())
 					AddItem(path.string(), ICON_SCRIPT);
+			}
+			break;
+		case SELECTION_PROJECT_CONTENT:
+			{
+				static const std::set<std::string> supported_extensions{
+					"LUA", "BF", "BFPROJ", "WISCENE", "OBJ", "GLTF", "GLB", "VRM", "VRMA", "FBX", "PLY",
+					"H", "CPP", "TXT", "MP4", "WEBM", "OGV", "WAV", "OGG", "MP3",
+					"FLAC", "PNG", "JPG", "JPEG", "BMP", "TGA", "DDS", "HDR", "EXR"
+				};
+				for (std::size_t root_index = 0; root_index < editor->graphWorkspace.ProjectContentRootCount(); ++root_index)
+				{
+					const auto root = editor->graphWorkspace.ProjectContentRootPath(root_index);
+					std::error_code error;
+					std::filesystem::recursive_directory_iterator it(root, error);
+					const std::filesystem::recursive_directory_iterator end;
+					for (; !error && it != end; it.increment(error))
+					{
+						if (!it->is_regular_file(error) || error)
+							continue;
+						const auto extension = wi::helper::toUpper(it->path().extension().string().substr(1));
+						if (!supported_extensions.contains(extension))
+							continue;
+						const std::string icon = extension == "LUA" || extension == "BF" || extension == "BFPROJ" ? ICON_SCRIPT :
+							(extension == "WISCENE" || extension == "OBJ" || extension == "GLTF" ||
+							 extension == "GLB" || extension == "VRM" || extension == "FBX" || extension == "PLY") ? ICON_OBJECT :
+							extension == "VRMA" ? ICON_ANIMATION : ICON_OBJECT;
+						AddItem(it->path().string(), icon);
+					}
+				}
+				if (editor->graphWorkspace.ProjectContentRootCount() == 1)
+				{
+					const auto root = editor->graphWorkspace.ProjectContentRootPath(0).string();
+					openFolderButton.Create(ICON_OPEN " Open project content folder");
+					openFolderButton.SetSize(XMFLOAT2(60, 60));
+					openFolderButton.OnClick([root](wi::gui::EventArgs args) { wi::helper::OpenUrl(root); });
+					AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+				}
 			}
 			break;
 		case SELECTION_ALL:
