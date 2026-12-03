@@ -1046,6 +1046,67 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckLifecycleEventOrdering(const TypeRegistry& registry)
+	{
+		struct Event
+		{
+			Id asset = 0;
+			Id graph = 0;
+		};
+		struct Recorder
+		{
+			std::array<Event, 8> events{};
+			std::size_t count = 0;
+		};
+		Recorder recorder;
+		const LifecycleBackend backend{
+			&recorder,
+			+[](void*, FunctionId id) noexcept {
+				return (id.asset == 8801 || id.asset == 8802) && (id.graph == 11 || id.graph == 12 || id.graph == 13);
+			},
+			+[](void* context, FunctionId id, NativeHost) noexcept {
+				auto& output = *static_cast<Recorder*>(context);
+				if (output.count < output.events.size())
+					output.events[output.count++] = {id.asset, id.graph};
+				return RunResult{};
+			}
+		};
+
+		wi::scene::Scene scene;
+		wi::gameplay::ObjectRuntime setup(scene, registry);
+		const auto first = setup.CreateActor(ACTOR_COMPONENT_TYPE, "First lifecycle actor");
+		const auto second = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Second lifecycle actor");
+		Require(first && second, "create actors for lifecycle ordering");
+		for (const auto [actor, asset] : {std::pair{first, Id{8801}}, std::pair{second, Id{8802}}})
+		{
+			auto& attachment = scene.actor_scripts.Create(setup.Resolve(actor));
+			attachment.asset = asset;
+			attachment.start = 11;
+			attachment.update = 12;
+			attachment.stop = 13;
+		}
+		ScriptWorld world(scene, registry);
+		Require(world.Start(backend), "start both lifecycle actors");
+		Require(recorder.count == 2 && recorder.events[0].asset == 8801 && recorder.events[0].graph == 11 &&
+			recorder.events[1].asset == 8802 && recorder.events[1].graph == 11,
+			"start events follow actor-script component order");
+		Require(world.Update(1.0f / 60.0f) && recorder.count == 4 &&
+			recorder.events[2].asset == 8801 && recorder.events[2].graph == 12 &&
+			recorder.events[3].asset == 8802 && recorder.events[3].graph == 12,
+			"update events follow actor-script component order");
+		const auto stop_handler = world.AddStopHandler(&recorder, +[](void* context) noexcept {
+			auto& output = *static_cast<Recorder*>(context);
+			if (output.count < output.events.size())
+				output.events[output.count++] = {};
+		});
+		Require(stop_handler != 0, "register a stop handler for event ordering");
+		world.Stop();
+		Require(recorder.count == 7 && recorder.events[4].asset == 0 && recorder.events[4].graph == 0 &&
+			recorder.events[5].asset == 8802 && recorder.events[5].graph == 13 &&
+			recorder.events[6].asset == 8801 && recorder.events[6].graph == 13,
+			"world stop handlers precede reverse-order stop events for successfully started actors");
+	}
+
 	void CheckInheritedClassSchemaReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
 		const TypeRegistry& registry, const BindingSignatures& bindings)
 	{
@@ -2547,6 +2608,7 @@ int main(int argc, char** argv)
 		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
+		CheckLifecycleEventOrdering(registry);
 		CheckInheritedClassSchemaReload(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckStrings(samples, toolchain, registry);
