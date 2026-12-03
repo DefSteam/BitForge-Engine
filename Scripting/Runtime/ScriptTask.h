@@ -37,6 +37,7 @@ namespace bitforge::scripting
 
 	private:
 		friend class ScriptTaskGroup;
+		// A pre-completion call is ignored so worker execution retains its roots.
 		void ReleaseStrongRoots() noexcept;
 		struct State;
 		explicit ScriptTask(std::shared_ptr<State> state) : state(std::move(state)) {}

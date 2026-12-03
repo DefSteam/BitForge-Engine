@@ -240,7 +240,9 @@ namespace bitforge::scripting
 
 	void ScriptTask::ReleaseStrongRoots() noexcept
 	{
-		if (state)
+		// The worker reads this shared pointer while executing. Completion's
+		// release store/acquire load makes the reset safe only after Execute ends.
+		if (state && Ready())
 			state->strong_roots.reset();
 	}
 
