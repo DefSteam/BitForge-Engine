@@ -154,6 +154,38 @@ if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1700/1780 returned 2\\.0000000
     message(FATAL_ERROR "binary64 CLI test lost precision: ${output}${error}")
 endif()
 
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 500 540 0.200000003 0.1
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 500/540 returned 0\\.200000003")
+    message(FATAL_ERROR "binary32 CLI parsing or result formatting lost precision: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 500 520 true 1.25 2.0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 500/520 returned 1")
+    message(FATAL_ERROR "binary32 function arguments were not parsed: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 500 560 inf 1.0 0.0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 500/560 returned inf")
+    message(FATAL_ERROR "binary32 infinity result could not be asserted: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 500 560 nan 0.0 0.0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 500/560 returned nan")
+    message(FATAL_ERROR "binary32 NaN result could not be asserted: ${output}${error}")
+endif()
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 500 540 1.0 not-a-float
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "invalid f32 argument at slot 0")
+    message(FATAL_ERROR "binary32 argument validation accepted malformed input: ${output}${error}")
+endif()
+
+execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 1700 1760 nan 0.0 0.0
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 1700/1760 returned nan")
+    message(FATAL_ERROR "binary64 NaN result could not be asserted: ${output}${error}")
+endif()
+
 execute_process(COMMAND "${CLI}" test "${SAMPLE_DIR}/NativeDemo.bfproj" 2000 2321 18446744073709551615 18446744073709551614 1
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0 OR NOT output MATCHES "PASS 2000/2321 returned 18446744073709551615")

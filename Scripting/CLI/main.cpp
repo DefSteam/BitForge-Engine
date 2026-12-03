@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -390,24 +391,32 @@ namespace
 				value = EncodeU64(id);
 				return true;
 			}
-			if (type == ValueType::Bool && ParseScalarLiteral(type, text, value))
-				return true;
-			if (type == ValueType::U32 || IsWideScalar(type))
+			if (type == ValueType::F32 || type == ValueType::F64)
+			{
+				const bool nan = text == "nan" || text == "+nan" || text == "-nan";
+				if (type == ValueType::F32)
+				{
+					if (nan) { value = EncodeF32(std::numeric_limits<float>::quiet_NaN()); return true; }
+					if (text == "inf" || text == "+inf") { value = EncodeF32(std::numeric_limits<float>::infinity()); return true; }
+					if (text == "-inf") { value = EncodeF32(-std::numeric_limits<float>::infinity()); return true; }
+				}
+				else
+				{
+					if (nan) { value = EncodeF64(std::numeric_limits<double>::quiet_NaN()); return true; }
+					if (text == "inf" || text == "+inf") { value = EncodeF64(std::numeric_limits<double>::infinity()); return true; }
+					if (text == "-inf") { value = EncodeF64(-std::numeric_limits<double>::infinity()); return true; }
+				}
+			}
+			if (type == ValueType::Bool || IsNumeric(type))
 				return ParseScalarLiteral(type, text, value);
-			std::int32_t narrow;
-			if (!ParseInteger(text, narrow))
-				return false;
-			if (type == ValueType::Bool && !ValidScalar(type, narrow))
-				return false;
-			value = narrow;
-			return true;
+			return false;
 		};
 		if (argument_text.size() != signature.parameters.size())
 			return Report(path, {0, "test arguments must match the function's parameter count"});
 		std::vector<Scalar> arguments(argument_text.size());
 		const auto type_label = [](ValueType type) {
-			return IsWideScalar(type) || type == ValueType::Bool || type == ValueType::String || IsEnumType(type) ?
-				TypeName(type) : std::string("32-bit integer");
+			return type == ValueType::I32 || type == ValueType::U32 ?
+				std::string("32-bit integer") : std::string(TypeName(type));
 		};
 		for (std::size_t i = 0; i < arguments.size(); ++i)
 			if (!parse(signature.parameters[i], argument_text[i], arguments[i]))
@@ -417,8 +426,19 @@ namespace
 		if (signature.result != ValueType::String && !parse(signature.result, expected_text, expected))
 			return Report(path, {0, "invalid expected " + type_label(signature.result) + " result"});
 		const auto format = [&](Scalar value) {
+			if (signature.result == ValueType::F32)
+			{
+				if (std::isnan(DecodeF32(value)))
+					return std::string("nan");
+				char buffer[64];
+				const auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), DecodeF32(value),
+					std::chars_format::general, std::numeric_limits<float>::max_digits10);
+				return std::string(buffer, formatted.ptr);
+			}
 			if (signature.result == ValueType::F64)
 			{
+				if (std::isnan(DecodeF64(value)))
+					return std::string("nan");
 				char buffer[64];
 				const auto formatted = std::to_chars(buffer, buffer + sizeof(buffer), DecodeF64(value),
 					std::chars_format::general);
@@ -460,7 +480,20 @@ namespace
 			std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << std::quoted(actual) << '\n';
 			return 0;
 		}
-		if (result.value != expected)
+		bool matches = result.value == expected;
+		if (signature.result == ValueType::F32)
+		{
+			const auto actual = DecodeF32(result.value);
+			const auto wanted = DecodeF32(expected);
+			matches = actual == wanted || (std::isnan(actual) && std::isnan(wanted));
+		}
+		else if (signature.result == ValueType::F64)
+		{
+			const auto actual = DecodeF64(result.value);
+			const auto wanted = DecodeF64(expected);
+			matches = actual == wanted || (std::isnan(actual) && std::isnan(wanted));
+		}
+		if (!matches)
 			return Report(path, {0, "expected " + format(expected) + ", received " + format(result.value)});
 		std::cout << "PASS " << entry.asset << '/' << entry.graph << " returned " << format(result.value) << '\n';
 		return 0;

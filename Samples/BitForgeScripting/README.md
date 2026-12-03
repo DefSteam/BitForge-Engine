@@ -11,6 +11,7 @@ Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 700 84
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1000 1001 2147483647 2147483647
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1300 1341 42
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 1700 1780 2.0000000000000004 1.0000000000000002
+Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 500 540 0.200000003 0.1
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 2000 2321 18446744073709551615 18446744073709551614 1
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3000 3141 4294967295
 Build/Scripting/bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3300 3301 -17 1e20
@@ -38,6 +39,8 @@ The source file groups pins under nodes and nodes under graphs. References use d
 `WideInteger/Bits.bf` shows fixed-width integer bit operations and shifts. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3400 3441 -1 -9223372036854775808 63` to check sign extension on an `i64` right shift. Graph 3401 reports an arithmetic fault for a shift count of 32 on an `i32` value.
 
 `WideInteger/Arithmetic.bf` demonstrates checked integer remainder and signed or floating-point negation. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4000 4021 0 -9223372036854775808 -1` to check the remainder at the signed division overflow boundary. Graph 4201 attempts to negate the minimum `i64` and reports an arithmetic fault at that node.
+
+The CLI test runner reads each argument type from the selected function signature. It accepts decimal `f32`/`f64` values, `inf`, `-inf`, or `nan` for floating-point assertions, integers, Booleans, enum case IDs, and strings. Floating results print enough digits to round-trip through their declared precision; the `0.1 * 2.0` `f32` sample prints `0.200000003`.
 
 `ControlFlow/Recover.bf` demonstrates the **try convert** execution node. Graph 3301 returns 42 for input 42.75. For input `1e20` it follows **failure** and returns the negated fallback, -17. Graph 3341 joins both paths at the same return node and uses the unsigned maximum as its fallback.
 
