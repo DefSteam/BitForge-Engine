@@ -701,10 +701,43 @@ namespace
 		} while (waited < 0 && errno == EINTR);
 		Require(waited == process && WIFEXITED(status) && WEXITSTATUS(status) == 0,
 			"a fresh process compiles and stores a native object in the persistent cache");
+		std::filesystem::path persistent_cache_file;
+		for (const auto& entry : std::filesystem::directory_iterator(toolchain.cache_directory))
+			if (entry.path().extension() == ".bfobj")
+			{
+				persistent_cache_file = entry.path();
+				break;
+			}
+		Require(!persistent_cache_file.empty(), "persistent cache writer created an object entry");
+		{
+			std::ifstream input_file(persistent_cache_file, std::ios::binary);
+			std::string bytes((std::istreambuf_iterator<char>(input_file)), std::istreambuf_iterator<char>());
+			Require(input_file.is_open() && bytes.size() > 24 && bytes.starts_with(std::string_view("BFPOBJ1\0", 8)),
+				"persistent cache object envelope is readable");
+			std::uint64_t key_size = 0;
+			for (unsigned shift = 0; shift < 64; shift += 8)
+				key_size |= static_cast<std::uint64_t>(static_cast<unsigned char>(bytes[8 + shift / 8])) << shift;
+			const auto object_offset = 16 + static_cast<std::size_t>(key_size);
+			Require(object_offset < bytes.size(), "persistent cache entry contains object bytes");
+			bytes[object_offset] ^= 0x7f; // Keep the cache envelope and key valid; damage the ELF object.
+			std::ofstream output_file(persistent_cache_file, std::ios::binary | std::ios::trunc);
+			output_file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+			Require(bool(output_file), "corrupt cached object while preserving its envelope");
+		}
 		auto persistent_source = Read(samples / "Source" / "Answer.bf");
 		persistent_source.id = 990002;
 		const FunctionId persistent_function{persistent_source.id, answer.graph};
 		const Source* persistent_input[]{&persistent_source};
+		DebugSession recovered_session(toolchain, {});
+		const auto recovery_start = std::chrono::steady_clock::now();
+		Require(recovered_session.ManualCompile(persistent_input), "compile after persistent cache corruption");
+		WaitForPatch(recovered_session);
+		const auto recovery = std::chrono::duration<double, std::milli>(
+			std::chrono::steady_clock::now() - recovery_start).count();
+		Require(recovered_session.Running() && recovered_session.Target(persistent_function) == TargetKind::Native &&
+			!recovered_session.LastNativeBuildReusedObject(),
+			"a damaged persistent object is rebuilt rather than failing native activation");
+		CheckValue(recovered_session, persistent_function, 42);
 		DebugSession persistent_session(toolchain, {});
 		const auto persistent_start = std::chrono::steady_clock::now();
 		Require(persistent_session.ManualCompile(persistent_input), "compile the persistent cache fixture");
@@ -713,10 +746,10 @@ namespace
 			std::chrono::steady_clock::now() - persistent_start).count();
 		Require(persistent_session.Running() && persistent_session.Target(persistent_function) == TargetKind::Native &&
 			persistent_session.LastNativeBuildReusedObject(),
-			"a second process reuses the content-addressed native object");
+			"a rebuilt persistent object is reused by a subsequent session");
 		CheckValue(persistent_session, persistent_function, 42);
 		std::cout << "Patch cache fixture activation: cold " << cold << " ms, memory " << warm
-			<< " ms, persistent " << persistent << " ms\n";
+			<< " ms, corrupt-entry recovery " << recovery << " ms, persistent " << persistent << " ms\n";
 	}
 
 	void CheckAbandonedPatchWorkspaceCleanup()

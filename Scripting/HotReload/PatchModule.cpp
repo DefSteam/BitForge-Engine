@@ -70,6 +70,20 @@ namespace bitforge::scripting
 				bytes += size;
 			}
 
+			void Erase(std::string_view key)
+			{
+				std::scoped_lock lock(mutex);
+				for (auto it = entries.begin(); it != entries.end(); ++it)
+				{
+					if (it->key == key)
+					{
+						bytes -= it->key.size() + it->object->size();
+						entries.erase(it);
+						return;
+					}
+				}
+			}
+
 		private:
 			struct Entry
 			{
@@ -612,7 +626,27 @@ namespace bitforge::scripting
 			return {};
 		if (!RunCompiler(toolchain, patch->directory, environment, flags,
 			{"-shared", object.string(), stamp.string(), "-o", module.string()}, {}, cancelled, error))
-			return {};
+		{
+			if (!patch->reused_object || cancelled.load(std::memory_order_acquire))
+				return {};
+
+			// A cache envelope can be intact while its object bytes are damaged.
+			// Treat the failed link as a cache miss and rebuild from the source
+			// already preprocessed for this exact compiler environment.
+			object_cache.Erase(key);
+			if (!persistent_key.empty())
+			{
+				std::error_code ignored;
+				std::filesystem::remove(PersistentCacheFile(PersistentCacheDirectory(toolchain), persistent_key), ignored);
+			}
+			error.clear();
+			patch->reused_object = false;
+			if (!RunCompiler(toolchain, patch->directory, environment, flags,
+				{"-c", preprocessed.string(), "-o", object.string()}, {}, cancelled, error) ||
+				!RunCompiler(toolchain, patch->directory, environment, flags,
+					{"-shared", object.string(), stamp.string(), "-o", module.string()}, {}, cancelled, error))
+				return {};
+		}
 
 		patch->library = dlopen(module.c_str(), RTLD_NOW | RTLD_LOCAL);
 		if (!patch->library)
