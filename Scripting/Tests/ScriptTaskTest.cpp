@@ -84,6 +84,22 @@ namespace
 				"parallel task stress keeps invocation results isolated");
 		}
 
+		auto loop = ScriptParallelLoop::Start(program, {200, 201}, 64, {}, error);
+		Require(loop.has_value(), error);
+		loop->Wait();
+		Require(loop->Ready() && loop->Size() == 64, "parallel loop joins each indexed invocation");
+		for (std::size_t index = 0; index < loop->Size(); ++index)
+		{
+			const auto result = loop->Result(index);
+			const auto value = static_cast<Scalar>(index);
+			const auto expected = value ? value * (value - 1) / 2 : 0;
+			Require(result && result->fault == Fault::None && result->value == expected,
+				"parallel loop preserves index order and isolated results");
+		}
+		auto empty_loop = ScriptParallelLoop::Start(program, {200, 201}, 0, {}, error);
+		Require(empty_loop && empty_loop->Ready() && empty_loop->Size() == 0,
+			"empty parallel loop completes without scheduling work");
+
 		auto faulting = ScriptTask::Start(program, {200, 240}, {13}, {}, error);
 		Require(faulting.has_value(), error);
 		faulting->Wait();
@@ -118,6 +134,31 @@ namespace
 			"reject worker tasks that could cross into engine thread-affine bindings");
 	}
 
+	void CheckParallelLoopValidation(const std::shared_ptr<const VerifiedBytecode>& program)
+	{
+		std::string error;
+		const auto missing = ScriptParallelLoop::Start(program, {200, 999}, 1, {}, error);
+		Require(!missing && error == "script parallel loop body does not exist",
+			"reject a missing parallel loop body");
+
+		BytecodeFunction no_index;
+		no_index.signature = {{}, ValueType::Void};
+		no_index.blocks = {0};
+		no_index.code = {{.opcode = Opcode::Return}};
+		no_index.source = {{{900, 901}, 902, 0}};
+		CompileError verification_error;
+		auto verified = VerifiedBytecode::Verify({{{900, 901}, std::move(no_index)}}, {}, verification_error);
+		Require(verified.has_value(), verification_error.message);
+		const auto wrong_signature = ScriptParallelLoop::Start(
+			std::make_shared<const VerifiedBytecode>(std::move(*verified)), {900, 901}, 1, {}, error);
+		Require(!wrong_signature && error == "script parallel loop body requires one i32 or u32 index parameter",
+			"reject parallel loop bodies without an integer index parameter");
+
+		const auto index_overflow = ScriptParallelLoop::Start(program, {200, 201}, 2'147'483'649u, {}, error);
+		Require(!index_overflow && error == "script parallel loop index exceeds the i32 range",
+			"reject an iteration count that cannot be represented by the i32 index");
+	}
+
 	void CheckCancellation(const Source& original)
 	{
 		auto source = original;
@@ -149,6 +190,27 @@ namespace
 		const auto result = task->Result();
 		Require(result && result->fault == Fault::Cancelled && result->location.node != 202,
 			"cancellation stops a running VM task at an instruction boundary with its source location");
+
+		auto parallel_source = source;
+		auto& parallel_graph = parallel_source.graphs.at(201);
+		std::erase(parallel_graph.edges, Edge{204, 218});
+		parallel_graph.nodes.at(216).pins.at(218).default_value = "1000000000";
+		const auto parallel_program = Compile(parallel_source);
+		auto parallel = ScriptParallelLoop::Start(parallel_program, {200, 201}, 8, limits, error);
+		Require(parallel.has_value(), error);
+		const auto parallel_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (!parallel->Running() && !parallel->Ready() && std::chrono::steady_clock::now() < parallel_deadline)
+			std::this_thread::yield();
+		Require(parallel->Running(), "parallel loop entered bytecode execution");
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		parallel->Cancel();
+		parallel->Wait();
+		for (std::size_t index = 0; index < parallel->Size(); ++index)
+		{
+			const auto child = parallel->Result(index);
+			Require(child && child->fault == Fault::Cancelled,
+				"parallel loop cancellation reaches every iteration before join");
+		}
 
 		ScriptTaskGroup cancelled_group;
 		for (int index = 0; index < 8; ++index)
@@ -200,6 +262,7 @@ int main(int argc, char** argv)
 		const auto program = Compile(source);
 		CheckValueTasks(program);
 		CheckBindingBoundary();
+		CheckParallelLoopValidation(program);
 		CheckCancellation(source);
 	}
 	catch (const std::exception& error)

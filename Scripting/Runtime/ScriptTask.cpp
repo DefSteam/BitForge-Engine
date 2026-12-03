@@ -3,6 +3,7 @@
 #include "wiJobSystem.h"
 
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -33,6 +34,46 @@ namespace bitforge::scripting
 		{
 			return type != ValueType::String && !IsStructType(type);
 		}
+
+		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, std::string& error)
+		{
+			const auto& functions = program.Functions();
+			std::set<FunctionId> visited;
+			std::vector<FunctionId> pending{entry};
+			while (!pending.empty())
+			{
+				const auto id = pending.back();
+				pending.pop_back();
+				if (!visited.insert(id).second)
+					continue;
+				const auto function = functions.find(id);
+				if (function == functions.end())
+				{
+					error = "script task call target is missing";
+					return false;
+				}
+				const auto& body = function->second;
+				if (!WorkerSafe(body.signature.result) ||
+					!std::ranges::all_of(body.signature.parameters, WorkerSafe) ||
+					!std::ranges::all_of(body.registers, WorkerSafe) ||
+					!std::ranges::all_of(body.locals, [&](const LocalSlot& local) { return WorkerSafe(local.type); }))
+				{
+					error = "script tasks currently support scalar values only";
+					return false;
+				}
+				for (const auto& operation : body.code)
+				{
+					if (operation.opcode == Opcode::Native)
+					{
+						error = "script task call graphs cannot access engine bindings";
+						return false;
+					}
+					if (operation.opcode == Opcode::Call)
+						pending.push_back(operation.callee);
+				}
+			}
+			return true;
+		}
 	}
 
 	std::optional<ScriptTask> ScriptTask::Start(std::shared_ptr<const VerifiedBytecode> program,
@@ -57,40 +98,8 @@ namespace bitforge::scripting
 			return std::nullopt;
 		}
 
-		std::set<FunctionId> visited;
-		std::vector<FunctionId> pending{entry};
-		while (!pending.empty())
-		{
-			const auto id = pending.back();
-			pending.pop_back();
-			if (!visited.insert(id).second)
-				continue;
-			const auto function = functions.find(id);
-			if (function == functions.end())
-			{
-				error = "script task call target is missing";
-				return std::nullopt;
-			}
-			const auto& body = function->second;
-			if (!WorkerSafe(body.signature.result) ||
-				!std::ranges::all_of(body.signature.parameters, WorkerSafe) ||
-				!std::ranges::all_of(body.registers, WorkerSafe) ||
-				!std::ranges::all_of(body.locals, [&](const LocalSlot& local) { return WorkerSafe(local.type); }))
-			{
-				error = "script tasks currently support scalar values only";
-				return std::nullopt;
-			}
-			for (const auto& operation : body.code)
-			{
-				if (operation.opcode == Opcode::Native)
-				{
-					error = "script task call graphs cannot access engine bindings";
-					return std::nullopt;
-				}
-				if (operation.opcode == Opcode::Call)
-					pending.push_back(operation.callee);
-			}
-		}
+		if (!WorkerSafeCallGraph(*program, entry, error))
+			return std::nullopt;
 
 		auto task = std::make_shared<State>();
 		task->program = std::move(program);
@@ -142,6 +151,125 @@ namespace bitforge::scripting
 		if (!Ready())
 			return std::nullopt;
 		return state->result;
+	}
+
+	struct ScriptParallelLoop::State
+	{
+		~State()
+		{
+			cancelled.store(true, std::memory_order_release);
+			wi::jobsystem::Wait(job);
+		}
+
+		std::shared_ptr<const VerifiedBytecode> program;
+		FunctionId body;
+		ValueType index_type = ValueType::I32;
+		Limits limits;
+		wi::jobsystem::context job;
+		std::atomic_bool cancelled = false;
+		std::atomic_bool started = false;
+		std::atomic_bool completed = false;
+		std::atomic_uint32_t finished = 0;
+		std::vector<RunResult> results;
+	};
+
+	std::optional<ScriptParallelLoop> ScriptParallelLoop::Start(std::shared_ptr<const VerifiedBytecode> program,
+		FunctionId body, std::uint32_t count, Limits limits, std::string& error)
+	{
+		error.clear();
+		if (!program)
+		{
+			error = "script parallel loop requires verified bytecode";
+			return std::nullopt;
+		}
+		const auto function = program->Functions().find(body);
+		if (function == program->Functions().end())
+		{
+			error = "script parallel loop body does not exist";
+			return std::nullopt;
+		}
+		const auto& signature = function->second.signature;
+		if (signature.parameters.size() != 1 ||
+			(signature.parameters.front() != ValueType::I32 && signature.parameters.front() != ValueType::U32))
+		{
+			error = "script parallel loop body requires one i32 or u32 index parameter";
+			return std::nullopt;
+		}
+		if (signature.parameters.front() == ValueType::I32 &&
+			count > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) + 1u)
+		{
+			error = "script parallel loop index exceeds the i32 range";
+			return std::nullopt;
+		}
+		if (!WorkerSafeCallGraph(*program, body, error))
+			return std::nullopt;
+
+		auto loop = std::make_shared<State>();
+		loop->program = std::move(program);
+		loop->body = body;
+		loop->index_type = signature.parameters.front();
+		loop->limits = limits;
+		loop->limits.cancellation = &loop->cancelled;
+		loop->results.resize(count);
+		if (count == 0)
+		{
+			loop->completed.store(true, std::memory_order_release);
+			return ScriptParallelLoop(std::move(loop));
+		}
+
+		wi::jobsystem::Dispatch(loop->job, count, 1, [state = loop.get()](wi::jobsystem::JobArgs args) noexcept
+		{
+			state->started.store(true, std::memory_order_release);
+			const Scalar index = state->index_type == ValueType::U32 ? EncodeU32(args.jobIndex) :
+				static_cast<Scalar>(args.jobIndex);
+			try
+			{
+				state->results[args.jobIndex] = Execute(*state->program, state->body,
+					std::span<const Scalar>{&index, 1}, {}, state->limits);
+			}
+			catch (...)
+			{
+				state->results[args.jobIndex] = {Fault::Runtime, 0, {state->body, 0, 0}};
+			}
+			if (state->finished.fetch_add(1, std::memory_order_acq_rel) + 1 == state->results.size())
+				state->completed.store(true, std::memory_order_release);
+		});
+		return ScriptParallelLoop(std::move(loop));
+	}
+
+	void ScriptParallelLoop::Cancel() noexcept
+	{
+		if (state && !state->completed.load(std::memory_order_acquire))
+			state->cancelled.store(true, std::memory_order_release);
+	}
+
+	bool ScriptParallelLoop::Running() const noexcept
+	{
+		return state && state->started.load(std::memory_order_acquire) &&
+			!state->completed.load(std::memory_order_acquire);
+	}
+
+	bool ScriptParallelLoop::Ready() const noexcept
+	{
+		return state && state->completed.load(std::memory_order_acquire);
+	}
+
+	void ScriptParallelLoop::Wait() const
+	{
+		if (state)
+			wi::jobsystem::Wait(state->job);
+	}
+
+	std::size_t ScriptParallelLoop::Size() const noexcept
+	{
+		return state ? state->results.size() : 0;
+	}
+
+	std::optional<RunResult> ScriptParallelLoop::Result(std::size_t index) const noexcept
+	{
+		if (!Ready() || index >= state->results.size())
+			return std::nullopt;
+		return state->results[index];
 	}
 
 	ScriptTaskGroup::~ScriptTaskGroup()

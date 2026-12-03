@@ -31,6 +31,27 @@ namespace bitforge::scripting
 		std::shared_ptr<State> state;
 	};
 
+	// A joined, side-effect-isolated parallel loop. Each iteration receives its
+	// zero-based index and writes one result slot; no engine host is available.
+	class ScriptParallelLoop
+	{
+	public:
+		static std::optional<ScriptParallelLoop> Start(std::shared_ptr<const VerifiedBytecode> program,
+			FunctionId body, std::uint32_t count, Limits limits, std::string& error);
+
+		void Cancel() noexcept;
+		bool Running() const noexcept;
+		bool Ready() const noexcept;
+		void Wait() const;
+		std::size_t Size() const noexcept;
+		std::optional<RunResult> Result(std::size_t index) const noexcept;
+
+	private:
+		struct State;
+		explicit ScriptParallelLoop(std::shared_ptr<State> state) : state(std::move(state)) {}
+		std::shared_ptr<State> state;
+	};
+
 	// A structured cancellation/join scope for independent ScriptTask children.
 	// It owns task handles and joins every child before leaving scope.
 	class ScriptTaskGroup
