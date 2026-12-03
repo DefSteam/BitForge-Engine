@@ -2,6 +2,8 @@ bitforge-source 2
 asset 390 class "Object References"
 member 391 variable "target" "object" "null"
 endmember
+member 392 variable "strong_target" "strong_object" "null"
+endmember
 graph 680 function "Read object target"
   node 6801 "entry"
     pin 6802 exec-out "then" "" ""
@@ -183,4 +185,58 @@ graph 750 event "Retain target during update"
   edge 7505 7515
   edge 7508 7514
   edge 7516 7518
+endgraph
+graph 760 function "Write strong object target"
+  node 7601 "entry"
+    pin 7602 exec-out "then" "" ""
+    endpin
+    pin 7603 data-out "target" "strong_object" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 7604 "member_set"
+    meta "member" "392"
+    pin 7605 exec-in "in" "" ""
+    endpin
+    pin 7606 data-in "arg0" "strong_object" ""
+    endpin
+    pin 7607 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7608 "return"
+    pin 7609 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 7602 7605
+  edge 7603 7606
+  edge 7607 7609
+endgraph
+graph 770 function "Read strong object target"
+  node 7701 "entry"
+    pin 7702 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7703 "local"
+    pin 7704 data-in "initial" "strong_object" "null"
+    endpin
+    pin 7705 data-out "value" "strong_object" ""
+    endpin
+  endnode
+  node 7706 "member_get"
+    meta "member" "392"
+    meta "result" "7703"
+    pin 7707 exec-in "in" "" ""
+    endpin
+    pin 7708 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7709 "return"
+    pin 7710 exec-in "in" "" ""
+    endpin
+    pin 7711 data-in "value" "strong_object" ""
+    endpin
+  endnode
+  edge 7702 7707
+  edge 7705 7711
+  edge 7708 7710
 endgraph

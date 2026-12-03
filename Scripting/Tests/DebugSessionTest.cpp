@@ -2041,6 +2041,53 @@ namespace
 			"completed paused update releases its strong roots");
 		pause_world.Stop();
 		Require(pause_world.Objects() == nullptr, "play-world runtime expires after stop");
+
+		wi::scene::Scene authored_scene;
+		wi::scene::Scene loaded_scene;
+		{
+			ObjectRuntime setup(authored_scene, registry);
+			const auto owner = setup.CreateActor(ACTOR_COMPONENT_TYPE, "Persistent strong field owner");
+			auto target = setup.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Persistent strong field target");
+			const auto owner_entity = setup.Resolve(owner);
+			const auto target_entity = setup.Resolve(target.Handle());
+			auto& attachment = authored_scene.actor_scripts.Create(owner_entity);
+			attachment.asset = source.id;
+			attachment.update = 720;
+			Require(target.IsValid() && attachment.InitializeStrongObject(392, target_entity),
+				"author a scene-persisted strong actor field");
+			wi::Archive archive;
+			archive.SetReadModeAndResetPos(false);
+			authored_scene.Serialize(archive);
+			archive.SetReadModeAndResetPos(true);
+			loaded_scene.Serialize(archive);
+		}
+		wi::ecs::Entity loaded_target = wi::ecs::INVALID_ENTITY;
+		Require(loaded_scene.actor_scripts.GetCount() == 1 &&
+			loaded_scene.actor_scripts[0].ReadStrongObject(392, loaded_target) &&
+			loaded_target != wi::ecs::INVALID_ENTITY && loaded_scene.gameplay_actors.GetComponent(loaded_target),
+			"scene serialization restores the strong field's remapped managed actor identity");
+		ScriptWorld persistent_world(loaded_scene, registry);
+		Require(persistent_world.Start(session.Lifecycle()), "start a world with a serialized strong actor field");
+		auto* persistent_objects = persistent_world.Objects();
+		const auto loaded_handle = persistent_objects->TrackActor(loaded_target);
+		Require(loaded_handle && persistent_objects->CollectManagedActors() == 0 &&
+			persistent_objects->Resolve(loaded_handle) == loaded_target,
+			"a serialized strong field reattaches ownership and roots its target at play startup");
+		persistent_world.Stop();
+		Require(loaded_scene.gameplay_actors.GetComponent(loaded_target) != nullptr,
+			"runtime teardown preserves adopted actors still owned by serialized strong fields");
+		ScriptWorld reopened_world(loaded_scene, registry);
+		Require(reopened_world.Start(session.Lifecycle()), "reattach serialized ownership in a reopened play world");
+		auto* reopened_objects = reopened_world.Objects();
+		const auto reopened_handle = reopened_objects->TrackActor(loaded_target);
+		Require(reopened_handle && reopened_objects->CollectManagedActors() == 0 &&
+			reopened_objects->Resolve(reopened_handle) == loaded_target,
+			"persistent field ownership survives runtime recreation");
+		Require(loaded_scene.actor_scripts[0].WriteStrongObject(392, wi::ecs::INVALID_ENTITY) &&
+			reopened_world.Update(1.0f / 60.0f) &&
+			reopened_objects->Resolve(reopened_handle) == wi::ecs::INVALID_ENTITY,
+			"clearing the persistent field releases its managed actor at the next safe point");
+		reopened_world.Stop();
 	}
 }
 

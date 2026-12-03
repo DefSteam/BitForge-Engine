@@ -1451,8 +1451,6 @@ namespace bitforge::scripting
 					if (!class_members || member.kind != MemberKind::Variable)
 						return Fail("only instance variable members are supported by this compiler slice");
 					const auto type = ParsePinType(member.type);
-					if (type && *type == ValueType::StrongObject)
-						return Fail("strong object values are invocation-local and cannot be class fields", member_id);
 					if (type && IsStructType(*type))
 					{
 						const auto schema = layouts.find(*type);

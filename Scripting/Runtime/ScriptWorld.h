@@ -4,6 +4,7 @@
 #include "wiGameplay.h"
 
 #include <memory>
+#include <map>
 
 namespace bitforge::scripting
 {
@@ -44,10 +45,12 @@ namespace bitforge::scripting
 		};
 
 		bool Run(wi::gameplay::ObjectHandle actor, Id asset, Id graph);
+		bool RefreshPersistentStrongFields();
 
 		wi::scene::Scene& scene;
 		const wi::gameplay::TypeRegistry& registry;
 		std::unique_ptr<wi::gameplay::ObjectRuntime> objects;
+		std::map<std::pair<wi::ecs::Entity, Id>, wi::gameplay::StrongObjectRef> persistent_strong_fields;
 		LifecycleBackend backend;
 		std::vector<Entry> entries;
 		std::size_t started = 0;

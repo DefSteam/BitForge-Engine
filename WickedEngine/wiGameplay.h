@@ -127,7 +127,7 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct, Object };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct, Object, StrongObject };
 		static constexpr size_t MaxStringBytes = 4 * 1024 * 1024;
 		static constexpr size_t MaxStructFields = 256;
 		static constexpr size_t MaxStructDepth = 16;
@@ -171,6 +171,9 @@ namespace wi::gameplay
 		bool InitializeObject(uint64_t id, wi::ecs::Entity entity);
 		bool ReadObject(uint64_t id, wi::ecs::Entity& entity) const;
 		bool WriteObject(uint64_t id, wi::ecs::Entity entity);
+		bool InitializeStrongObject(uint64_t id, wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY);
+		bool ReadStrongObject(uint64_t id, wi::ecs::Entity& entity) const;
+		bool WriteStrongObject(uint64_t id, wi::ecs::Entity entity);
 		bool InitializeStruct(uint64_t id, uint64_t struct_type, std::vector<StructField> fields);
 		// The view borrows scene storage until mutation of the component.
 		bool ReadStruct(uint64_t id, uint64_t struct_type, std::span<const StructField>& fields) const;
@@ -254,6 +257,12 @@ namespace wi::gameplay
 		// owner-thread safe point, CollectManagedActors() removes unreachable actors,
 		// including cycles formed by managed strong fields.
 		StrongObjectRef CreateManagedActor(TypeId type, const std::string& name);
+		// Reattaches a scene-serialized managed actor identity to this runtime.
+		// The actor must carry a registered gameplay component.
+		StrongObjectRef TrackManagedActor(wi::ecs::Entity entity);
+		// Preserve an actor whose strong identity is serialized in the scene when
+		// this runtime shuts down. The caller must retain the supplied reference.
+		bool PreserveManagedActorInScene(const StrongObjectRef& reference);
 		StrongObjectRef Retain(ObjectHandle handle) const;
 		WeakObjectRef Weaken(const StrongObjectRef& reference) const;
 		StrongObjectRef Lock(const WeakObjectRef& reference) const;
@@ -298,6 +307,7 @@ namespace wi::gameplay
 			bool active = false;
 			bool started = false;
 			bool managed = false;
+			bool destroy_on_runtime_shutdown = false;
 			mutable wi::allocator::weak_ptr<detail::ManagedObjectState> managed_state;
 		};
 

@@ -430,6 +430,17 @@ namespace
 		Require(migrated.ReadStruct(21, 5292, stored) && std::ranges::equal(stored, nested),
 			"version-six preserves nested nominal types, enum cases and string bytes");
 
+		constexpr wi::ecs::Entity persisted_target = 123456789;
+		Require(legacy.InitializeStrongObject(22, persisted_target), "initialize serialized strong object field");
+		serializer.version = 8;
+		wi::Archive v8;
+		legacy.Serialize(v8, serializer);
+		v8.SetReadModeAndResetPos(true);
+		migrated.Serialize(v8, serializer);
+		wi::ecs::Entity remapped_target = wi::ecs::INVALID_ENTITY;
+		Require(migrated.ReadStrongObject(22, remapped_target) && remapped_target != wi::ecs::INVALID_ENTITY &&
+			remapped_target != persisted_target, "version-eight strong object fields remap through the scene entity serializer");
+
 		wi::Archive too_deep;
 		too_deep << legacy.asset << legacy.start << legacy.update << legacy.stop;
 		const auto deep_end = too_deep.WriteUnknownJumpPosition();
@@ -1722,8 +1733,9 @@ namespace
 		const auto object_defaults = ir.class_variables.find(object_asset.id);
 		Require(boost_defaults != ir.class_variables.end() && boost_defaults->second.size() == 1 &&
 			boost_defaults->second.front() == ScriptVariableDefinition{350, ValueType::F32, EncodeF32(1.5f)} &&
-			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 1 &&
-			object_defaults->second.front() == ScriptVariableDefinition{391, ValueType::Object, 0},
+			object_defaults != ir.class_variables.end() && object_defaults->second.size() == 2 &&
+			object_defaults->second[0] == ScriptVariableDefinition{391, ValueType::Object, 0} &&
+			object_defaults->second[1] == ScriptVariableDefinition{392, ValueType::StrongObject, 0},
 			"compiler retains validated class defaults for native and VM lifecycle setup");
 		std::ostringstream default_ir;
 		WriteIR(default_ir, ir);
@@ -1785,6 +1797,7 @@ namespace
 		wi::gameplay::ActorScriptComponent object_instance;
 		object_instance.asset = object_asset.id;
 		Require(object_instance.InitializeObject(391, wi::ecs::INVALID_ENTITY), "initialize nullable object field");
+		Require(object_instance.InitializeStrongObject(392), "initialize nullable strong object field");
 		ActorBinding object_context{runtime, original, registry, &object_instance, object_asset.id};
 		object_context.objects = MakeObjectAccess(runtime);
 		const auto target = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Script object target");
@@ -1861,6 +1874,28 @@ namespace
 		Require(weakened_vm.fault == Fault::None && weakened_vm.value == language_weak &&
 			weakened_native.fault == Fault::None && weakened_native.value == language_weak,
 			"strong_object weaken binding returns matching validated object values in both backends");
+		object_context.strong_objects = language_storage.Access();
+		const std::array<Scalar, 1> strong_field_argument{retained_vm.value};
+		const auto strong_field_write = Execute(*verified, {390, 760}, strong_field_argument, object_context.Host());
+		const auto strong_field_write_native = generated::graph_390_760(object_context.Host(), retained_native.value);
+		uint64_t stored_strong_target = wi::ecs::INVALID_ENTITY;
+		Require(strong_field_write.fault == Fault::None && strong_field_write_native.fault == Fault::None &&
+			object_instance.ReadStrongObject(392, stored_strong_target) &&
+			stored_strong_target == runtime.Resolve(language_handle),
+			"strong actor fields store managed targets as scene entity references in both backends");
+		const auto strong_field_read = Execute(*verified, {390, 770}, {}, object_context.Host());
+		const auto strong_field_read_native = generated::graph_390_770(object_context.Host());
+		Require(strong_field_read.fault == Fault::None && strong_field_read_native.fault == Fault::None &&
+			strong_field_read.value == retained_vm.value && strong_field_read_native.value == retained_native.value,
+			"strong actor field reads promote the stored entity into invocation-owned values in both backends");
+		const std::array<Scalar, 1> null_strong_field_argument{0};
+		Require(Execute(*verified, {390, 760}, null_strong_field_argument, object_context.Host()).fault == Fault::None &&
+			generated::graph_390_760(object_context.Host(), 0).fault == Fault::None &&
+			object_instance.ReadStrongObject(392, stored_strong_target) && stored_strong_target == wi::ecs::INVALID_ENTITY,
+			"nullable strong actor fields clear consistently in both backends");
+		Require(Execute(*verified, {390, 760}, strong_field_argument, object_context.Host()).fault == Fault::None &&
+			object_instance.ReadStrongObject(392, stored_strong_target) &&
+			stored_strong_target == runtime.Resolve(language_handle), "restore strong actor field after null test");
 		language_target.Reset();
 		Require(runtime.CollectManagedActors() == 0 && language_storage.Access().Valid(retained_vm.value) &&
 			language_storage.Access().Valid(retained_native.value),

@@ -1243,6 +1243,8 @@ namespace bitforge::scripting
 		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
 		binding.objects = MakeObjectAccess(*world.objects);
+		if (state->paused_objects)
+			binding.strong_objects = state->paused_objects->Access();
 		const auto host = binding.Host();
 		const BindingId id{ScriptVariableBindingTypeId(script->asset), ScriptVariableReadBindingMemberId(field->member, field->type)};
 		Scalar value = 0;
@@ -1251,9 +1253,13 @@ namespace bitforge::scripting
 		if (IsEnumType(field->type) && !std::ranges::binary_search(field->cases, DecodeU64(value)))
 			return std::nullopt;
 		DebugValue result{field->type, value};
-		if (field->type == ValueType::Object)
+		if (IsObjectType(field->type))
 		{
-			const auto description = DescribeObjectValue(world.scene, world.registry, *world.objects, value);
+			Scalar object = value;
+			if (field->type == ValueType::StrongObject &&
+				(!state->paused_objects || !state->paused_objects->Access().ToObject(value, object)))
+				return std::nullopt;
+			const auto description = DescribeObjectValue(world.scene, world.registry, *world.objects, object);
 			if (!description)
 				return std::nullopt;
 			result.text = *description;
@@ -1379,6 +1385,8 @@ namespace bitforge::scripting
 			{
 				ActorBinding binding{*world.objects, handle, world.registry, script, asset};
 				binding.objects = MakeObjectAccess(*world.objects);
+				if (state->paused_objects)
+					binding.strong_objects = state->paused_objects->Access();
 				const auto host = binding.Host();
 				const BindingId id{ScriptVariableBindingTypeId(asset),
 					ScriptVariableReadBindingMemberId(field.member, field.type)};
@@ -1387,8 +1395,15 @@ namespace bitforge::scripting
 					(!IsEnumType(field.type) || std::ranges::binary_search(field.cases, DecodeU64(payload))))
 				{
 					inspected.emplace(DebugValue{field.type, payload});
-					if (field.type == ValueType::Object)
-						inspected->text = DescribeObjectValue(world.scene, world.registry, *world.objects, payload);
+					if (IsObjectType(field.type))
+					{
+						Scalar object = payload;
+						if (field.type == ValueType::StrongObject &&
+							(!state->paused_objects || !state->paused_objects->Access().ToObject(payload, object)))
+							inspected.reset();
+						else
+							inspected->text = DescribeObjectValue(world.scene, world.registry, *world.objects, object);
+					}
 				}
 			}
 			result.properties.push_back({{DebugActorWatch::Kind::ScriptField, field.member}, {}, std::move(inspected)});

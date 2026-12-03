@@ -23,6 +23,7 @@ namespace bitforge::scripting
 		case ValueType::U32: return Stored::U32;
 		case ValueType::String: return Stored::String;
 		case ValueType::Object: return Stored::Object;
+		case ValueType::StrongObject: return Stored::StrongObject;
 		default: return std::nullopt;
 		}
 	}
@@ -51,6 +52,8 @@ namespace bitforge::scripting
 			break;
 		case Stored::Object:
 			return ValueType::Object;
+		case Stored::StrongObject:
+			return ValueType::StrongObject;
 		}
 		return std::nullopt;
 	}
@@ -285,6 +288,12 @@ namespace bitforge::scripting
 							return !arguments.size() && binding.script_instance->ReadObject(variable.id, payload) &&
 								binding.objects.FromEntity(payload, result);
 						}
+						if (type == ValueType::StrongObject)
+						{
+							Scalar object = 0;
+						return arguments.empty() && binding.script_instance->ReadStrongObject(variable.id, payload) &&
+							binding.objects.FromEntity(payload, object) && binding.strong_objects.Create(object, result);
+						}
 						if (IsEnumType(type))
 						{
 							if (!arguments.empty() || !binding.script_instance->ReadEnum(variable.id, EnumTypeId(type), payload))
@@ -325,6 +334,14 @@ namespace bitforge::scripting
 							uint64_t entity = wi::ecs::INVALID_ENTITY;
 							return binding.objects.ToEntity(arguments.front(), entity) &&
 								binding.script_instance->WriteObject(variable.id, entity);
+						}
+						if (type == ValueType::StrongObject)
+						{
+							Scalar object = 0;
+							uint64_t entity = wi::ecs::INVALID_ENTITY;
+							return binding.strong_objects.ToObject(arguments.front(), object) &&
+								binding.objects.ToEntity(object, entity) &&
+								binding.script_instance->WriteStrongObject(variable.id, entity);
 						}
 						if (!ValidScalar(type, arguments.front()))
 							return false;

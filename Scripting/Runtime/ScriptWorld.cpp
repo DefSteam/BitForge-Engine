@@ -22,6 +22,8 @@ namespace bitforge::scripting
 			return false;
 		if (type == ValueType::Object)
 			return component->InitializeObject(member, wi::ecs::INVALID_ENTITY);
+		if (type == ValueType::StrongObject)
+			return component->InitializeStrongObject(member);
 		const auto payload = ToStoredScriptValue(type, value);
 		return component->InitializeVariable(member, *component_type, payload);
 	}
@@ -163,6 +165,12 @@ namespace bitforge::scripting
 		objects = std::move(runtime);
 		backend = implementation;
 		running = true;
+		if (!RefreshPersistentStrongFields())
+		{
+			failure = {Fault::Runtime, 0, {}};
+			Stop();
+			return false;
+		}
 		objects->Start();
 		for (const auto& entry : entries)
 		{
@@ -180,6 +188,12 @@ namespace bitforge::scripting
 	{
 		if (!running)
 			return false;
+		if (!RefreshPersistentStrongFields())
+		{
+			failure = {Fault::Runtime, 0, {}};
+			Stop();
+			return false;
+		}
 		objects->Update(delta_seconds);
 		for (const auto& entry : entries)
 		{
@@ -203,6 +217,13 @@ namespace bitforge::scripting
 			Run(entry.actor, entry.asset, entry.stop);
 		}
 		objects->Stop();
+		RefreshPersistentStrongFields();
+		for (const auto& [key, reference] : persistent_strong_fields)
+		{
+			(void)key;
+			objects->PreserveManagedActorInScene(reference);
+		}
+		persistent_strong_fields.clear();
 		objects.reset();
 		entries.clear();
 		backend = {};
@@ -228,6 +249,44 @@ namespace bitforge::scripting
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;
-		return result.fault == Fault::None;
+		const bool roots_valid = RefreshPersistentStrongFields();
+		if (!roots_valid && failure.fault == Fault::None)
+			failure = {Fault::Runtime, 0, {{asset, graph}, 0, 0}};
+		return result.fault == Fault::None && roots_valid;
+	}
+
+	bool ScriptWorld::RefreshPersistentStrongFields()
+	{
+		if (!objects || !objects->IsOwnerThread())
+			return false;
+		try
+		{
+			std::map<std::pair<wi::ecs::Entity, Id>, wi::gameplay::StrongObjectRef> next;
+			const auto& scripts = scene.actor_scripts;
+			for (std::size_t index = 0; index < scripts.GetCount(); ++index)
+			{
+				const auto owner = scripts.GetEntity(index);
+				const auto& script = scripts[index];
+				for (const auto& variable : script.variables)
+				{
+					if (variable.type != wi::gameplay::ActorScriptComponent::VariableType::StrongObject)
+						continue;
+					wi::ecs::Entity target = wi::ecs::INVALID_ENTITY;
+					if (!script.ReadStrongObject(variable.id, target))
+						return false;
+					if (target == wi::ecs::INVALID_ENTITY)
+						continue;
+					auto reference = objects->TrackManagedActor(target);
+					if (!reference.IsValid() || !next.emplace(std::pair{owner, variable.id}, std::move(reference)).second)
+						return false;
+				}
+			}
+			persistent_strong_fields.swap(next);
+			return true;
+		}
+		catch (...)
+		{
+			return false;
+		}
 	}
 }
