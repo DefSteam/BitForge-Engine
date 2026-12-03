@@ -316,11 +316,12 @@ elif args.mode in ("hybrid", "browser"):
     if args.mode == "browser":
         project_content = work / "ProjectContent"
         (project_content / "Nested").mkdir(parents=True)
+        shutil.copy2(args.repo / "Content" / "terrain" / "base.jpg", project_content / "Referenced.jpg")
         shutil.copy2(samples / "Source" / "Answer.bf", project_content / "Answer.bf")
         nested_graph = (project_content / "Nested" / "NestedAnswer.bf")
         nested_graph.write_text((samples / "Source" / "Answer.bf").read_text().replace(
             "asset 100 ", "asset 900001 ", 1))
-        entry.write_text('bitforge-project 2\nname "Editor smoke"\nsource-root "."\ncontent-root "ProjectContent"\n')
+        entry.write_text('bitforge-project 2\nname "Editor smoke"\nsource-root "."\ncontent-root "ProjectContent"\nasset 777001 "ProjectContent/Referenced.jpg"\n')
     else:
         entry.write_text('bitforge-project 1\nname "Editor smoke"\nsource-root "."\n')
 else:
@@ -1450,6 +1451,27 @@ with log.open("w") as output:
                 "content browser did not rename the indexed project graph"
             assert "asset 100" in (work / "ProjectContent" / "RenamedAnswer.bf").read_text(), \
                 "renaming a project graph changed its stable asset ID"
+            click(700,108)
+            keyboard("a", control=True)
+            type_text("Referenced.jpg")
+            keyboard("Return")
+            time.sleep(.25)
+            click(850,674) # Arm rename for the stable-ID referenced content asset.
+            click(510,200) # Select the filtered Referenced.jpg item.
+            click(700,674)
+            keyboard("a", control=True)
+            type_text("RenamedReferenced.jpg")
+            click(850,674)
+            time.sleep(.5)
+            assert not (work / "ProjectContent" / "Referenced.jpg").exists() and \
+                (work / "ProjectContent" / "RenamedReferenced.jpg").is_file(), \
+                "content browser did not rename the referenced project asset"
+            assert 'asset 777001 "ProjectContent/RenamedReferenced.jpg"' in entry.read_text(), \
+                "renaming a referenced asset changed or lost its stable project ID"
+            click(700,108)
+            keyboard("a", control=True)
+            keyboard("BackSpace")
+            keyboard("Return")
             (work / "ProjectContent" / "NewWhileOpen.txt").write_text("refresh smoke")
             time.sleep(1.25)
             capture("project-content-refreshed.png")
