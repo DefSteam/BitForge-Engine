@@ -654,6 +654,8 @@ namespace bitforge::scripting
 		std::set<FunctionId> debug_routes;
 		bool debug_routes_dirty = true;
 		ScriptWorld* update_world = nullptr;
+		ScriptWorld* stop_world = nullptr;
+		ScriptWorld::StopHandlerId stop_handler_id = 0;
 		std::size_t update_actor = 0;
 		StringStorage paused_strings;
 		StructStorage paused_structs;
@@ -731,6 +733,10 @@ namespace bitforge::scripting
 
 	DebugSession::~DebugSession()
 	{
+		if (state->stop_world && state->stop_handler_id != 0)
+			state->stop_world->RemoveStopHandler(state->stop_handler_id);
+		state->stop_world = nullptr;
+		state->stop_handler_id = 0;
 		if (state->latest)
 		{
 			state->latest->cancelled.store(true, std::memory_order_release);
@@ -1096,6 +1102,10 @@ namespace bitforge::scripting
 
 	void DebugSession::Stop()
 	{
+		if (state->stop_world && state->stop_handler_id != 0)
+			state->stop_world->RemoveStopHandler(state->stop_handler_id);
+		state->stop_world = nullptr;
+		state->stop_handler_id = 0;
 		DiscardPausedUpdate();
 		state->running = false;
 		state->active.store({}, std::memory_order_release);
@@ -1470,6 +1480,14 @@ namespace bitforge::scripting
 		state->update_actor = 0;
 	}
 
+	void DebugSession::WorldStopping(void* context) noexcept
+	{
+		auto& session = *static_cast<DebugSession*>(context);
+		session.state->stop_world = nullptr;
+		session.state->stop_handler_id = 0;
+		session.DiscardPausedUpdate();
+	}
+
 	bool DebugSession::UpdateWorld(ScriptWorld& world, float dt, DebugResume action)
 	{
 		auto& s = *state;
@@ -1477,6 +1495,19 @@ namespace bitforge::scripting
 		{
 			DiscardPausedUpdate();
 			return false;
+		}
+		if (s.stop_world != &world)
+		{
+			if (s.stop_world && s.stop_handler_id != 0)
+				s.stop_world->RemoveStopHandler(s.stop_handler_id);
+			s.stop_world = &world;
+			s.stop_handler_id = world.AddStopHandler(this, WorldStopping);
+			if (s.stop_handler_id == 0)
+			{
+				s.stop_world = nullptr;
+				DiscardPausedUpdate();
+				return false;
+			}
 		}
 		if (s.update_world && s.update_world != &world)
 			DiscardPausedUpdate();

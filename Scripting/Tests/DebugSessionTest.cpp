@@ -335,6 +335,18 @@ namespace
 			session.Diagnostic().message.find("script update is paused") != std::string::npos &&
 			scene.gameplay_actors[0].move_speed == 3 && scene.gameplay_actors[1].move_speed == 3,
 			"unsafe compile discards the paused invocation without running it");
+		world.Stop();
+
+		DebugSession teardown_session(toolchain, bindings, DebugMode::Interpreted);
+		Require(teardown_session.ManualCompile(input), "compile world teardown pause fixture");
+		ScriptWorld teardown_world(scene, registry);
+		Require(teardown_world.Start(teardown_session.Lifecycle()), "start world teardown pause fixture");
+		teardown_session.SetBreakpoint(boost, 304, true, first_value);
+		Require(teardown_session.UpdateWorld(teardown_world, 1.0f / 60) && teardown_session.Paused(),
+			"pause an invocation before direct world shutdown");
+		teardown_world.Stop();
+		Require(!teardown_session.Paused(),
+			"world teardown discards paused VM frames and roots before ObjectRuntime destruction");
 	}
 
 	void CheckHybridBreakpoints(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,

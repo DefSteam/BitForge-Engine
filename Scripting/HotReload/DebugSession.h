@@ -175,6 +175,7 @@ namespace bitforge::scripting
 			DebugFaultTrace* trace = nullptr) const;
 
 	private:
+		static void WorldStopping(void* context) noexcept;
 		Id ResolvePausedActor(const ScriptWorld& world) const;
 		std::optional<DebugValue> ReadActorWatch(const ScriptWorld& world, Id entity, DebugActorWatch watch) const;
 		bool MigrateVariables(ScriptWorld& world, const ScriptVariableDefinitions& definitions);
