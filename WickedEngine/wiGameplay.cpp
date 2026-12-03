@@ -674,6 +674,34 @@ namespace wi::gameplay
 		}
 	}
 
+	bool TypeRegistry::RegisterModule(ModuleDescriptor descriptor)
+	{
+		if (frozen || registering_module || descriptor.id == 0 || descriptor.name.empty() ||
+			descriptor.register_types == nullptr || modules.contains(descriptor.id))
+			return false;
+		for (const auto& [id, name] : modules)
+			if (name == descriptor.name)
+				return false;
+
+		// Stage into a copy so a rejected module cannot leave behind partially
+		// registered types or callbacks. Registry setup is an owner-thread startup
+		// operation; the published registry becomes immutable after Freeze().
+		TypeRegistry staged = *this;
+		staged.registering_module = true;
+		if (!descriptor.register_types(staged) || staged.frozen)
+			return false;
+		staged.registering_module = false;
+		if (!staged.modules.emplace(descriptor.id, std::move(descriptor.name)).second)
+			return false;
+		*this = std::move(staged);
+		return true;
+	}
+
+	bool TypeRegistry::HasModule(ModuleId module) const
+	{
+		return modules.contains(module);
+	}
+
 	bool TypeRegistry::RegisterType(TypeDescriptor descriptor)
 	{
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || descriptor.get_component == nullptr
@@ -1672,7 +1700,9 @@ namespace wi::gameplay
 		}
 	}
 
-	bool RegisterExampleActorType(TypeRegistry& registry)
+	namespace
+	{
+	bool RegisterActorComponentModule(TypeRegistry& registry) noexcept
 	{
 		TypeDescriptor actor;
 		actor.id = ACTOR_COMPONENT_TYPE;
@@ -1749,5 +1779,12 @@ namespace wi::gameplay
 		boost.name = "BoostSpeed";
 		boost.invoke = BoostMoveSpeed;
 		return registry.RegisterFunction(ACTOR_COMPONENT_TYPE, std::move(boost));
+	}
+	}
+
+	bool RegisterExampleActorType(TypeRegistry& registry)
+	{
+		return registry.RegisterModule({ACTOR_COMPONENT_MODULE, "bitforge.gameplay.ActorComponentModule",
+			RegisterActorComponentModule});
 	}
 }

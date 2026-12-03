@@ -23,6 +23,7 @@ namespace wi::gameplay
 {
 	using TypeId = uint64_t;
 	using MemberId = uint64_t;
+	using ModuleId = uint64_t;
 
 	// IDs are derived from stable, explicitly named identifiers. Registration
 	// rejects collisions within each registry instead of silently replacing data.
@@ -228,6 +229,18 @@ namespace wi::gameplay
 		void (*stop)(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept = nullptr;
 	};
 
+	class TypeRegistry;
+
+	struct ModuleDescriptor
+	{
+		ModuleId id = 0;
+		std::string name;
+		// A module callback registers all of its types, properties, functions, and
+		// lifecycle hooks into a temporary registry snapshot. A false result rolls
+		// back every change made by that callback.
+		bool (*register_types)(TypeRegistry& registry) noexcept = nullptr;
+	};
+
 	struct TypeDescriptor
 	{
 		TypeId id = 0;
@@ -246,6 +259,8 @@ namespace wi::gameplay
 	class TypeRegistry
 	{
 	public:
+		bool RegisterModule(ModuleDescriptor descriptor);
+		bool HasModule(ModuleId module) const;
 		bool RegisterType(TypeDescriptor descriptor);
 		bool RegisterProperty(TypeId type, PropertyDescriptor descriptor);
 		bool RegisterFunction(TypeId type, FunctionDescriptor descriptor);
@@ -264,6 +279,8 @@ namespace wi::gameplay
 
 	private:
 		bool frozen = false;
+		bool registering_module = false;
+		std::unordered_map<ModuleId, std::string> modules;
 		std::unordered_map<TypeId, TypeDescriptor> types;
 	};
 
@@ -365,6 +382,7 @@ namespace wi::gameplay
 	};
 
 	inline constexpr TypeId ACTOR_COMPONENT_TYPE = StableId("bitforge.gameplay.ActorComponent");
+	inline constexpr ModuleId ACTOR_COMPONENT_MODULE = StableId("bitforge.gameplay.ActorComponentModule");
 	inline constexpr MemberId ACTOR_MOVE_SPEED_PROPERTY = StableId("bitforge.gameplay.ActorComponent.move_speed");
 	inline constexpr MemberId ACTOR_HEALTH_PROPERTY = StableId("bitforge.gameplay.ActorComponent.health");
 	inline constexpr MemberId ACTOR_ENABLED_PROPERTY = StableId("bitforge.gameplay.ActorComponent.enabled");

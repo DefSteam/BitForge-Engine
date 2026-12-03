@@ -16,6 +16,10 @@ namespace
 	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
 	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
 	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
+	constexpr wi::gameplay::ModuleId TRANSACTIONAL_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.TransactionalModule");
+	constexpr wi::gameplay::ModuleId REJECTED_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.RejectedModule");
+	constexpr wi::gameplay::TypeId MODULE_TEST_TYPE = wi::gameplay::StableId("bitforge.tests.ModuleType");
+	constexpr wi::gameplay::TypeId REJECTED_MODULE_TYPE = wi::gameplay::StableId("bitforge.tests.RejectedModuleType");
 	struct NativeBaseComponent
 	{
 		float value = 2.0f;
@@ -47,6 +51,30 @@ namespace
 	void* GetActorComponent(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
 	{
 		return scene.gameplay_actors.GetComponent(entity);
+	}
+
+	bool RegisterTransactionalModule(wi::gameplay::TypeRegistry& registry) noexcept
+	{
+		wi::gameplay::TypeDescriptor type;
+		type.id = MODULE_TEST_TYPE;
+		type.name = "bitforge.tests.ModuleType";
+		type.get_component = GetActorComponent;
+		return registry.RegisterType(std::move(type));
+	}
+
+	bool RegisterRejectedModule(wi::gameplay::TypeRegistry& registry) noexcept
+	{
+		wi::gameplay::TypeDescriptor type;
+		type.id = REJECTED_MODULE_TYPE;
+		type.name = "bitforge.tests.RejectedModuleType";
+		type.get_component = GetActorComponent;
+		(void)registry.RegisterType(std::move(type));
+		return false;
+	}
+
+	bool RegisterNestedModule(wi::gameplay::TypeRegistry& registry) noexcept
+	{
+		return registry.RegisterModule({REJECTED_TEST_MODULE, "bitforge.tests.NestedModule", RegisterRejectedModule});
 	}
 
 	void OnStart(wi::scene::Scene&, wi::ecs::Entity) noexcept
@@ -149,6 +177,27 @@ namespace
 int main()
 {
 	using namespace wi::gameplay;
+
+	TypeRegistry module_registry;
+	if (!Check(module_registry.RegisterModule({TRANSACTIONAL_TEST_MODULE, "bitforge.tests.TransactionalModule",
+		RegisterTransactionalModule}), "native module registration failed") ||
+		!Check(module_registry.HasModule(TRANSACTIONAL_TEST_MODULE), "registered module identity was not retained") ||
+		!Check(module_registry.FindType(MODULE_TEST_TYPE) != nullptr, "module type was not published") ||
+		!Check(!module_registry.RegisterModule({TRANSACTIONAL_TEST_MODULE, "bitforge.tests.RenamedModule",
+			RegisterTransactionalModule}), "duplicate module ID was accepted") ||
+		!Check(!module_registry.RegisterModule({StableId("bitforge.tests.OtherModule"),
+			"bitforge.tests.TransactionalModule", RegisterTransactionalModule}), "duplicate module name was accepted"))
+		return 1;
+
+	TypeRegistry rejected_module_registry;
+	if (!Check(!rejected_module_registry.RegisterModule({REJECTED_TEST_MODULE, "bitforge.tests.RejectedModule",
+		RegisterRejectedModule}), "module failure was accepted") ||
+		!Check(!rejected_module_registry.HasModule(REJECTED_TEST_MODULE) &&
+			rejected_module_registry.FindType(REJECTED_MODULE_TYPE) == nullptr,
+			"failed module left partial registry changes") ||
+		!Check(!rejected_module_registry.RegisterModule({StableId("bitforge.tests.OuterModule"),
+			"bitforge.tests.OuterModule", RegisterNestedModule}), "nested module registration was accepted"))
+		return 1;
 
 	TypeRegistry inheritance_registry;
 	TypeDescriptor native_base;
@@ -294,7 +343,8 @@ int main()
 		return 1;
 
 	TypeRegistry registry;
-	if (!Check(RegisterExampleActorType(registry), "example actor registration failed"))
+	if (!Check(RegisterExampleActorType(registry), "example actor registration failed") ||
+		!Check(registry.HasModule(ACTOR_COMPONENT_MODULE), "built-in actor module was not registered"))
 		return 1;
 
 	TypeDescriptor lifecycle_type;
