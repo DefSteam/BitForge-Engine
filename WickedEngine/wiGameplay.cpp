@@ -782,6 +782,10 @@ namespace wi::gameplay
 
 	bool TypeRegistry::RegisterFunction(TypeId type, FunctionDescriptor descriptor)
 	{
+		const auto same_signature = [](const FunctionDescriptor& left, const FunctionDescriptor& right) {
+			return left.parameters == right.parameters && left.has_result == right.has_result &&
+				(!left.has_result || left.result_type == right.result_type);
+		};
 		const unsigned callbacks = static_cast<unsigned>(descriptor.invoke != nullptr) +
 			static_cast<unsigned>(descriptor.invoke_component != nullptr) +
 			static_cast<unsigned>(descriptor.invoke_with_args != nullptr) +
@@ -809,29 +813,31 @@ namespace wi::gameplay
 		if (it->second.base_type != 0)
 		{
 			const FunctionDescriptor* inherited_by_id = FindFunction(it->second.base_type, descriptor.id);
-			const FunctionDescriptor* inherited_by_name = nullptr;
+			bool inherited_name_signature = false;
 			for (TypeId base = it->second.base_type; base != 0;)
 			{
 				const TypeDescriptor* base_descriptor = FindType(base);
 				if (base_descriptor == nullptr)
 					return false;
 				for (const FunctionDescriptor& function : base_descriptor->functions)
-					if (function.name == descriptor.name)
-						inherited_by_name = &function;
+					if (function.name == descriptor.name && same_signature(function, descriptor))
+					{
+						if (function.id != descriptor.id)
+							return false;
+						inherited_name_signature = true;
+					}
 				base = base_descriptor->base_type;
 			}
-			if ((inherited_by_id != nullptr || inherited_by_name != nullptr) &&
-				(inherited_by_id == nullptr || inherited_by_name == nullptr ||
-					inherited_by_id->id != descriptor.id || inherited_by_id->name != descriptor.name ||
-					inherited_by_id->parameters != descriptor.parameters ||
-					inherited_by_id->has_result != descriptor.has_result ||
-					(inherited_by_id->has_result && inherited_by_id->result_type != descriptor.result_type)))
+			if ((inherited_by_id != nullptr &&
+				(inherited_by_id->name != descriptor.name || !same_signature(*inherited_by_id, descriptor))) ||
+				(inherited_by_id == nullptr && inherited_name_signature))
 				return false;
 		}
 
 		for (const auto& function : it->second.functions)
 		{
-			if (function.id == descriptor.id || function.name == descriptor.name)
+			if (function.id == descriptor.id ||
+				(function.name == descriptor.name && same_signature(function, descriptor)))
 				return false;
 		}
 		it->second.functions.push_back(std::move(descriptor));

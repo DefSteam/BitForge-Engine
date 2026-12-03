@@ -284,3 +284,53 @@ graph 6187382519971469420 function "Normalize campaign label"
   edge 6187382519971469426 6187382519971469428
   edge 6187382519971469432 6187382519971469429
 endgraph
+graph 6187382519971469440 function "Add campaign points overloads"
+  node 6187382519971469441 "entry"
+    pin 6187382519971469442 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469443 "native"
+    meta "member" "16782165815403036732"
+    meta "result" "6187382519971469449"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469444 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469446 data-in "arg0" "u32" "7"
+    endpin
+    pin 6187382519971469445 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469449 "local"
+    pin 6187382519971469450 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469451 data-out "value" "u32" ""
+    endpin
+  endnode
+  node 6187382519971469452 "native"
+    meta "member" "16064852137867053304"
+    meta "result" "6187382519971469456"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469453 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469454 data-in "arg0" "i32" "-3"
+    endpin
+    pin 6187382519971469455 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469456 "local"
+    pin 6187382519971469457 data-in "initial" "i32" "0"
+    endpin
+    pin 6187382519971469458 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 6187382519971469460 "return"
+    pin 6187382519971469461 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469462 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 6187382519971469442 6187382519971469444
+  edge 6187382519971469445 6187382519971469453
+  edge 6187382519971469455 6187382519971469461
+  edge 6187382519971469458 6187382519971469462
+endgraph

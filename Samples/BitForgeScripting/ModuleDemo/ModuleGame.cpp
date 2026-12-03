@@ -41,6 +41,12 @@ int main()
 		return 8;
 	if (component == nullptr || component->score != 10)
 		return 9;
+	const auto reset_score = generated::graph_6187382519971469249_6187382519971469280(binding.Host(), 0);
+	const auto overloaded_points = generated::graph_6187382519971469249_6187382519971469440(binding.Host());
+	if (reset_score.fault != Fault::None || DecodeU32(reset_score.value) != 0 ||
+		overloaded_points.fault != Fault::None || DecodeU32(overloaded_points.value) != 4 ||
+		component->score != 4)
+		return 15;
 	const auto query_result = generated::graph_6187382519971469249_6187382519971469310(binding.Host());
 	if (query_result.fault != Fault::None || DecodeU32(query_result.value) != 1)
 		return 10;

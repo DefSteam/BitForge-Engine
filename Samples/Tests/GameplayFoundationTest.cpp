@@ -17,6 +17,8 @@ namespace
 	constexpr wi::gameplay::MemberId DERIVED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeDerived.value");
 	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
 	constexpr wi::gameplay::MemberId INHERITED_TYPED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints");
+	constexpr wi::gameplay::MemberId INHERITED_SIGNED_TYPED_CALL =
+		wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints.i32");
 	constexpr wi::gameplay::MemberId INHERITED_QUERY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.CountActors");
 	constexpr wi::gameplay::MemberId INHERITED_OBJECT_ECHO_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.EchoObject");
 	constexpr wi::gameplay::MemberId INHERITED_STRING_ECHO_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.EchoString");
@@ -218,6 +220,16 @@ namespace
 		return true;
 	}
 
+	bool EchoNativeSigned(wi::gameplay::NativeCallContext& context, std::span<const uint64_t> arguments,
+		uint64_t& result) noexcept
+	{
+		if (context.actor_type != INHERITANCE_DERIVED_TYPE || context.function_owner != INHERITANCE_DERIVED_TYPE ||
+			arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max())
+			return false;
+		result = arguments.front();
+		return true;
+	}
+
 	bool EchoNativeString(wi::gameplay::NativeCallContext& context, std::span<const uint64_t> arguments,
 		uint64_t& result) noexcept
 	{
@@ -336,6 +348,13 @@ int main()
 	inherited_typed_call.has_result = true;
 	inherited_typed_call.result_type = PropertyType::U32;
 	inherited_typed_call.invoke_component_with_args = AddNativeBasePoints;
+	FunctionDescriptor inherited_signed_typed_call;
+	inherited_signed_typed_call.id = INHERITED_SIGNED_TYPED_CALL;
+	inherited_signed_typed_call.name = "AddPoints";
+	inherited_signed_typed_call.parameters = {PropertyType::I32};
+	inherited_signed_typed_call.has_result = true;
+	inherited_signed_typed_call.result_type = PropertyType::I32;
+	inherited_signed_typed_call.invoke_with_context = EchoNativeSigned;
 	FunctionDescriptor inherited_query_call;
 	inherited_query_call.id = INHERITED_QUERY_CALL;
 	inherited_query_call.name = "CountActors";
@@ -372,6 +391,7 @@ int main()
 	legacy_base_call.invoke = CallNativeBaseLegacy;
 	if (!Check(inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_typed_call) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_signed_typed_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_query_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_object_echo) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_string_echo) &&
@@ -420,6 +440,10 @@ int main()
 	invalid_typed_result_override.invoke_component_with_args = AddNativeDerivedPoints;
 	FunctionDescriptor override_typed_call = inherited_typed_call;
 	override_typed_call.invoke_component_with_args = AddNativeDerivedPoints;
+	FunctionDescriptor override_signed_typed_call = inherited_signed_typed_call;
+	override_signed_typed_call.invoke_with_context = EchoNativeSigned;
+	FunctionDescriptor invalid_inherited_overload = inherited_signed_typed_call;
+	invalid_inherited_overload.id = StableId("bitforge.tests.NativeDerived.AddPoints.I32Duplicate");
 	FunctionDescriptor too_many_parameters = inherited_typed_call;
 	too_many_parameters.parameters.resize(MAX_NATIVE_FUNCTION_PARAMETERS + 1, PropertyType::U32);
 	FunctionDescriptor invalid_parameter_type = inherited_typed_call;
@@ -428,12 +452,16 @@ int main()
 	invalid_contextless_string.id = StableId("bitforge.tests.NativeBase.InvalidContextlessString");
 	invalid_contextless_string.name = "InvalidContextlessString";
 	invalid_contextless_string.parameters = {PropertyType::String};
+	FunctionDescriptor duplicate_overload_signature = inherited_signed_typed_call;
+	duplicate_overload_signature.id = StableId("bitforge.tests.NativeBase.AddPoints.I32Duplicate");
 	if (!Check(!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_result_override) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_inherited_overload) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, too_many_parameters) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_parameter_type) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, duplicate_overload_signature) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_contextless_string),
 		"native override changed its stable identity") ||
 		!Check(inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, derived_value),
@@ -442,6 +470,8 @@ int main()
 			"native function override registration failed") ||
 		!Check(inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, override_typed_call),
 			"native typed function override registration failed") ||
+		!Check(inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, override_signed_typed_call),
+			"native overloaded function override registration failed") ||
 		!Check(inheritance_registry.IsA(INHERITANCE_DERIVED_TYPE, INHERITANCE_BASE_TYPE) &&
 			!inheritance_registry.IsA(INHERITANCE_BASE_TYPE, INHERITANCE_DERIVED_TYPE),
 			"native type ancestry check was incorrect"))
@@ -454,9 +484,12 @@ int main()
 		INHERITANCE_DERIVED_TYPE, INHERITED_VALUE_PROPERTY);
 	const TypeDescriptor* overridden_function_owner = inheritance_registry.FindFunctionOwner(
 		INHERITANCE_DERIVED_TYPE, INHERITED_CALL);
+	const TypeDescriptor* overridden_signed_function_owner = inheritance_registry.FindFunctionOwner(
+		INHERITANCE_DERIVED_TYPE, INHERITED_SIGNED_TYPED_CALL);
 	if (!Check(inheritance_registry.RegisterType(unrelated_native), "unrelated native type registration failed") ||
 		!Check(inherited_property_owner != nullptr && inherited_property_owner->id == INHERITANCE_BASE_TYPE &&
-			overridden_function_owner != nullptr && overridden_function_owner->id == INHERITANCE_DERIVED_TYPE,
+			overridden_function_owner != nullptr && overridden_function_owner->id == INHERITANCE_DERIVED_TYPE &&
+			overridden_signed_function_owner != nullptr && overridden_signed_function_owner->id == INHERITANCE_DERIVED_TYPE,
 			"native inherited lookup or derived override resolution was incorrect") ||
 		!Check(inheritance_registry.Freeze(), "native inheritance registry freeze failed"))
 		return 1;
@@ -475,6 +508,7 @@ int main()
 	float inherited_read = 0;
 	float derived_read = 0;
 	uint64_t points_result = 0;
+	uint64_t signed_points_result = 0;
 	uint64_t query_result = 0;
 	uint64_t object_result = 0;
 	const uint64_t derived_object_value = inheritance_runtime.ObjectValue(derived_actor);
@@ -540,6 +574,10 @@ int main()
 				std::array<uint64_t, 1>{5}, points_result) && native_derived_component.base.points == 10 &&
 			points_result == 10,
 			"typed native calls must return values through the derived component adapter") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_SIGNED_TYPED_CALL,
+				std::array<uint64_t, 1>{UINT32_MAX - 2}, signed_points_result) &&
+			signed_points_result == UINT32_MAX - 2,
+			"overloaded native call did not resolve by its stable member ID and signature") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_QUERY_CALL, {}, query_result) &&
 			query_result == 2,
 			"registered context callback did not query actors through the shared runtime") ||

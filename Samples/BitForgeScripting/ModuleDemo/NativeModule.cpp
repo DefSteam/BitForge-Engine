@@ -2,6 +2,7 @@
 #include "wiScene.h"
 
 #include <array>
+#include <bit>
 #include <limits>
 #include <string_view>
 
@@ -11,6 +12,8 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor");
 	constexpr wi::gameplay::MemberId add_campaign_points_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints");
+	constexpr wi::gameplay::MemberId add_campaign_points_signed_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints.i32");
 	constexpr wi::gameplay::MemberId count_campaign_actors_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CountCampaignActors");
 	constexpr wi::gameplay::MemberId find_campaign_actor_function =
@@ -43,6 +46,21 @@ namespace
 		if (score > std::numeric_limits<uint32_t>::max() - points)
 			return false;
 		score += points;
+		result = score;
+		return true;
+	}
+
+	bool AddCampaignPointsSigned(void* component, std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		if (component == nullptr || arguments.size() != 1 ||
+			arguments.front() > std::numeric_limits<uint32_t>::max())
+			return false;
+		auto& score = static_cast<wi::gameplay::ActorComponent*>(component)->score;
+		const int64_t delta = std::bit_cast<int32_t>(static_cast<uint32_t>(arguments.front()));
+		const int64_t next = static_cast<int64_t>(score) + delta;
+		if (next < 0 || next > std::numeric_limits<int32_t>::max())
+			return false;
+		score = static_cast<uint32_t>(next);
 		result = score;
 		return true;
 	}
@@ -150,6 +168,16 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	function.result_type = wi::gameplay::PropertyType::U32;
 	function.invoke_component_with_args = AddCampaignPoints;
 	if (!registry.RegisterFunction(sample_native_actor_type, std::move(function)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor signed_function;
+	signed_function.id = add_campaign_points_signed_function;
+	signed_function.name = "AddCampaignPoints";
+	signed_function.parameters = {wi::gameplay::PropertyType::I32};
+	signed_function.has_result = true;
+	signed_function.result_type = wi::gameplay::PropertyType::I32;
+	signed_function.invoke_component_with_args = AddCampaignPointsSigned;
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(signed_function)))
 		return false;
 
 	wi::gameplay::FunctionDescriptor count;
