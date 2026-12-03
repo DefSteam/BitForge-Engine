@@ -19,6 +19,9 @@ namespace bitforge::scripting
 		// Runtime edits to attachments take effect at the next start. Engine
 		// and backend owners must outlive the running world.
 		bool Start(LifecycleBackend backend);
+		// Borrowed owner-thread access for engine hosts that create or resolve actors
+		// in this play world. The pointer is null before Start and after Stop.
+		wi::gameplay::ObjectRuntime* Objects() noexcept { return objects.get(); }
 		bool Update(float delta_seconds);
 		void Stop();
 		bool Running() const noexcept { return running; }

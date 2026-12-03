@@ -139,3 +139,48 @@ graph 740 function "Weaken strong object"
   edge 7406 7413
   edge 7410 7412
 endgraph
+graph 750 event "Retain target during update"
+  node 7501 "entry"
+    pin 7502 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7503 "local"
+    pin 7504 data-in "initial" "object" "null"
+    endpin
+    pin 7505 data-out "value" "object" ""
+    endpin
+  endnode
+  node 7506 "member_get"
+    meta "member" "391"
+    meta "result" "7503"
+    pin 7507 exec-in "in" "" ""
+    endpin
+    pin 7508 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7510 "local"
+    pin 7511 data-in "initial" "strong_object" "null"
+    endpin
+    pin 7512 data-out "value" "strong_object" ""
+    endpin
+  endnode
+  node 7513 "native"
+    meta "member" "11439710825021432257"
+    meta "result" "7510"
+    meta "type" "17747688302879030458"
+    pin 7514 exec-in "in" "" ""
+    endpin
+    pin 7515 data-in "arg0" "object" ""
+    endpin
+    pin 7516 exec-out "then" "" ""
+    endpin
+  endnode
+  node 7517 "return"
+    pin 7518 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 7502 7507
+  edge 7505 7515
+  edge 7508 7514
+  edge 7516 7518
+endgraph

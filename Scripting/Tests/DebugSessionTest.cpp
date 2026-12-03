@@ -1999,6 +1999,48 @@ namespace
 		Require(session.UpdateWorld(inspect_world, 0, DebugResume::Continue) && !session.Paused(),
 			"finish the paused object inspection update");
 		inspect_world.Stop();
+
+		wi::scene::Scene pause_scene;
+		const auto pause_owner = pause_scene.Entity_CreateTransform("Strong pause owner");
+		pause_scene.gameplay_actors.Create(pause_owner).type_id = ACTOR_COMPONENT_TYPE;
+		auto& pause_attachment = pause_scene.actor_scripts.Create(pause_owner);
+		pause_attachment.asset = source.id;
+		pause_attachment.update = 750;
+		Require(pause_attachment.InitializeObject(391, wi::ecs::INVALID_ENTITY),
+			"initialize strong pause owner field");
+		ScriptWorld pause_world(pause_scene, registry);
+		Require(pause_world.Objects() == nullptr, "play-world runtime is unavailable before start");
+		Require(pause_world.Start(session.Lifecycle()), "start strong pause world");
+		auto* pause_objects = pause_world.Objects();
+		Require(pause_objects != nullptr, "expose the running play world's object runtime to its engine host");
+		auto pause_target = pause_objects->CreateManagedActor(ACTOR_COMPONENT_TYPE, "Paused strong target");
+		const auto pause_handle = pause_target.Handle();
+		const auto pause_entity = pause_objects->Resolve(pause_handle);
+		Require(pause_target.IsValid() && pause_entity != wi::ecs::INVALID_ENTITY &&
+			pause_attachment.WriteObject(391, pause_entity), "create and attach a managed play-world actor");
+		session.SetBreakpoint({source.id, 750}, 7517, true);
+		Require(session.UpdateWorld(pause_world, 1.0f / 60) && session.Paused(),
+			"pause after the update retains its managed target");
+		const auto pause_frame = session.InspectPaused();
+		std::optional<Scalar> pause_strong;
+		if (pause_frame)
+			for (std::size_t index = 0; index < pause_frame->local_slots.size(); ++index)
+				if (pause_frame->local_slots[index].type == ValueType::StrongObject)
+					pause_strong = pause_frame->locals[index];
+		const auto pause_inspection = pause_strong ?
+			session.InspectObject(pause_world, ValueType::StrongObject, *pause_strong) : std::nullopt;
+		Require(pause_strong && pause_inspection && pause_inspection->entity == pause_entity,
+			"paused strong frame values inspect through their retained object domain");
+		pause_target.Reset();
+		Require(pause_objects->CollectManagedActors() == 0 &&
+			session.InspectObject(pause_world, ValueType::StrongObject, *pause_strong).has_value(),
+			"paused VM continuation keeps its managed target alive after external release");
+		Require(session.UpdateWorld(pause_world, 0, DebugResume::Continue) && !session.Paused() &&
+			pause_objects->CollectManagedActors() == 1 &&
+			pause_objects->Resolve(pause_handle) == wi::ecs::INVALID_ENTITY,
+			"completed paused update releases its strong roots");
+		pause_world.Stop();
+		Require(pause_world.Objects() == nullptr, "play-world runtime expires after stop");
 	}
 }
 
