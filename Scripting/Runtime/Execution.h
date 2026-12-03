@@ -8,6 +8,7 @@
 #include <atomic>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -168,5 +169,7 @@ namespace bitforge::scripting
 		bool (*initialize)(void*, Id, VariableInitializer) noexcept = nullptr;
 		// Authorizes field bindings compiled in an ancestor class on a derived actor.
 		bool (*accepts_variable_binding)(void*, Id actor_asset, Id binding_type) noexcept = nullptr;
+		// Effective registered native component required by this class, or zero.
+		std::uint64_t (*native_base_type)(void*, Id asset) noexcept = nullptr;
 	};
 }

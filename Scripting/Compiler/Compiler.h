@@ -134,6 +134,8 @@ namespace bitforge::scripting
 		// Nearest base first. Used only to validate inherited actor field bindings;
 		// function dispatch itself remains explicit by stable graph ID.
 		ClassBaseAssets class_bases;
+		// Effective registered native receiver type for each class asset, or zero.
+		ClassNativeTypes class_native_types;
 		StructLayouts struct_layouts;
 	};
 

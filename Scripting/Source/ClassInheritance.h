@@ -26,18 +26,22 @@ namespace bitforge::scripting
 		std::string message;
 	};
 	using ClassBaseAssets = std::map<Id, std::vector<Id>>;
+	using ClassNativeTypes = std::map<Id, Id>;
+	inline constexpr char NativeBaseClassMetadataKey[] = "native_base";
 
 	// Returns class variables in base-to-derived order. Classes may not shadow
 	// inherited variable names or stable IDs. When requested, returns each class's
 	// base assets in nearest-base-first order for checked inherited function access.
 	inline bool ResolveClassInheritance(std::span<const Source* const> assets,
 		std::map<Id, std::vector<ClassVariableMember>>& output, ClassInheritanceError& error,
-		ClassBaseAssets* base_assets = nullptr)
+		ClassBaseAssets* base_assets = nullptr, ClassNativeTypes* native_types = nullptr)
 	{
 		output.clear();
 		error = {};
 		if (base_assets != nullptr)
 			base_assets->clear();
+		if (native_types != nullptr)
+			native_types->clear();
 		std::map<Id, const Source*> sources;
 		for (const Source* asset : assets)
 		{
@@ -61,6 +65,7 @@ namespace bitforge::scripting
 		};
 
 		std::map<Id, uint8_t> state;
+		ClassNativeTypes resolved_native_types;
 		const auto visit = [&](auto&& self, Id id) -> bool {
 			if (state[id] == 2)
 				return true;
@@ -82,10 +87,25 @@ namespace bitforge::scripting
 			std::vector<Id> ancestors;
 			Id base = 0;
 			bool declares_base = false;
+			Id native_base = 0;
+			bool declares_native_base = false;
 			if (!base_id(source, base, declares_base))
 			{
 				error = {id, "invalid base_class metadata; expected a canonical nonzero asset ID"};
 				return false;
+			}
+			const auto native_entry = source.metadata.find(NativeBaseClassMetadataKey);
+			declares_native_base = native_entry != source.metadata.end();
+			if (declares_native_base)
+			{
+				const std::string& text = native_entry->second;
+				const auto parsed = std::from_chars(text.data(), text.data() + text.size(), native_base);
+				if (text.empty() || parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() ||
+					native_base == 0 || std::to_string(native_base) != text)
+				{
+					error = {id, "invalid native_base metadata; expected a canonical nonzero type ID"};
+					return false;
+				}
 			}
 			if (declares_base)
 			{
@@ -103,6 +123,8 @@ namespace bitforge::scripting
 				if (!self(self, base))
 					return false;
 				members = output.at(base);
+				if (!declares_native_base)
+					native_base = resolved_native_types.at(base);
 				if (base_assets != nullptr)
 				{
 					ancestors.push_back(base);
@@ -135,6 +157,9 @@ namespace bitforge::scripting
 				members.push_back({id, member_id, &member});
 			}
 			output.emplace(id, std::move(members));
+			resolved_native_types.emplace(id, native_base);
+			if (native_types != nullptr)
+				native_types->emplace(id, native_base);
 			if (base_assets != nullptr)
 				base_assets->emplace(id, std::move(ancestors));
 			state[id] = 2;
@@ -143,9 +168,10 @@ namespace bitforge::scripting
 
 		for (const Source* asset : assets)
 		{
-			if (asset->kind != AssetKind::Class && asset->metadata.contains(BaseClassMetadataKey))
+			if (asset->kind != AssetKind::Class && (asset->metadata.contains(BaseClassMetadataKey) ||
+				asset->metadata.contains(NativeBaseClassMetadataKey)))
 			{
-				error = {asset->id, "only class assets can declare base_class"};
+				error = {asset->id, "only class assets can declare a native or visual base"};
 				return false;
 			}
 			if (asset->kind == AssetKind::Class && !visit(visit, asset->id))

@@ -47,20 +47,20 @@ namespace
 			std::to_string(where.pin) + "] " + error.message;
 	}
 
-	bool InitializeBindings(wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings)
+	bool InitializeBindings(wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings,
+		std::span<const Source* const> sources)
 	{
 		if (!wi::gameplay::RegisterExampleActorType(registry) || !registry.Freeze())
 			return false;
 		const wi::gameplay::TypeId actor_types[]{wi::gameplay::ACTOR_COMPONENT_TYPE};
-		bindings = ExportActorBindings(registry, actor_types);
-		return true;
+		return ExportProjectActorBindings(registry, sources, actor_types, bindings);
 	}
 
 	bool CompileSources(const std::filesystem::path& path, std::span<const Source* const> sources,
 		wi::gameplay::TypeRegistry& registry, BindingSignatures& bindings, ProgramIR& program,
 		Diagnostic& diagnostic)
 	{
-		if (!InitializeBindings(registry, bindings))
+		if (!InitializeBindings(registry, bindings, sources))
 		{
 			diagnostic = {0, "could not initialize engine bindings"};
 			return false;

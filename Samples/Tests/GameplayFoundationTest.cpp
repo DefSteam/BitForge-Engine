@@ -259,10 +259,11 @@ int main()
 	const wi::ecs::Entity derived_entity = inheritance_runtime.Resolve(derived_actor);
 	float inherited_read = 0;
 	float derived_read = 0;
-	if (!Check(derived_actor.IsValid() &&
+	if (!Check(derived_actor.IsValid() && inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_BASE_TYPE) &&
+			!inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_OTHER_TYPE) &&
 		inheritance_registry.GetComponentAs(inheritance_scene, derived_entity, INHERITANCE_DERIVED_TYPE,
 			INHERITANCE_BASE_TYPE) == &native_derived_component.base,
-		"native component pointer was not adjusted to the registered base") ||
+		"native component type validation or pointer adjustment failed") ||
 		!Check(inheritance_runtime.WriteFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, 7.25f) &&
 			inheritance_runtime.ReadFloat(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_VALUE_PROPERTY, inherited_read) &&
 			inherited_read == 7.25f, "native inherited property dispatch failed") ||

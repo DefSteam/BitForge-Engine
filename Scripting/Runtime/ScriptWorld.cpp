@@ -132,6 +132,13 @@ namespace bitforge::scripting
 				failure = {Fault::Native, 0, {{script.asset, 0}, 0, 0}};
 				return false;
 			}
+			const auto required_native_type = implementation.native_base_type ?
+				implementation.native_base_type(implementation.context, script.asset) : 0;
+			if (required_native_type != 0 && !runtime->IsInstanceOf(actor, required_native_type))
+			{
+				failure = {Fault::Native, 0, {{script.asset, 0}, 0, 0}};
+				return false;
+			}
 			entries.push_back({actor, script.asset, script.start, script.update, script.stop});
 		}
 
@@ -249,6 +256,13 @@ namespace bitforge::scripting
 		receiver.strong_objects = strong_objects.Access();
 		receiver.variable_binding_context = backend.context;
 		receiver.accepts_variable_binding = backend.accepts_variable_binding;
+		receiver.required_native_type = backend.native_base_type ? backend.native_base_type(backend.context, asset) : 0;
+		if (receiver.required_native_type != 0 && !objects->IsInstanceOf(actor, receiver.required_native_type))
+		{
+			if (failure.fault == Fault::None)
+				failure = {Fault::Native, 0, {{asset, graph}, 0, 0}};
+			return false;
+		}
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;

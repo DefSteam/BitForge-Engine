@@ -6,7 +6,11 @@
 #include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
+#include <algorithm>
+#include <map>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace bitforge::scripting
 {
@@ -89,5 +93,69 @@ namespace bitforge::scripting
 		std::span<const wi::gameplay::TypeId> receiver_types)
 	{
 		return ExportActorBindings(registry, receiver_types);
+	}
+
+	inline bool ExportProjectActorBindings(const wi::gameplay::TypeRegistry& registry,
+		std::span<const Source* const> assets, std::span<const wi::gameplay::TypeId> default_receiver_types,
+		BindingSignatures& bindings, ClassNativeTypes* effective_native_types = nullptr,
+		ClassInheritanceError* inheritance_error = nullptr)
+	{
+		std::map<Id, std::vector<ClassVariableMember>> variables;
+		ClassBaseAssets bases;
+		ClassNativeTypes native_types;
+		ClassInheritanceError local_error;
+		if (!ResolveClassInheritance(assets, variables, local_error, &bases, &native_types))
+		{
+			if (inheritance_error != nullptr)
+				*inheritance_error = std::move(local_error);
+			return false;
+		}
+
+		std::set<wi::gameplay::TypeId> receiver_types(default_receiver_types.begin(), default_receiver_types.end());
+		for (const auto& [asset, native_type] : native_types)
+		{
+			const auto source = std::ranges::find_if(assets, [asset](const Source* item) {
+				return item != nullptr && item->id == asset;
+			});
+			if (source != assets.end() && (*source)->metadata.contains(NativeBaseClassMetadataKey))
+			{
+				const auto visual_bases = bases.find(asset);
+				if (visual_bases != bases.end() && !visual_bases->second.empty())
+				{
+					const auto inherited = native_types.find(visual_bases->second.front());
+					if (inherited != native_types.end() && inherited->second != 0 &&
+						!registry.IsA(native_type, inherited->second))
+					{
+						local_error = {asset, "native_base must derive from the visual base class native type"};
+						if (inheritance_error != nullptr)
+							*inheritance_error = std::move(local_error);
+						return false;
+					}
+				}
+			}
+			for (auto current = native_type; current != 0;)
+			{
+				const auto* descriptor = registry.FindType(current);
+				if (descriptor == nullptr)
+				{
+					local_error = {asset, "native_base references an unregistered native type"};
+					if (inheritance_error != nullptr)
+						*inheritance_error = std::move(local_error);
+					return false;
+				}
+				receiver_types.insert(current);
+				current = descriptor->base_type;
+			}
+		}
+
+		std::vector<wi::gameplay::TypeId> selected(receiver_types.begin(), receiver_types.end());
+		bindings = ExportActorBindings(registry, selected);
+		if (bindings.empty())
+			return false;
+		if (effective_native_types != nullptr)
+			*effective_native_types = std::move(native_types);
+		if (inheritance_error != nullptr)
+			*inheritance_error = {};
+		return true;
 	}
 }

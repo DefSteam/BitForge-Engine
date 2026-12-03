@@ -692,7 +692,12 @@ namespace bitforge::scripting
 					output << "      if (binding_type == ScriptVariableBindingTypeId(" << base << "ULL)) return true;\n";
 				output << "    }\n";
 			}
-			output << "    return false;\n  }\n}; }\n";
+			output << "    return false;\n  },\n"
+				<< "  [](void*, Id asset) noexcept -> std::uint64_t {\n";
+			for (const auto& [asset, native_type] : program.class_native_types)
+				if (native_type != 0)
+					output << "    if (asset == " << asset << "ULL) return " << native_type << "ULL;\n";
+			output << "    return 0;\n  }\n}; }\n";
 		}
 
 	}

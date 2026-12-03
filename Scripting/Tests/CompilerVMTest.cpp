@@ -1847,6 +1847,7 @@ namespace
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		auto object_asset = Load(samples / "Actor" / "ObjectReferences.bf");
 		auto armored = Load(samples / "Actor" / "ArmoredBoost.bf");
+		auto derived_armored = armored;
 		auto unsigned_asset = Load(samples / "Unsigned" / "Values.bf");
 		const Source* inputs[]{&boost, &object_asset, &armored, &unsigned_asset};
 		Require(ExtendScriptVariableBindings(inputs, signatures), "export stable script member accessors");
@@ -1878,6 +1879,8 @@ namespace
 		auto derived_boost = boost;
 		const auto base_type_text = std::to_string(ACTOR_COMPONENT_TYPE);
 		const auto derived_type_text = std::to_string(SCRIPT_NATIVE_DERIVED_TYPE);
+		derived_boost.metadata[NativeBaseClassMetadataKey] = derived_type_text;
+		derived_armored.metadata[NativeBaseClassMetadataKey] = derived_type_text;
 		for (auto& [graph_id, graph] : derived_boost.graphs)
 		{
 			(void)graph_id;
@@ -1889,12 +1892,42 @@ namespace
 					type->second = derived_type_text;
 			}
 		}
-		const Source* derived_inputs[]{&derived_boost, &object_asset, &armored, &unsigned_asset};
+		const Source* derived_inputs[]{&derived_boost, &object_asset, &derived_armored, &unsigned_asset};
 		ProgramIR derived_ir;
 		Require(Compile(derived_inputs, signatures, derived_ir, error),
 			"compile script-native calls through a registered derived receiver");
 		const auto verified_derived = VerifiedBytecode::Verify(Encode(derived_ir), signatures, error);
-		Require(verified_derived.has_value(), "verify derived receiver bytecode");
+		Require(verified_derived.has_value() && derived_ir.class_native_types.at(boost.id) == SCRIPT_NATIVE_DERIVED_TYPE &&
+			derived_ir.class_native_types.at(armored.id) == SCRIPT_NATIVE_DERIVED_TYPE,
+			"verify derived receiver bytecode and inherited native class metadata");
+		BindingSignatures project_bindings;
+		ClassNativeTypes exported_native_types;
+		ClassInheritanceError export_error;
+		Require(ExportProjectActorBindings(registry, derived_inputs, actor_types, project_bindings,
+			&exported_native_types, &export_error) &&
+			exported_native_types.at(boost.id) == SCRIPT_NATIVE_DERIVED_TYPE &&
+			exported_native_types.at(armored.id) == SCRIPT_NATIVE_DERIVED_TYPE &&
+			project_bindings.contains({SCRIPT_NATIVE_DERIVED_TYPE,
+				PropertyReadBindingMemberId(ACTOR_MOVE_SPEED_PROPERTY)}),
+			"project binding export resolves and exposes registered native class types");
+		{
+			auto invalid = derived_boost;
+			invalid.metadata[NativeBaseClassMetadataKey] = "999999";
+			const Source* invalid_inputs[]{&invalid, &object_asset, &derived_armored, &unsigned_asset};
+			Require(!ExportProjectActorBindings(registry, invalid_inputs, actor_types, project_bindings,
+				&exported_native_types, &export_error) &&
+				export_error.message.find("unregistered native type") != std::string::npos,
+				"project binding export rejects unregistered native class types");
+		}
+		{
+			auto invalid = derived_armored;
+			invalid.metadata[NativeBaseClassMetadataKey] = base_type_text;
+			const Source* invalid_inputs[]{&derived_boost, &object_asset, &invalid, &unsigned_asset};
+			Require(!ExportProjectActorBindings(registry, invalid_inputs, actor_types, project_bindings,
+				&exported_native_types, &export_error) &&
+				export_error.message.find("must derive from the visual base") != std::string::npos,
+				"project binding export rejects an incompatible native specialization");
+		}
 
 		const auto expect_invalid_inheritance = [&](Source changed_boost, Source changed_armored,
 			std::string_view reason) {
@@ -1907,6 +1940,12 @@ namespace
 			auto changed = armored;
 			changed.metadata[BaseClassMetadataKey] = "999999";
 			expect_invalid_inheritance(boost, std::move(changed), "reject a missing base class");
+		}
+		{
+			auto changed = boost;
+			changed.metadata[NativeBaseClassMetadataKey] = "01";
+			expect_invalid_inheritance(std::move(changed), armored,
+				"reject non-canonical native base type IDs");
 		}
 		{
 			auto changed = armored;

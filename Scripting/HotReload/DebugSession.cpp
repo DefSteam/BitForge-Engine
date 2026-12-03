@@ -641,6 +641,7 @@ namespace bitforge::scripting
 		// A pending structural or native-only patch can be ahead of the running schema.
 		ScriptVariableDefinitions active_variables;
 		ClassBaseAssets active_class_bases;
+		ClassNativeTypes active_class_native_types;
 		StructLayouts active_struct_layouts;
 
 		std::uint64_t generation = 0;
@@ -794,11 +795,12 @@ namespace bitforge::scripting
 			(s.mode == DebugMode::NativeOnly || layout_changed ||
 				(changed.empty() && s.latest && s.latest->defer_schema));
 		const bool inheritance_changed = ir.class_bases != s.active_class_bases;
-		const bool schema_changed = ir.class_variables != s.active_variables || inheritance_changed;
+		const bool native_type_changed = ir.class_native_types != s.active_class_native_types;
+		const bool schema_changed = ir.class_variables != s.active_variables || inheritance_changed || native_type_changed;
 		const bool migrate = !await_native && live_world && schema_changed;
 		const auto* migration_world = await_native && live_world && (schema_changed || layout_changed) ? world : nullptr;
 		std::unique_lock<std::mutex> migration_gate;
-		if (!await_native && (migrate || layout_changed || inheritance_changed))
+		if (!await_native && (migrate || layout_changed || inheritance_changed || native_type_changed))
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
 			if (s.invocation_count.load() != 0 || (live_world && world->backend.context != this))
@@ -815,6 +817,7 @@ namespace bitforge::scripting
 			// Make all allocations before modifying live instances.
 			auto variables = ir.class_variables;
 			auto class_bases = ir.class_bases;
+			auto class_native_types = ir.class_native_types;
 			auto layouts = ir.struct_layouts;
 			if (migrate && !MigrateVariables(*world, variables))
 			{
@@ -823,6 +826,7 @@ namespace bitforge::scripting
 			}
 			s.active_variables = std::move(variables);
 			s.active_class_bases = std::move(class_bases);
+			s.active_class_native_types = std::move(class_native_types);
 			s.active_struct_layouts = std::move(layouts);
 			return true;
 		};
@@ -1033,10 +1037,12 @@ namespace bitforge::scripting
 			s.last_compiled.class_variables != s.active_variables;
 		const bool inheritance_changed = job->defer_schema &&
 			s.last_compiled.class_bases != s.active_class_bases;
-		if ((layout_changed || migrate || inheritance_changed) && Paused())
+		const bool native_type_changed = job->defer_schema &&
+			s.last_compiled.class_native_types != s.active_class_native_types;
+		if ((layout_changed || migrate || inheritance_changed || native_type_changed) && Paused())
 			return;
 		std::unique_lock<std::mutex> migration_gate;
-		if (migrate || layout_changed || inheritance_changed)
+		if (migrate || layout_changed || inheritance_changed || native_type_changed)
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
 			if (s.invocation_count.load() != 0)
@@ -1051,10 +1057,12 @@ namespace bitforge::scripting
 		ScriptVariableDefinitions next_variables;
 		StructLayouts next_layouts;
 		ClassBaseAssets next_class_bases;
+		ClassNativeTypes next_class_native_types;
 		if (job->defer_schema)
 		{
 			next_variables = s.last_compiled.class_variables;
 			next_class_bases = s.last_compiled.class_bases;
+			next_class_native_types = s.last_compiled.class_native_types;
 			next_layouts = s.last_compiled.struct_layouts;
 		}
 		auto published = std::make_shared<Targets>(*job->candidate);
@@ -1073,6 +1081,7 @@ namespace bitforge::scripting
 		{
 			s.active_variables = std::move(next_variables);
 			s.active_class_bases = std::move(next_class_bases);
+			s.active_class_native_types = std::move(next_class_native_types);
 			s.active_struct_layouts = std::move(next_layouts);
 			if (s.mode == DebugMode::Hybrid)
 			{
@@ -1267,6 +1276,9 @@ namespace bitforge::scripting
 			return result;
 		}
 		ActorBinding binding{*world.objects, handle, world.registry, script, script->asset};
+		if (const auto native_type = state->active_class_native_types.find(script->asset);
+			native_type != state->active_class_native_types.end())
+			binding.required_native_type = native_type->second;
 		binding.objects = MakeObjectAccess(*world.objects);
 		if (state->paused_objects)
 			binding.strong_objects = state->paused_objects->Access();
@@ -1416,6 +1428,9 @@ namespace bitforge::scripting
 			else
 			{
 				ActorBinding binding{*world.objects, handle, world.registry, script, asset};
+				if (const auto native_type = state->active_class_native_types.find(asset);
+					native_type != state->active_class_native_types.end())
+					binding.required_native_type = native_type->second;
 				binding.objects = MakeObjectAccess(*world.objects);
 				if (state->paused_objects)
 					binding.strong_objects = state->paused_objects->Access();
@@ -1524,6 +1539,9 @@ namespace bitforge::scripting
 			ActorBinding binding{*world.objects, entry.actor, world.registry, attachment, entry.asset,
 					s.paused_strings.Access(), s.paused_structs.Access(s.paused_objects->Access()), MakeObjectAccess(*world.objects)};
 			binding.strong_objects = s.paused_objects->Access();
+			if (const auto native_type = s.active_class_native_types.find(entry.asset);
+				native_type != s.active_class_native_types.end())
+				binding.required_native_type = native_type->second;
 			const auto capture = s.profile;
 			Invocation observer;
 			observer.profile = capture.get();
@@ -1609,6 +1627,12 @@ namespace bitforge::scripting
 					{
 						return ScriptVariableBindingTypeId(base) == binding_type;
 					});
+			},
+			[](void* context, Id asset) noexcept -> std::uint64_t
+			{
+				const auto& native_types = static_cast<DebugSession*>(context)->state->active_class_native_types;
+				const auto found = native_types.find(asset);
+				return found == native_types.end() ? 0 : found->second;
 			}
 		};
 	}

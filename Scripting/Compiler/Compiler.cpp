@@ -1428,7 +1428,8 @@ namespace bitforge::scripting
 				return Fail("struct layouts must be acyclic, declared, and within depth and field limits");
 			}
 			ClassInheritanceError inheritance_error;
-			if (!ResolveClassInheritance(assets, class_member_lookup, inheritance_error, &program.class_bases))
+			if (!ResolveClassInheritance(assets, class_member_lookup, inheritance_error, &program.class_bases,
+				&program.class_native_types))
 			{
 				current = {inheritance_error.asset, 0};
 				return Fail(std::move(inheritance_error.message));
@@ -1570,6 +1571,9 @@ namespace bitforge::scripting
 		for (const auto& [asset, bases] : program.class_bases)
 			for (const auto base : bases)
 				output << "class_base " << asset << ' ' << base << '\n';
+		for (const auto& [asset, native_type] : program.class_native_types)
+			if (native_type != 0)
+				output << "class_native_base " << asset << ' ' << native_type << '\n';
 		for (const auto& [asset, variables] : program.class_variables)
 		{
 			output << "class " << asset << '\n';

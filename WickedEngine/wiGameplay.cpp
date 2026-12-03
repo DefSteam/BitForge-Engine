@@ -950,6 +950,17 @@ namespace wi::gameplay
 		return slot.entity;
 	}
 
+	bool ObjectRuntime::IsInstanceOf(ObjectHandle handle, TypeId expected_type) const
+	{
+		if (expected_type == 0 || registry == nullptr)
+			return false;
+		const wi::ecs::Entity entity = Resolve(handle);
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		const ActorComponent* component = scene->gameplay_actors.GetComponent(entity);
+		return component != nullptr && registry->IsA(component->type_id, expected_type);
+	}
+
 	ObjectHandle ObjectRuntime::CreateActor(TypeId type, const std::string& name)
 	{
 		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || runtime_id == 0)

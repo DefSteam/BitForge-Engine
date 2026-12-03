@@ -34,6 +34,7 @@ namespace
 	constexpr FunctionId answer{100, 101};
 	constexpr FunctionId caller{100, 150};
 	constexpr FunctionId boost{300, 301};
+	constexpr TypeId TEST_NATIVE_CLASS_TYPE = StableId("bitforge.tests.NativeClassRuntimeType");
 
 	void Require(bool condition, std::string_view message)
 	{
@@ -90,6 +91,45 @@ namespace
 	{
 		const auto result = session.RunLifecycle(id);
 		Require(result.fault == Fault::None && result.value == expected, "unexpected play-session result");
+	}
+
+	void* GetNativeClassRuntimeComponent(wi::scene::Scene&, wi::ecs::Entity) noexcept
+	{
+		return nullptr;
+	}
+
+	void* CastNativeClassRuntimeComponentToActor(void* component) noexcept
+	{
+		return component;
+	}
+
+	bool CheckNativeClassRuntimeValidation(const TypeRegistry& registry)
+	{
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Native class mismatch actor"));
+		if (entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		ActorBinding receiver{setup, setup.TrackActor(entity), registry};
+		receiver.required_native_type = TEST_NATIVE_CLASS_TYPE;
+		const auto host = receiver.Host();
+		Scalar ignored = 0;
+		if (!receiver.actor || host.call(host.context,
+			{ACTOR_COMPONENT_TYPE, PropertyReadBindingMemberId(ACTOR_HEALTH_PROPERTY)}, {}, ignored))
+			return false;
+		auto& script = scene.actor_scripts.Create(entity);
+		script.asset = 778800;
+		script.update = 778801;
+		LifecycleBackend backend{
+			nullptr,
+			[](void*, FunctionId) noexcept { return true; },
+			[](void*, FunctionId, NativeHost) noexcept { return RunResult{}; },
+			nullptr,
+			nullptr,
+			[](void*, Id) noexcept { return TEST_NATIVE_CLASS_TYPE; }
+		};
+		ScriptWorld world(scene, registry);
+		return !world.Start(backend) && !world.Running() && world.FaultResult().fault == Fault::Native;
 	}
 
 	void CheckHybrid(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
@@ -893,12 +933,18 @@ namespace
 	{
 		auto base = Read(samples / "Actor" / "Boost.bf");
 		auto derived = Read(samples / "Actor" / "ArmoredBoost.bf");
+		base.metadata[NativeBaseClassMetadataKey] = std::to_string(ACTOR_COMPONENT_TYPE);
 		Source alternate{8200, AssetKind::Class, "Alternate Boost", {}, {}, {}};
+		alternate.metadata[NativeBaseClassMetadataKey] = std::to_string(ACTOR_COMPONENT_TYPE);
 		alternate.members.emplace(350, Member{MemberKind::Variable, "boost_amount", "f32", "9.0", {}});
 		alternate.members.emplace(352, Member{MemberKind::Variable, "alternate_counter", "u32", "23", {}});
 		const Source* assets[]{&base, &derived, &alternate};
 		DebugSession session(toolchain, bindings);
 		Require(session.ManualCompile(assets), "compile a derived class schema");
+		const auto initial_lifecycle = session.Lifecycle();
+		Require(initial_lifecycle.native_base_type != nullptr &&
+			initial_lifecycle.native_base_type(&session, derived.id) == ACTOR_COMPONENT_TYPE,
+			"inherit the registered native component requirement through a visual base class");
 
 		wi::scene::Scene scene;
 		ObjectRuntime setup(scene, registry);
@@ -955,6 +1001,25 @@ namespace
 			reparented_world.FaultResult().fault == Fault::Native,
 			"a former base binding is rejected after the class is reparented");
 		reparented_world.Stop();
+
+		derived.metadata[NativeBaseClassMetadataKey] = std::to_string(TEST_NATIVE_CLASS_TYPE);
+		Require(session.ManualCompile(assets), "compile a compatible native component specialization on a visual class");
+		const auto lifecycle = session.Lifecycle();
+		Require(lifecycle.native_base_type != nullptr && lifecycle.native_base_type(&session, derived.id) == TEST_NATIVE_CLASS_TYPE,
+			"resolve a visual class's explicit native component specialization");
+		wi::scene::Scene incompatible_scene;
+		ObjectRuntime incompatible_setup(incompatible_scene, registry);
+		const auto incompatible_entity = incompatible_setup.Resolve(
+			incompatible_setup.CreateActor(ACTOR_COMPONENT_TYPE, "Incompatible native class actor"));
+		Require(incompatible_entity != wi::ecs::INVALID_ENTITY, "create an actor with the base native component");
+		auto& incompatible_script = incompatible_scene.actor_scripts.Create(incompatible_entity);
+		incompatible_script.asset = derived.id;
+		incompatible_script.update = 8010;
+		ScriptWorld incompatible_world(incompatible_scene, registry);
+		Require(!incompatible_world.Start(lifecycle) && !incompatible_world.Running() &&
+			incompatible_world.FaultResult().fault == Fault::Native,
+			"reject a class whose required native component is not attached to its actor");
+		incompatible_world.Stop();
 	}
 
 	void CheckDefaultArgumentReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
@@ -2330,9 +2395,17 @@ int main(int argc, char** argv)
 		const std::filesystem::path samples = argv[1];
 		const NativePatch::Toolchain toolchain{argv[2], argv[3], argv[4]};
 		TypeRegistry registry;
-		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register actor type");
+		TypeDescriptor native_class_type;
+		native_class_type.id = TEST_NATIVE_CLASS_TYPE;
+		native_class_type.name = "bitforge.tests.NativeClassRuntimeType";
+		native_class_type.get_component = GetNativeClassRuntimeComponent;
+		native_class_type.base_type = ACTOR_COMPONENT_TYPE;
+		native_class_type.cast_base = CastNativeClassRuntimeComponentToActor;
+		Require(RegisterExampleActorType(registry) && registry.RegisterType(native_class_type) && registry.Freeze(),
+			"register actor and native class runtime types");
 		const TypeId types[]{ACTOR_COMPONENT_TYPE};
 		const auto bindings = ExportActorBindings(registry, types);
+		Require(CheckNativeClassRuntimeValidation(registry), "reject native class bindings on incompatible actor components");
 		struct JobScope
 		{
 			JobScope() { wi::jobsystem::Initialize(4); }

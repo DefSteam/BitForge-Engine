@@ -313,6 +313,8 @@ namespace wi::gameplay
 		bool IsObjectValueValid(uint64_t value) const;
 		bool DestroyActor(ObjectHandle handle);
 		wi::ecs::Entity Resolve(ObjectHandle handle) const;
+		// Validates the actor's runtime native type against a registered base type.
+		bool IsInstanceOf(ObjectHandle handle, TypeId expected_type) const;
 		bool ReadFloat(ObjectHandle handle, MemberId property, float& value) const;
 		bool ReadFloat(ObjectHandle handle, TypeId expected_type, MemberId property, float& value) const;
 		bool WriteFloat(ObjectHandle handle, MemberId property, float value);

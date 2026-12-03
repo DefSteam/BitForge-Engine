@@ -261,6 +261,7 @@ namespace bitforge::scripting
 		StrongObjectAccess strong_objects{};
 		void* variable_binding_context = nullptr;
 		bool (*accepts_variable_binding)(void*, Id actor_asset, Id binding_type) noexcept = nullptr;
+		wi::gameplay::TypeId required_native_type = 0;
 
 		NativeHost Host() noexcept;
 	};
@@ -271,6 +272,9 @@ namespace bitforge::scripting
 		{
 			auto& binding = *static_cast<ActorBinding*>(context);
 			if (!id.type || !id.member)
+				return false;
+			if (binding.required_native_type != 0 &&
+				!binding.runtime.IsInstanceOf(binding.actor, binding.required_native_type))
 				return false;
 			if (id.type == SCRIPT_OBJECT_REFERENCE_BINDING_TYPE)
 			{
