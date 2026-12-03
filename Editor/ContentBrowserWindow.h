@@ -45,6 +45,10 @@ public:
 	wi::gui::Button importButton;
 	wi::gui::Button createFolderButton;
 	wi::gui::TextInputField createFolderField;
+	wi::gui::Button renameFileButton;
+	wi::gui::TextInputField renameFileField;
+	std::filesystem::path rename_file_target;
+	bool rename_file_selecting = false;
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;

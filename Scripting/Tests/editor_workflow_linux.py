@@ -1428,14 +1428,28 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
-            click(480,674) # Enter a new project folder name.
+            click(450,674) # Enter a new project folder name.
             type_text("CreatedDuringSmoke")
             capture("project-content-folder-name.png")
-            click(650,674) # Create the folder in the active content root.
+            click(585,674) # Create the folder in the active content root.
             time.sleep(.25)
             capture("project-content-created-folder.png")
             assert (work / "ProjectContent" / "CreatedDuringSmoke").is_dir(), \
                 "content browser did not create the requested project folder"
+            click(850,674) # Arm stable-ID-preserving project file rename.
+            click(510,360) # Select Answer.bf as the rename target.
+            capture("project-content-rename-target.png")
+            click(700,674)
+            keyboard("a", control=True)
+            type_text("RenamedAnswer.bf")
+            capture("project-content-rename-name.png")
+            click(850,674)
+            time.sleep(.5)
+            assert not (work / "ProjectContent" / "Answer.bf").exists() and \
+                (work / "ProjectContent" / "RenamedAnswer.bf").is_file(), \
+                "content browser did not rename the indexed project graph"
+            assert "asset 100" in (work / "ProjectContent" / "RenamedAnswer.bf").read_text(), \
+                "renaming a project graph changed its stable asset ID"
             (work / "ProjectContent" / "NewWhileOpen.txt").write_text("refresh smoke")
             time.sleep(1.25)
             capture("project-content-refreshed.png")

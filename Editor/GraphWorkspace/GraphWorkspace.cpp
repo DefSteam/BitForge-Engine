@@ -49,6 +49,15 @@ namespace bitforge::editor
 	namespace
 	{
 		namespace fs = std::filesystem;
+		bool IsWithin(const fs::path& path, const fs::path& root)
+		{
+			auto path_part = path.begin();
+			auto root_part = root.begin();
+			for (; root_part != root.end(); ++root_part, ++path_part)
+				if (path_part == path.end() || *path_part != *root_part)
+					return false;
+			return true;
+		}
 		constexpr float rail = 254, toolbar = 50, footer = 36;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		constexpr float find_button_x = 1106;
@@ -4186,6 +4195,94 @@ namespace bitforge::editor
 		auto asset = state->project_assets.Assets().begin();
 		std::advance(asset, index);
 		return asset->second.file;
+	}
+
+	bool GraphWorkspace::RenameProjectContentFile(const std::filesystem::path& source,
+		const std::filesystem::path& destination) noexcept
+	{
+		try
+		{
+			if (!state || state->project_file.empty() || !state->CanReplace())
+				return false;
+			std::error_code error;
+			const auto source_file = std::filesystem::canonical(source, error);
+			if (error || !std::filesystem::is_regular_file(source_file, error) || error)
+				return false;
+			const auto destination_parent = std::filesystem::canonical(destination.parent_path(), error);
+			if (error || !std::filesystem::is_directory(destination_parent, error) || error ||
+				destination.filename().empty())
+				return false;
+			const auto destination_file = destination_parent / destination.filename();
+			if (std::filesystem::exists(destination_file, error) || error || destination_file == source_file)
+				return false;
+
+			std::vector<std::filesystem::path> content_roots;
+			for (const auto& relative_root : state->project_assets.Configuration().content_roots)
+			{
+				const auto root = std::filesystem::canonical(state->project_file.parent_path() / relative_root, error);
+				if (error || !std::filesystem::is_directory(root, error) || error)
+					return false;
+				content_roots.push_back(root);
+			}
+			const auto content_root = std::ranges::find_if(content_roots,
+				[&](const auto& root) { return IsWithin(source_file, root) && IsWithin(destination_file, root); });
+			if (content_root == content_roots.end())
+				return false;
+			if (destination_file.extension() != source_file.extension())
+				return false;
+
+			for (const auto& [id, asset] : state->project_assets.ContentAssets())
+			{
+				if (asset.file != source_file)
+					continue;
+				Diagnostic diagnostic;
+				std::filesystem::path problem_file;
+				const auto relative_destination = std::filesystem::relative(destination_file,
+					state->project_file.parent_path(), error);
+				if (error || !MoveProjectAsset(state->project_file, id, relative_destination, problem_file, diagnostic))
+				{
+					state->Status(diagnostic.message.empty() ? "Could not rename project asset." : diagnostic.message);
+					return false;
+				}
+				GraphAssetRegistry refreshed;
+				if (!state->ReadProjectFile(state->project_file, refreshed))
+					return false;
+				state->project_assets = std::move(refreshed);
+				state->RefreshAssets();
+				return true;
+			}
+
+			const auto graph = std::ranges::find_if(state->project_assets.Assets(),
+				[&](const auto& entry) { return entry.second.file == source_file; });
+			if (graph == state->project_assets.Assets().end() || source_file.extension() != ".bf" ||
+				destination_file.extension() != source_file.extension())
+				return false;
+			std::filesystem::rename(source_file, destination_file, error);
+			if (error)
+				return false;
+			GraphAssetRegistry refreshed;
+			if (!state->ReadProjectFile(state->project_file, refreshed))
+			{
+				std::error_code rollback_error;
+				std::filesystem::rename(destination_file, source_file, rollback_error);
+				return false;
+			}
+			state->project_assets = std::move(refreshed);
+			state->RefreshAssets();
+			return true;
+		}
+		catch (const std::exception& e)
+		{
+			if (state)
+				state->Status(e.what());
+			return false;
+		}
+		catch (...)
+		{
+			if (state)
+				state->Status("Could not rename project content file.");
+			return false;
+		}
 	}
 
 	std::size_t GraphWorkspace::ProjectContentRootCount() const noexcept

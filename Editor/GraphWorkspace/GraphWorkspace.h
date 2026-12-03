@@ -33,6 +33,8 @@ namespace bitforge::editor
 		bool CanExit() noexcept;
 		std::size_t ProjectAssetCount() const noexcept;
 		std::filesystem::path ProjectAssetPath(std::size_t index) const;
+		bool RenameProjectContentFile(const std::filesystem::path& source,
+			const std::filesystem::path& destination) noexcept;
 		std::size_t ProjectContentRootCount() const noexcept;
 		std::filesystem::path ProjectContentRootPath(std::size_t index) const;
 		void Release() noexcept;
