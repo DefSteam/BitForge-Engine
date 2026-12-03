@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Bytecode.h"
+#include "ScriptObjectStorage.h"
 
 #include <memory>
 #include <optional>
@@ -9,15 +10,16 @@
 
 namespace bitforge::scripting
 {
-	// A detached scalar-only bytecode invocation on the engine's shared job system.
-	// It holds verified code and arguments until completion, but has no engine host
-	// bindings, world references, strings, or struct storage. Dropping the last task
-	// handle requests cancellation and waits for its job to release the owned state.
+	// A detached bytecode invocation on the engine's shared job system. Values are
+	// scalar-only except for strong-object tokens covered by an owner-thread root
+	// snapshot. Worker code cannot resolve those tokens or call engine bindings.
+	// Dropping the last task handle requests cancellation and joins its job.
 	class ScriptTask
 	{
 	public:
 		static std::optional<ScriptTask> Start(std::shared_ptr<const VerifiedBytecode> program,
-			FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error);
+			FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
+			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {});
 
 		void Cancel() noexcept;
 		bool Running() const noexcept;
@@ -63,7 +65,8 @@ namespace bitforge::scripting
 		ScriptTaskGroup& operator=(const ScriptTaskGroup&) = delete;
 
 		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-			std::vector<Scalar> arguments, Limits limits, std::string& error);
+			std::vector<Scalar> arguments, Limits limits, std::string& error,
+			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {});
 		void Cancel() noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;

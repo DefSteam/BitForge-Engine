@@ -114,7 +114,7 @@ target_link_libraries(bitforge PRIVATE BitForgeScriptVM)
 
 add_library(BitForgeScriptTasks STATIC EXCLUDE_FROM_ALL Runtime/ScriptTask.cpp)
 target_include_directories(BitForgeScriptTasks PUBLIC Runtime)
-target_link_libraries(BitForgeScriptTasks PUBLIC BitForgeScriptVM WickedEngine)
+target_link_libraries(BitForgeScriptTasks PUBLIC BitForgeScriptVM BitForgeScriptValues WickedEngine)
 bitforge_enable_exceptions(BitForgeScriptTasks)
 
 if(WICKED_TESTS)

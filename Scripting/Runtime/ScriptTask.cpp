@@ -21,6 +21,7 @@ namespace bitforge::scripting
 		FunctionId entry;
 		std::vector<Scalar> arguments;
 		Limits limits;
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots;
 		wi::jobsystem::context job;
 		std::atomic_bool cancelled = false;
 		std::atomic_bool started = false;
@@ -32,10 +33,13 @@ namespace bitforge::scripting
 	{
 		bool WorkerSafe(ValueType type)
 		{
-			return type != ValueType::String && !IsObjectType(type) && !IsStructType(type);
+			if (type == ValueType::StrongObject)
+				return true;
+			return type != ValueType::String && type != ValueType::Object && !IsStructType(type);
 		}
 
-		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, std::string& error)
+		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, bool& uses_strong_objects,
+			std::string& error)
 		{
 			const auto& functions = program.Functions();
 			std::set<FunctionId> visited;
@@ -61,6 +65,12 @@ namespace bitforge::scripting
 					error = "script tasks currently support scalar values only";
 					return false;
 				}
+				uses_strong_objects = uses_strong_objects || body.signature.result == ValueType::StrongObject ||
+					std::ranges::find(body.signature.parameters, ValueType::StrongObject) != body.signature.parameters.end() ||
+					std::ranges::find(body.registers, ValueType::StrongObject) != body.registers.end() ||
+					std::ranges::any_of(body.locals, [](const LocalSlot& local) {
+						return local.type == ValueType::StrongObject;
+					});
 				for (const auto& operation : body.code)
 				{
 					if (operation.opcode == Opcode::Native)
@@ -77,7 +87,8 @@ namespace bitforge::scripting
 	}
 
 	std::optional<ScriptTask> ScriptTask::Start(std::shared_ptr<const VerifiedBytecode> program,
-		FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error)
+		FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots)
 	{
 		error.clear();
 		if (!program)
@@ -98,21 +109,42 @@ namespace bitforge::scripting
 			return std::nullopt;
 		}
 
-		if (!WorkerSafeCallGraph(*program, entry, error))
+		bool uses_strong_objects = false;
+		if (!WorkerSafeCallGraph(*program, entry, uses_strong_objects, error))
 			return std::nullopt;
+		if (uses_strong_objects && !strong_roots)
+		{
+			error = "strong-object task graphs require an owner-thread root snapshot";
+			return std::nullopt;
+		}
+		if (strong_roots)
+		{
+			const auto access = strong_roots->Access();
+			for (std::size_t i = 0; i < arguments.size(); ++i)
+				if (root->second.signature.parameters[i] == ValueType::StrongObject && !access.Valid(arguments[i]))
+				{
+					error = "strong-object task argument is not retained by its root snapshot";
+					return std::nullopt;
+				}
+		}
 
 		auto task = std::make_shared<State>();
 		task->program = std::move(program);
 		task->entry = entry;
 		task->arguments = std::move(arguments);
 		task->limits = limits;
+		task->strong_roots = std::move(strong_roots);
 		task->limits.cancellation = &task->cancelled;
 		wi::jobsystem::Execute(task->job, [task_state = task.get()](wi::jobsystem::JobArgs) noexcept
 		{
 			task_state->started.store(true, std::memory_order_release);
 			try
 			{
-				task_state->result = Execute(*task_state->program, task_state->entry, task_state->arguments, {}, task_state->limits);
+				NativeHost host;
+				if (task_state->strong_roots)
+					host.strong_objects = task_state->strong_roots->Access();
+				task_state->result = Execute(*task_state->program, task_state->entry, task_state->arguments,
+					host, task_state->limits);
 			}
 			catch (...)
 			{
@@ -201,8 +233,14 @@ namespace bitforge::scripting
 			error = "script parallel loop index exceeds the i32 range";
 			return std::nullopt;
 		}
-		if (!WorkerSafeCallGraph(*program, body, error))
+		bool uses_strong_objects = false;
+		if (!WorkerSafeCallGraph(*program, body, uses_strong_objects, error))
 			return std::nullopt;
+		if (uses_strong_objects)
+		{
+			error = "parallel loop graphs do not accept managed object references";
+			return std::nullopt;
+		}
 
 		auto loop = std::make_shared<State>();
 		loop->program = std::move(program);
@@ -279,9 +317,11 @@ namespace bitforge::scripting
 	}
 
 	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
-		std::vector<Scalar> arguments, Limits limits, std::string& error)
+		std::vector<Scalar> arguments, Limits limits, std::string& error,
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots)
 	{
-		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error);
+		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error,
+			std::move(strong_roots));
 		if (!task)
 			return false;
 		tasks.push_back(std::move(*task));

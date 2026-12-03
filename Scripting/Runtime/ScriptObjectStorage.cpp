@@ -26,6 +26,43 @@ namespace bitforge::scripting
 			}};
 	}
 
+	std::shared_ptr<const StrongObjectTaskRoots> StrongObjectStorage::CreateTaskRoots() const
+	{
+		if (!runtime.IsOwnerThread())
+			return {};
+		return std::shared_ptr<const StrongObjectTaskRoots>(
+			new StrongObjectTaskRoots(values, domain));
+	}
+
+	StrongObjectAccess StrongObjectTaskRoots::Access() const noexcept
+	{
+		return {const_cast<StrongObjectTaskRoots*>(this), nullptr,
+			[](void*, Scalar, Scalar&) noexcept { return false; },
+			[](void* self, Scalar strong) noexcept {
+				return static_cast<const StrongObjectTaskRoots*>(self)->Valid(strong);
+			}};
+	}
+
+	bool StrongObjectTaskRoots::Valid(Scalar strong) const noexcept
+	{
+		const auto bits = DecodeU64(strong);
+		const auto index = bits & (max_values - 1);
+		return domain != 0 && bits >> slot_bits == domain && index < values.size() && values[index].IsValid();
+	}
+
+	bool StrongObjectTaskRoots::ToObject(wi::gameplay::ObjectRuntime& runtime, Scalar strong, Scalar& object) const noexcept
+	{
+		const auto bits = DecodeU64(strong);
+		const auto index = bits & (max_values - 1);
+		if (!Valid(strong) || !runtime.IsOwnerThread())
+			return false;
+		const auto token = runtime.ObjectValue(values[index].Handle());
+		if (token == 0)
+			return false;
+		object = EncodeU64(token);
+		return true;
+	}
+
 	void StrongObjectStorage::Reset() noexcept
 	{
 		values.clear();

@@ -1,4 +1,5 @@
 #include "ScriptTask.h"
+#include "wiScene.h"
 
 #include "wiJobSystem.h"
 
@@ -132,9 +133,72 @@ namespace
 			std::string error;
 			auto task = ScriptTask::Start(std::make_shared<const VerifiedBytecode>(std::move(*verified)),
 				id, {0}, {}, error);
-			Require(!task && error == "script tasks currently support scalar values only",
-				"detached tasks reject weak and strong object values");
+			const std::string_view expected = type == ValueType::Object ?
+				"script tasks currently support scalar values only" :
+				"strong-object task graphs require an owner-thread root snapshot";
+			Require(!task && error == expected,
+				type == ValueType::Object ? "detached tasks reject weak object values" :
+				"strong task values require an explicit lifetime snapshot");
 		}
+	}
+
+	void CheckStrongObjectTaskRoots()
+	{
+		wi::gameplay::TypeRegistry registry;
+		Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze(),
+			"register the managed task root actor type");
+		wi::scene::Scene scene;
+		wi::gameplay::ObjectRuntime runtime(scene, registry);
+		auto actor = runtime.CreateManagedActor(wi::gameplay::ACTOR_COMPONENT_TYPE, "Detached task root");
+		Require(actor.IsValid(), "create a managed actor for the detached task");
+		const auto actor_handle = actor.Handle();
+		const Scalar object = EncodeU64(runtime.ObjectValue(actor_handle));
+		StrongObjectStorage invocation_roots(runtime);
+		Scalar strong = 0;
+		Require(invocation_roots.Access().Create(object, strong), "retain an actor for the task invocation");
+		auto task_roots = invocation_roots.CreateTaskRoots();
+		Require(task_roots && task_roots->Access().Valid(strong), "snapshot strong task roots on the owner thread");
+		bool off_thread_resolution_rejected = false;
+		std::thread resolver([&] {
+			Scalar ignored = 0;
+			off_thread_resolution_rejected = !task_roots->ToObject(runtime, strong, ignored);
+		});
+		resolver.join();
+		Require(off_thread_resolution_rejected, "task roots reject actor resolution from worker threads");
+		invocation_roots.Reset();
+		actor.Reset();
+		Require(runtime.CollectManagedActors() == 0 && runtime.Resolve(actor_handle) != wi::ecs::INVALID_ENTITY,
+			"the task root snapshot keeps its actor alive after the invocation roots are released");
+
+		const FunctionId entry{920, 921};
+		BytecodeFunction echo;
+		echo.signature = {{ValueType::StrongObject}, ValueType::StrongObject};
+		echo.registers = {ValueType::StrongObject};
+		echo.blocks = {0};
+		echo.code = {{Opcode::Return, 0}};
+		echo.source = {{entry, 922, 0}};
+		CompileError verification_error;
+		auto verified = VerifiedBytecode::Verify({{entry, std::move(echo)}}, {}, verification_error);
+		Require(verified.has_value(), verification_error.message);
+		auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+		std::string error;
+		{
+			auto task = ScriptTask::Start(program, entry, {strong}, {}, error, task_roots);
+			Require(task.has_value(), error);
+			task->Wait();
+			const auto result = task->Result();
+			Require(result && result->fault == Fault::None && result->value == strong,
+				"worker task forwards its validated strong-object token");
+			Scalar resolved_object = 0;
+			Require(task_roots->ToObject(runtime, result->value, resolved_object) &&
+				runtime.ResolveObjectValue(DecodeU64(resolved_object)) == actor_handle,
+				"the owner thread resolves a returned strong token through the task root snapshot");
+			task_roots.reset();
+			Require(runtime.CollectManagedActors() == 0 && runtime.Resolve(actor_handle) != wi::ecs::INVALID_ENTITY,
+				"the task handle retains transferred roots after the caller drops its snapshot");
+		}
+		Require(runtime.CollectManagedActors() == 1 && runtime.Resolve(actor_handle) == wi::ecs::INVALID_ENTITY,
+			"a task root snapshot releases its actor after the task and external roots are dropped");
 	}
 
 	void CheckBindingBoundary()
@@ -285,6 +349,7 @@ int main(int argc, char** argv)
 		const auto program = Compile(source);
 		CheckValueTasks(program);
 		CheckObjectTasksRejected();
+		CheckStrongObjectTaskRoots();
 		CheckBindingBoundary();
 		CheckParallelLoopValidation(program);
 		CheckCancellation(source);
