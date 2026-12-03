@@ -245,6 +245,7 @@ bitforge_enable_exceptions(BitForgeNativeDemoCode)
 
 add_library(BitForgeScriptWorld STATIC EXCLUDE_FROM_ALL
     Runtime/GraphAssetRegistry.cpp
+    Runtime/ProjectContentRegistry.cpp
     Runtime/ScriptWorld.cpp
 )
 target_include_directories(BitForgeScriptWorld PUBLIC Runtime)
@@ -276,12 +277,14 @@ if(BITFORGE_PROJECT_FILE)
         set(${output_variable} "${values}" PARENT_SCOPE)
     endfunction()
 
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BITFORGE_PROJECT_FILE}")
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" name bitforge_project_names)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" game-source bitforge_project_game_sources)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" source-root bitforge_project_source_roots)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" content-root bitforge_project_content_roots)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" target bitforge_project_targets)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" output bitforge_project_outputs)
+    file(STRINGS "${BITFORGE_PROJECT_FILE}" bitforge_project_asset_records REGEX "^asset ")
     list(LENGTH bitforge_project_names bitforge_project_name_count)
     list(LENGTH bitforge_project_game_sources bitforge_project_game_source_count)
     if(NOT bitforge_project_name_count EQUAL 1 OR NOT bitforge_project_game_source_count EQUAL 1)
@@ -392,6 +395,9 @@ if(BITFORGE_PROJECT_FILE)
     install(FILES "${PROJECT_SOURCE_DIR}/LICENSE.txt" "${PROJECT_SOURCE_DIR}/third_party_software.txt"
         DESTINATION share/doc/${bitforge_project_output_name} COMPONENT BitForgeProject EXCLUDE_FROM_ALL)
     set(bitforge_content_names)
+    set(bitforge_content_root_paths)
+    set(bitforge_project_content_manifest "bitforge-content-manifest 1\n")
+    set(bitforge_project_asset_ids)
     foreach(content_root IN LISTS bitforge_project_content_roots)
         get_filename_component(content_root "${content_root}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
         if(NOT IS_DIRECTORY "${content_root}")
@@ -402,21 +408,89 @@ if(BITFORGE_PROJECT_FILE)
             message(FATAL_ERROR "BitForge project has content-root directories with duplicate names: ${content_name}")
         endif()
         list(APPEND bitforge_content_names "${content_name}")
+        file(REAL_PATH "${content_root}" content_root_real)
+        list(APPEND bitforge_content_root_paths "${content_root_real}")
         install(DIRECTORY "${content_root}/" DESTINATION "Content/${content_name}" COMPONENT BitForgeProject)
     endforeach()
+    foreach(asset_record IN LISTS bitforge_project_asset_records)
+        if(NOT asset_record MATCHES "^asset ([1-9][0-9]*) \"([^\"]+)\"$")
+            message(FATAL_ERROR "Malformed asset record in ${BITFORGE_PROJECT_FILE}: ${asset_record}")
+        endif()
+        set(asset_id "${CMAKE_MATCH_1}")
+        set(asset_path "${CMAKE_MATCH_2}")
+        if(asset_id IN_LIST bitforge_project_asset_ids)
+            message(FATAL_ERROR "BitForge project repeats asset ID ${asset_id}")
+        endif()
+        if(IS_ABSOLUTE "${asset_path}" OR asset_path MATCHES ";")
+            message(FATAL_ERROR "BitForge project asset path must be relative and cannot contain semicolons: ${asset_path}")
+        endif()
+        list(APPEND bitforge_project_asset_ids "${asset_id}")
+        get_filename_component(asset_requested "${asset_path}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
+        if(NOT EXISTS "${asset_requested}" OR IS_DIRECTORY "${asset_requested}")
+            message(FATAL_ERROR "BitForge project asset does not exist: ${asset_path}")
+        endif()
+        file(REAL_PATH "${asset_requested}" asset_real)
+        set(asset_package_path "")
+        set(content_index 0)
+        foreach(content_root_real IN LISTS bitforge_content_root_paths)
+            list(GET bitforge_content_names ${content_index} content_name)
+            file(RELATIVE_PATH asset_relative "${content_root_real}" "${asset_real}")
+            if(NOT IS_ABSOLUTE "${asset_relative}" AND
+                NOT "${asset_relative}" STREQUAL ".." AND
+                NOT "${asset_relative}" MATCHES "^\\.\\./")
+                set(asset_package_path "${content_name}/${asset_relative}")
+                break()
+            endif()
+            math(EXPR content_index "${content_index} + 1")
+        endforeach()
+        if(asset_package_path STREQUAL "")
+            message(FATAL_ERROR "BitForge project asset must resolve inside a configured content-root: ${asset_path}")
+        endif()
+        string(REPLACE "\\" "/" asset_package_path "${asset_package_path}")
+        string(APPEND bitforge_project_content_manifest "asset ${asset_id} \"${asset_package_path}\"\n")
+    endforeach()
+    if(bitforge_project_asset_records)
+        set(bitforge_project_content_manifest_file "${bitforge_project_generated}/Content/BitForgeContent.bfmanifest")
+        file(MAKE_DIRECTORY "${bitforge_project_generated}/Content")
+        file(WRITE "${bitforge_project_content_manifest_file}" "${bitforge_project_content_manifest}")
+        install(FILES "${bitforge_project_content_manifest_file}"
+            DESTINATION Content COMPONENT BitForgeProject EXCLUDE_FROM_ALL)
+    endif()
     if(bitforge_project_output_count EQUAL 1)
         list(GET bitforge_project_outputs 0 bitforge_project_output)
         get_filename_component(bitforge_package_base "${bitforge_project_output}" ABSOLUTE BASE_DIR "${bitforge_project_root}")
     else()
         set(bitforge_package_base "${CMAKE_CURRENT_BINARY_DIR}/packages")
     endif()
-    add_custom_target(BitForgePackageProject
-        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
-            --config "$<CONFIG>" --component BitForgeProject
-            --prefix "${bitforge_package_base}/$<CONFIG>/${bitforge_project_output_name}"
-        DEPENDS BitForgeProjectGame
-        VERBATIM
-    )
+    set(bitforge_project_package_prefix "${bitforge_package_base}/$<CONFIG>/${bitforge_project_output_name}")
+    if(WICKED_TESTS AND bitforge_project_asset_records)
+        add_executable(BitForgeProjectContentPackageTest Tests/ProjectContentPackageTest.cpp)
+        target_link_libraries(BitForgeProjectContentPackageTest PRIVATE BitForgeScriptWorld)
+        bitforge_enable_exceptions(BitForgeProjectContentPackageTest)
+        list(GET bitforge_project_asset_records 0 first_asset_record)
+        if(NOT first_asset_record MATCHES "^asset ([1-9][0-9]*) \"([^\"]+)\"$")
+            message(FATAL_ERROR "Malformed asset record in ${BITFORGE_PROJECT_FILE}: ${first_asset_record}")
+        endif()
+        set(bitforge_first_project_asset_id "${CMAKE_MATCH_1}")
+        add_custom_target(BitForgePackageProject
+            COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
+                --config "$<CONFIG>" --component BitForgeProject
+                --prefix "${bitforge_project_package_prefix}"
+            COMMAND $<TARGET_FILE:BitForgeProjectContentPackageTest>
+                "${bitforge_project_package_prefix}/Content/BitForgeContent.bfmanifest"
+                "${bitforge_first_project_asset_id}"
+            DEPENDS BitForgeProjectGame BitForgeProjectContentPackageTest
+            VERBATIM
+        )
+    else()
+        add_custom_target(BitForgePackageProject
+            COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
+                --config "$<CONFIG>" --component BitForgeProject
+                --prefix "${bitforge_project_package_prefix}"
+            DEPENDS BitForgeProjectGame
+            VERBATIM
+        )
+    endif()
 
     if(WICKED_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_NM AND CMAKE_READELF)
         add_test(NAME BitForgeProjectGameDependencies

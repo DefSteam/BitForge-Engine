@@ -1,4 +1,5 @@
 #include "GraphAssetRegistry.h"
+#include "ProjectContentRegistry.h"
 
 #include <chrono>
 #include <filesystem>
@@ -81,6 +82,19 @@ int main(int argc, char** argv)
 		Require(referenced && referenced->file.filename() == "Shared.bf" &&
 			referenced->resource.IsValid() && referenced->resource.GetScript() == ReadText(referenced->file),
 			"stable project asset ID did not resolve to a retained engine resource");
+		std::filesystem::create_directories(reference_project / "Package" / "Content" / "ContentAssets");
+		std::filesystem::copy_file(answer_file,
+			reference_project / "Package" / "Content" / "ContentAssets" / "Shared.bf");
+		const auto manifest_file = reference_project / "Package" / "Content" / "BitForgeContent.bfmanifest";
+		{
+			std::ofstream output(manifest_file, std::ios::binary);
+			output << "bitforge-content-manifest 1\nasset 7001 \"ContentAssets/Shared.bf\"\n";
+		}
+		bitforge::scripting::ProjectContentRegistry packaged_registry;
+		std::string manifest_error;
+		Require(packaged_registry.LoadManifest(manifest_file, manifest_error) && packaged_registry.Find(7001) &&
+			packaged_registry.Find(7001)->resource.GetScript() == ReadText(packaged_registry.Find(7001)->file),
+			"packaged stable asset manifest did not resolve a retained engine resource");
 		const auto outside_asset = reference_project.parent_path() /
 			(reference_project.filename().string() + "-outside.bf");
 		std::filesystem::copy_file(answer_file, outside_asset);
@@ -93,6 +107,13 @@ int main(int argc, char** argv)
 			diagnostic.message.find("inside a configured content-root") != std::string::npos &&
 			reference_registry.FindContentAsset(7001),
 			"out-of-root asset path was accepted or replaced the previous registry");
+		const auto invalid_manifest = reference_project / "Package" / "Content" / "Invalid.bfmanifest";
+		{
+			std::ofstream output(invalid_manifest, std::ios::binary);
+			output << "bitforge-content-manifest 1\nasset 7002 \"../../" << outside_asset.filename().string() << "\"\n";
+		}
+		Require(!packaged_registry.LoadManifest(invalid_manifest, manifest_error) && packaged_registry.Find(7001),
+			"escaping packaged asset path was accepted or replaced the prior registry");
 		std::filesystem::remove(outside_asset);
 		std::filesystem::remove_all(reference_project);
 

@@ -186,6 +186,23 @@ namespace
 		Require(legacy_required_modules.size() == 1 && legacy_required_modules[0] == "SampleGameplay",
 			"projects without module records require all declared native modules");
 
+		Project indexed_content = project;
+		indexed_content.content_roots = {"Source"};
+		indexed_content.assets.push_back({777, "Source/Answer.bf"});
+		std::map<Id, SourceAsset> referenced_graphs;
+		std::filesystem::path reference_problem;
+		Require(LoadProjectAssets(file, indexed_content, referenced_graphs, reference_problem, diagnostic) &&
+			referenced_graphs.size() == 2,
+			"project source indexing accepts a stable reference inside a content-root");
+		indexed_content.assets[0].id = 100;
+		Require(!LoadProjectAssets(file, indexed_content, referenced_graphs, reference_problem, diagnostic) &&
+			referenced_graphs.size() == 2 && diagnostic.message.find("collides") != std::string::npos,
+			"project source indexing rejects stable IDs shared with graph assets transactionally");
+		indexed_content.assets[0] = {778, "ControlFlow/Flow.bf"};
+		Require(!LoadProjectAssets(file, indexed_content, referenced_graphs, reference_problem, diagnostic) &&
+			referenced_graphs.size() == 2 && diagnostic.message.find("inside a configured content-root") != std::string::npos,
+			"project source indexing rejects references outside content-roots transactionally");
+
 		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"
 			"native-module \"invalid-name\" \"Module.cpp\"\n");
 		Project invalid_project;

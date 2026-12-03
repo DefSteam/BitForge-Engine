@@ -36,6 +36,15 @@ namespace bitforge::scripting
 				return false;
 			return std::ranges::all_of(value.substr(1), [&](char ch) { return rest(static_cast<unsigned char>(ch)); });
 		}
+
+		bool IsWithin(const std::filesystem::path& file, const std::filesystem::path& root)
+		{
+			auto file_part = file.begin();
+			for (auto root_part = root.begin(); root_part != root.end(); ++root_part, ++file_part)
+				if (file_part == file.end() || *file_part != *root_part)
+					return false;
+			return true;
+		}
 	}
 
 	bool ReadProject(std::istream& input, Project& project, Diagnostic& diagnostic)
@@ -217,6 +226,31 @@ namespace bitforge::scripting
 				return fail(path, "duplicate asset ID " + std::to_string(id) + " also used in " +
 					previous->second.file.string());
 			result.emplace(id, SourceAsset{path, std::move(source)});
+		}
+
+		std::set<std::filesystem::path> content_root_paths;
+		for (const auto& relative_root : project.content_roots)
+		{
+			const auto requested_root = file.parent_path() / relative_root;
+			const auto root = std::filesystem::canonical(requested_root, error);
+			if (error || !std::filesystem::is_directory(root, error) || error)
+				return fail(requested_root, "could not resolve project content root");
+			content_root_paths.insert(root);
+		}
+		std::set<std::filesystem::path> content_files;
+		for (const auto& reference : project.assets)
+		{
+			if (result.contains(reference.id))
+				return fail(file, "project asset ID collides with a graph asset ID: " + std::to_string(reference.id));
+			const auto requested_file = file.parent_path() / reference.path;
+			const auto asset_file = std::filesystem::canonical(requested_file, error);
+			if (error || !std::filesystem::is_regular_file(asset_file, error) || error)
+				return fail(requested_file, "project asset does not resolve to a regular file");
+			if (std::ranges::none_of(content_root_paths,
+				[&](const std::filesystem::path& root) { return IsWithin(asset_file, root); }))
+				return fail(asset_file, "project asset must be inside a configured content-root");
+			if (!content_files.insert(asset_file).second)
+				return fail(asset_file, "project asset path is referenced more than once");
 		}
 		assets = std::move(result);
 		problem_file.clear();

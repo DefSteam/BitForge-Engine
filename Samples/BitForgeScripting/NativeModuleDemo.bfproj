@@ -1,6 +1,8 @@
-bitforge-project 1
+bitforge-project 2
 name "Native gameplay module example"
 source-root "ModuleDemo"
+content-root "ContentAssets"
+asset 777001 "ContentAssets/Asset.bf"
 game-source "ModuleDemo/ModuleGame.cpp"
 module "bitforge.gameplay.ActorComponentModule"
 module "SampleGameplay"
