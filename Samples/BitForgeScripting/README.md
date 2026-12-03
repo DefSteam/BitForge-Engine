@@ -178,7 +178,7 @@ xvfb-run -a -s '-screen 0 1440x900x24' python Scripting/Tests/editor_workflow_li
     Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders hybrid
 ```
 
-Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, `members` to create and edit a scalar class variable, or `browser` to check `.bfproj` access from the existing Recent Content Browser. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
+Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, `members` to create and edit a scalar class variable, or `browser` to check graph opening plus the separate Project Content view and opening a graph under a configured content root. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
 
 `Actor/StringFields.bf` gets the actor’s `message:string` field, appends text, and writes it back. The native demo verifies the UTF-8 class default, writes a saved override containing an embedded NUL, and resumes the event after reopening the scene.
 

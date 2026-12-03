@@ -313,7 +313,13 @@ elif args.mode in ("hybrid", "browser"):
     fixture = samples / "EditorDemo" / "ConditionalBoost.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
     entry = work / "EditorDemo.bfproj"
-    entry.write_text('bitforge-project 1\nname "Editor smoke"\nsource-root "."\n')
+    if args.mode == "browser":
+        project_content = work / "ProjectContent"
+        project_content.mkdir()
+        shutil.copy2(samples / "Source" / "Answer.bf", project_content / "Answer.bf")
+        entry.write_text('bitforge-project 2\nname "Editor smoke"\nsource-root "."\ncontent-root "ProjectContent"\n')
+    else:
+        entry.write_text('bitforge-project 1\nname "Editor smoke"\nsource-root "."\n')
 else:
     fixture = samples / "Actor" / "Boost.bf"
     layout.write_text("""bitforge-layout 1
@@ -366,7 +372,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
+if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -1412,6 +1418,17 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             changed_pixels = float(comparison.stderr.strip().split()[0])
             assert changed_pixels > 1000, "opening a project graph did not switch away from the Content Browser"
+            click(785,26) # Close the graph workspace back to the main editor.
+            time.sleep(.5)
+            click(990,18) # Reopen the Content Browser.
+            time.sleep(.5)
+            click(280,225) # Select the distinct project content roots view.
+            time.sleep(.25)
+            capture("project-content.png")
+            click(510,200) # Open the project-owned graph from its content root.
+            time.sleep(.5)
+            capture("graph-from-project-content.png")
+            wait_for(lambda: text().count("[BitForge Scripting] Opened Numbers") >= 2)
         if "AddressSanitizer" in text() or "runtime error:" in text() or "editor just crashed" in text():
             raise RuntimeError("editor reported a fault, inspect " + str(log))
     finally:
