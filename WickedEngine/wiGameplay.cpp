@@ -151,10 +151,13 @@ namespace wi::gameplay
 			}
 		}
 
-		bool ValidFunctionPayload(const ObjectRuntime& runtime, PropertyType type, uint64_t value) noexcept
+		bool ValidFunctionPayload(const ObjectRuntime& runtime, PropertyType type, uint64_t value,
+			NativeStringAccess strings) noexcept
 		{
 			if (type == PropertyType::Object)
 				return value == 0 || runtime.IsObjectValueValid(value);
+			if (type == PropertyType::String)
+				return strings.Valid(value);
 			return ValidPropertyPayload(type, value);
 		}
 
@@ -789,11 +792,15 @@ namespace wi::gameplay
 		if (frozen || descriptor.id == 0 || descriptor.name.empty() || callbacks != 1 ||
 			(!typed && (!descriptor.parameters.empty() || descriptor.has_result)) ||
 			(descriptor.has_result &&
-				static_cast<uint8_t>(descriptor.result_type) > static_cast<uint8_t>(PropertyType::Object)) ||
+				static_cast<uint8_t>(descriptor.result_type) > static_cast<uint8_t>(PropertyType::String)) ||
 			descriptor.parameters.size() > MAX_NATIVE_FUNCTION_PARAMETERS ||
 			std::ranges::any_of(descriptor.parameters, [](PropertyType value) {
-				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::Object);
+				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::String);
 			}))
+			return false;
+		if (((descriptor.has_result && descriptor.result_type == PropertyType::String) ||
+			std::ranges::find(descriptor.parameters, PropertyType::String) != descriptor.parameters.end()) &&
+			descriptor.invoke_with_context == nullptr)
 			return false;
 
 		auto it = types.find(type);
@@ -1666,7 +1673,7 @@ namespace wi::gameplay
 	}
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
-		std::span<const uint64_t> arguments, uint64_t& result)
+		std::span<const uint64_t> arguments, uint64_t& result, NativeStringAccess strings)
 	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
@@ -1679,7 +1686,7 @@ namespace wi::gameplay
 		if (descriptor == nullptr || owner == nullptr || arguments.size() != descriptor->parameters.size())
 			return false;
 		for (std::size_t i = 0; i < arguments.size(); ++i)
-			if (!ValidFunctionPayload(*this, descriptor->parameters[i], arguments[i]))
+			if (!ValidFunctionPayload(*this, descriptor->parameters[i], arguments[i], strings))
 				return false;
 		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		if (component == nullptr)
@@ -1690,7 +1697,7 @@ namespace wi::gameplay
 			succeeded = descriptor->invoke_component_with_args(component, arguments, call_result);
 		else if (descriptor->invoke_with_context != nullptr)
 		{
-			NativeCallContext context{*this, *registry, *scene, entity, handle, actor->type_id, owner->id};
+			NativeCallContext context{*this, *registry, *scene, entity, handle, actor->type_id, owner->id, strings};
 			succeeded = descriptor->invoke_with_context(context, arguments, call_result);
 		}
 		else if (descriptor->invoke_with_args != nullptr)
@@ -1699,7 +1706,8 @@ namespace wi::gameplay
 			succeeded = descriptor->invoke_component(component);
 		else if (arguments.empty() && descriptor->invoke != nullptr)
 			succeeded = descriptor->invoke(*scene, entity);
-		if (!succeeded || (descriptor->has_result && !ValidFunctionPayload(*this, descriptor->result_type, call_result)))
+		if (!succeeded || (descriptor->has_result &&
+			!ValidFunctionPayload(*this, descriptor->result_type, call_result, strings)))
 			return false;
 		result = call_result;
 		return true;

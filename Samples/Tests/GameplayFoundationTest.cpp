@@ -19,6 +19,9 @@ namespace
 	constexpr wi::gameplay::MemberId INHERITED_TYPED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints");
 	constexpr wi::gameplay::MemberId INHERITED_QUERY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.CountActors");
 	constexpr wi::gameplay::MemberId INHERITED_OBJECT_ECHO_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.EchoObject");
+	constexpr wi::gameplay::MemberId INHERITED_STRING_ECHO_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.EchoString");
+	constexpr wi::gameplay::MemberId INHERITED_INVALID_STRING_RESULT_CALL =
+		wi::gameplay::StableId("bitforge.tests.NativeBase.InvalidStringResult");
 	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
 	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
 	constexpr wi::gameplay::ModuleId TRANSACTIONAL_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.TransactionalModule");
@@ -215,6 +218,51 @@ namespace
 		return true;
 	}
 
+	bool EchoNativeString(wi::gameplay::NativeCallContext& context, std::span<const uint64_t> arguments,
+		uint64_t& result) noexcept
+	{
+		if (arguments.size() != 1)
+			return false;
+		std::string_view text;
+		return context.strings.Read(arguments.front(), text) && context.strings.Intern(text, result);
+	}
+
+	bool ReturnInvalidNativeString(wi::gameplay::NativeCallContext&, std::span<const uint64_t> arguments,
+		uint64_t& result) noexcept
+	{
+		if (!arguments.empty())
+			return false;
+		result = UINT64_MAX;
+		return true;
+	}
+
+	bool TestStringValid(void*, uint64_t value) noexcept
+	{
+		return value == 1 || value == 2;
+	}
+
+	bool TestStringRead(void*, uint64_t value, const char*& bytes, std::size_t& length) noexcept
+	{
+		const std::string_view text = value == 1 ? "ready" : value == 2 ? "ready!" : std::string_view{};
+		if (text.empty())
+			return false;
+		bytes = text.data();
+		length = text.size();
+		return true;
+	}
+
+	bool TestStringIntern(void*, const char* bytes, std::size_t length, uint64_t& value) noexcept
+	{
+		const std::string_view text{bytes, length};
+		if (text == "ready")
+			value = 1;
+		else if (text == "ready!")
+			value = 2;
+		else
+			return false;
+		return true;
+	}
+
 	void PushNativeLifecycleEvent(int event) noexcept
 	{
 		if (native_lifecycle_event_count < 6)
@@ -301,6 +349,19 @@ int main()
 	inherited_object_echo.has_result = true;
 	inherited_object_echo.result_type = PropertyType::Object;
 	inherited_object_echo.invoke_with_context = EchoNativeObject;
+	FunctionDescriptor inherited_string_echo;
+	inherited_string_echo.id = INHERITED_STRING_ECHO_CALL;
+	inherited_string_echo.name = "EchoString";
+	inherited_string_echo.parameters = {PropertyType::String};
+	inherited_string_echo.has_result = true;
+	inherited_string_echo.result_type = PropertyType::String;
+	inherited_string_echo.invoke_with_context = EchoNativeString;
+	FunctionDescriptor inherited_invalid_string_result;
+	inherited_invalid_string_result.id = INHERITED_INVALID_STRING_RESULT_CALL;
+	inherited_invalid_string_result.name = "InvalidStringResult";
+	inherited_invalid_string_result.has_result = true;
+	inherited_invalid_string_result.result_type = PropertyType::String;
+	inherited_invalid_string_result.invoke_with_context = ReturnInvalidNativeString;
 	FunctionDescriptor base_only_call;
 	base_only_call.id = INHERITED_BASE_ONLY_CALL;
 	base_only_call.name = "BaseOnlyCall";
@@ -313,6 +374,8 @@ int main()
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_typed_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_query_call) &&
 			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_object_echo) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_string_echo) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_invalid_string_result) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, base_only_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, legacy_base_call),
 		"native base function registration failed"))
@@ -361,12 +424,17 @@ int main()
 	too_many_parameters.parameters.resize(MAX_NATIVE_FUNCTION_PARAMETERS + 1, PropertyType::U32);
 	FunctionDescriptor invalid_parameter_type = inherited_typed_call;
 	invalid_parameter_type.parameters = {static_cast<PropertyType>(UINT8_MAX)};
+	FunctionDescriptor invalid_contextless_string = inherited_typed_call;
+	invalid_contextless_string.id = StableId("bitforge.tests.NativeBase.InvalidContextlessString");
+	invalid_contextless_string.name = "InvalidContextlessString";
+	invalid_contextless_string.parameters = {PropertyType::String};
 	if (!Check(!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_result_override) &&
 		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, too_many_parameters) &&
-		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_parameter_type),
+		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_parameter_type) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_contextless_string),
 		"native override changed its stable identity") ||
 		!Check(inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, derived_value),
 			"native derived property registration failed") ||
@@ -433,6 +501,19 @@ int main()
 	std::size_t unrelated_written = 0;
 	const bool unrelated_query_valid = inheritance_runtime.QueryActors(INHERITANCE_OTHER_TYPE, {},
 		unrelated_total, unrelated_written) && unrelated_total == 0 && unrelated_written == 0;
+	const NativeStringAccess test_string_access{nullptr, TestStringValid, TestStringRead, TestStringIntern};
+	uint64_t string_result = UINT64_MAX;
+	const bool native_string_validation =
+		!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_STRING_ECHO_CALL,
+			std::array<uint64_t, 1>{1}, string_result) &&
+		!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_STRING_ECHO_CALL,
+			std::array<uint64_t, 1>{3}, string_result, test_string_access) &&
+		inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_STRING_ECHO_CALL,
+			std::array<uint64_t, 1>{1}, string_result, test_string_access) && string_result == 1 &&
+		inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_STRING_ECHO_CALL,
+			std::array<uint64_t, 1>{0}, string_result, test_string_access) && string_result == 0 &&
+		!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_INVALID_STRING_RESULT_CALL,
+			{}, string_result, test_string_access);
 	if (!Check(derived_actor.IsValid() && inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_BASE_TYPE) &&
 			!inheritance_runtime.IsInstanceOf(derived_actor, INHERITANCE_OTHER_TYPE) &&
 		inheritance_registry.GetComponentAs(inheritance_scene, derived_entity, INHERITANCE_DERIVED_TYPE,
@@ -473,6 +554,8 @@ int main()
 		!Check(!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_OBJECT_ECHO_CALL,
 				std::array<uint64_t, 1>{UINT64_MAX}, object_result) && object_result == 0,
 			"native object argument accepted an invalid runtime token") ||
+		!Check(native_string_validation,
+			"native string arguments/results were not validated in the host-owned string domain") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
 			native_derived_component.base.inherited_calls == 1,
 			"native inherited base-only function did not receive an adjusted component pointer") ||

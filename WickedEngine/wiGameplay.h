@@ -26,6 +26,7 @@ namespace wi::gameplay
 	using ModuleId = uint64_t;
 	inline constexpr std::size_t MAX_NATIVE_FUNCTION_PARAMETERS = 32;
 	inline constexpr std::size_t MAX_QUERY_COMPONENT_FILTERS = 32;
+	inline constexpr std::size_t MAX_NATIVE_STRING_BYTES = 4 * 1024 * 1024;
 
 	// IDs are derived from stable, explicitly named identifiers. Registration
 	// rejects collisions within each registry instead of silently replacing data.
@@ -203,6 +204,9 @@ namespace wi::gameplay
 		// Function signatures may use nullable runtime-scoped object tokens.
 		// Reflected PropertyDescriptor values remain Boolean/numeric only.
 		Object,
+		// Function signatures may use host-owned opaque string tokens. String
+		// access is supplied only for the duration of a synchronous native call.
+		String,
 		Float = F32, // compatibility name for the original reflected float property
 	};
 
@@ -218,6 +222,46 @@ namespace wi::gameplay
 	};
 
 	class TypeRegistry;
+	struct NativeStringAccess
+	{
+		void* context = nullptr;
+		bool (*validate)(void*, uint64_t) noexcept = nullptr;
+		bool (*read)(void*, uint64_t, const char*&, std::size_t&) noexcept = nullptr;
+		bool (*intern)(void*, const char*, std::size_t, uint64_t&) noexcept = nullptr;
+
+		bool Valid(uint64_t value) const noexcept
+		{
+			return value == 0 || (validate != nullptr && validate(context, value));
+		}
+
+		bool Read(uint64_t value, std::string_view& text) const noexcept
+		{
+			if (value == 0)
+			{
+				text = {};
+				return true;
+			}
+			const char* bytes = nullptr;
+			std::size_t length = 0;
+			if (read == nullptr || !read(context, value, bytes, length) || bytes == nullptr || length == 0 ||
+				length > MAX_NATIVE_STRING_BYTES)
+				return false;
+			text = {bytes, length};
+			return true;
+		}
+
+		bool Intern(std::string_view text, uint64_t& value) const noexcept
+		{
+			if (text.empty())
+			{
+				value = 0;
+				return true;
+			}
+			return text.size() <= MAX_NATIVE_STRING_BYTES && intern != nullptr &&
+				intern(context, text.data(), text.size(), value);
+		}
+	};
+
 	struct NativeCallContext
 	{
 		ObjectRuntime& objects;
@@ -227,6 +271,7 @@ namespace wi::gameplay
 		ObjectHandle self{};
 		TypeId actor_type = 0;
 		TypeId function_owner = 0;
+		NativeStringAccess strings{};
 	};
 
 	struct FunctionDescriptor
@@ -237,9 +282,10 @@ namespace wi::gameplay
 		// Component-oriented bindings can share a base implementation safely
 		// after TypeRegistry adjusts the pointer through the declared base chain.
 		bool (*invoke_component)(void* component) noexcept = nullptr;
-		// Initial typed native calls support bounded Boolean/numeric arguments,
-		// nullable object arguments, and scalar/object results. Values use canonical
-		// payload encoding and callbacks remain scene-thread-bound.
+		// Typed native calls support bounded Boolean/numeric/string/object arguments
+		// and results. String tokens are opaque to the engine and callbacks access
+		// their bytes through NativeCallContext::strings. Callbacks remain synchronous
+		// and scene-thread-bound.
 		std::vector<PropertyType> parameters;
 		bool has_result = false;
 		PropertyType result_type = PropertyType::I32;
@@ -395,7 +441,7 @@ namespace wi::gameplay
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
 			std::span<const uint64_t> arguments);
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
-			std::span<const uint64_t> arguments, uint64_t& result);
+			std::span<const uint64_t> arguments, uint64_t& result, NativeStringAccess strings = {});
 		bool IsOwnerThread() const noexcept { return std::this_thread::get_id() == owner_thread; }
 
 		void Start();

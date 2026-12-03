@@ -252,3 +252,35 @@ graph 6187382519971469400 function "Check supplied campaign actor"
   edge 6187382519971469407 6187382519971469409
   edge 6187382519971469412 6187382519971469413
 endgraph
+graph 6187382519971469420 function "Normalize campaign label"
+  node 6187382519971469421 "entry"
+    pin 6187382519971469422 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469423 "native"
+    meta "member" "18288590456239567175"
+    meta "result" "6187382519971469430"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469424 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469425 data-in "arg0" "string" "campaign"
+    endpin
+    pin 6187382519971469426 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469430 "local"
+    pin 6187382519971469431 data-in "initial" "string" ""
+    endpin
+    pin 6187382519971469432 data-out "value" "string" ""
+    endpin
+  endnode
+  node 6187382519971469427 "return"
+    pin 6187382519971469428 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469429 data-in "value" "string" ""
+    endpin
+  endnode
+  edge 6187382519971469422 6187382519971469424
+  edge 6187382519971469426 6187382519971469428
+  edge 6187382519971469432 6187382519971469429
+endgraph

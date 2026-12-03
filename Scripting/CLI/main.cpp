@@ -494,6 +494,7 @@ namespace
 			return Report(path, {0, "bytecode verification failed: " + CompileMessage(verification_error)});
 		ActorBinding native_host{objects, actor, registry};
 		native_host.objects = MakeObjectAccess(objects);
+		native_host.strings = access;
 		auto host = native_host.Host();
 		host.strings = access;
 		host.structs = structs.Access();

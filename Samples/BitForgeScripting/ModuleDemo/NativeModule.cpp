@@ -17,6 +17,8 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor.FindCampaignActor");
 	constexpr wi::gameplay::MemberId is_campaign_actor_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.IsCampaignActor");
+	constexpr wi::gameplay::MemberId normalize_campaign_label_function =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.NormalizeCampaignLabel");
 	constexpr wi::gameplay::MemberId campaign_points_property =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.CampaignPoints");
 
@@ -92,6 +94,18 @@ namespace
 		return true;
 	}
 
+	bool NormalizeCampaignLabel(wi::gameplay::NativeCallContext& context,
+		std::span<const uint64_t> arguments, uint64_t& result) noexcept
+	{
+		if (arguments.size() != 1)
+			return false;
+		std::string_view input;
+		if (!context.strings.Read(arguments.front(), input) || input != "campaign")
+			return false;
+		constexpr std::string_view normalized = "campaign!";
+		return context.strings.Intern(normalized, result);
+	}
+
 	bool ReadCampaignPoints(void* component, uint64_t& value) noexcept
 	{
 		if (component == nullptr)
@@ -163,5 +177,15 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	is_actor.has_result = true;
 	is_actor.result_type = wi::gameplay::PropertyType::Bool;
 	is_actor.invoke_with_context = IsCampaignActor;
-	return registry.RegisterFunction(sample_native_actor_type, std::move(is_actor));
+	if (!registry.RegisterFunction(sample_native_actor_type, std::move(is_actor)))
+		return false;
+
+	wi::gameplay::FunctionDescriptor normalize;
+	normalize.id = normalize_campaign_label_function;
+	normalize.name = "NormalizeCampaignLabel";
+	normalize.parameters = {wi::gameplay::PropertyType::String};
+	normalize.has_result = true;
+	normalize.result_type = wi::gameplay::PropertyType::String;
+	normalize.invoke_with_context = NormalizeCampaignLabel;
+	return registry.RegisterFunction(sample_native_actor_type, std::move(normalize));
 }

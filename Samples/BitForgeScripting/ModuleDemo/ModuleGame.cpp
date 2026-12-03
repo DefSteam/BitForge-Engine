@@ -1,6 +1,7 @@
 #include "BitForgeGraphs.h"
 #include "EngineBinding.h"
 #include "NativeModule.h"
+#include "StringStorage.h"
 #include "wiGameplay.h"
 #include "wiScene.h"
 
@@ -24,6 +25,8 @@ int main()
 		return 3;
 	ActorBinding binding{runtime, actor, registry};
 	binding.objects = MakeObjectAccess(runtime);
+	StringStorage strings;
+	binding.strings = strings.Access();
 	const auto set_result = generated::graph_6187382519971469249_6187382519971469280(binding.Host(), 3);
 	if (set_result.fault != Fault::None)
 		return 5;
@@ -56,6 +59,11 @@ int main()
 	if (supplied_actor.fault != Fault::None || supplied_actor.value != 1 ||
 		supplied_null.fault != Fault::None || supplied_null.value != 0)
 		return 13;
+	const auto normalized_label = generated::graph_6187382519971469249_6187382519971469420(binding.Host());
+	std::string_view normalized_text;
+	if (normalized_label.fault != Fault::None ||
+		!strings.Access().Read(normalized_label.value, normalized_text) || normalized_text != "campaign!")
+		return 14;
 	if (!runtime.DestroyActor(actor))
 		return 4;
 	return 0;

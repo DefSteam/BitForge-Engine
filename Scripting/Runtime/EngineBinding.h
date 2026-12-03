@@ -61,13 +61,15 @@ namespace bitforge::scripting
 
 	inline Scalar FromStoredScriptValue(ValueType type, std::uint64_t payload) noexcept
 	{
-		return IsWideScalar(type) || type == ValueType::Object || type == ValueType::StrongObject ?
+		return IsWideScalar(type) || type == ValueType::String || type == ValueType::Object ||
+			type == ValueType::StrongObject ?
 			EncodeU64(payload) : EncodeU32(static_cast<std::uint32_t>(payload));
 	}
 
 	inline std::uint64_t ToStoredScriptValue(ValueType type, Scalar value) noexcept
 	{
-		return IsWideScalar(type) || type == ValueType::Object || type == ValueType::StrongObject ?
+		return IsWideScalar(type) || type == ValueType::String || type == ValueType::Object ||
+			type == ValueType::StrongObject ?
 			DecodeU64(value) : DecodeU32(value);
 	}
 
@@ -268,6 +270,30 @@ namespace bitforge::scripting
 		NativeHost Host() noexcept;
 	};
 
+	inline wi::gameplay::NativeStringAccess MakeNativeStringAccess(StringAccess& strings) noexcept
+	{
+		return {&strings,
+			[](void* context, std::uint64_t value) noexcept {
+				std::string_view ignored;
+				return static_cast<StringAccess*>(context)->Read(EncodeU64(value), ignored);
+			},
+			[](void* context, std::uint64_t value, const char*& bytes, std::size_t& length) noexcept {
+				std::string_view text;
+				if (!static_cast<StringAccess*>(context)->Read(EncodeU64(value), text))
+					return false;
+				bytes = text.data();
+				length = text.size();
+				return !text.empty();
+			},
+			[](void* context, const char* bytes, std::size_t length, std::uint64_t& value) noexcept {
+				Scalar token = 0;
+				if (bytes == nullptr || !static_cast<StringAccess*>(context)->Intern({bytes, length}, token))
+					return false;
+				value = DecodeU64(token);
+				return true;
+			}};
+	}
+
 	inline NativeHost ActorBinding::Host() noexcept
 	{
 		return {this, [](void* context, BindingId id, std::span<const Scalar> arguments, Scalar& result) noexcept
@@ -418,6 +444,10 @@ namespace bitforge::scripting
 				const auto type = ScriptPropertyValueType(function->parameters[i]);
 				const bool valid = type && (*type == ValueType::Object ? binding.objects.Valid(arguments[i]) :
 					*type == ValueType::StrongObject ? binding.strong_objects.Valid(arguments[i]) :
+					*type == ValueType::String ? [&]() {
+						std::string_view ignored;
+						return binding.strings.Read(arguments[i], ignored);
+					}() :
 					ValidScalar(*type, arguments[i]));
 				if (!valid)
 					return false;
@@ -425,7 +455,8 @@ namespace bitforge::scripting
 			}
 			std::uint64_t native_result = 0;
 			if (!binding.runtime.Invoke(binding.actor, id.type, id.member,
-				std::span<const std::uint64_t>{native_arguments.data(), arguments.size()}, native_result))
+				std::span<const std::uint64_t>{native_arguments.data(), arguments.size()}, native_result,
+				MakeNativeStringAccess(binding.strings)))
 				return false;
 			if (function->has_result)
 			{
@@ -435,6 +466,12 @@ namespace bitforge::scripting
 				result = FromStoredScriptValue(*type, native_result);
 				if (*type == ValueType::Object && !binding.objects.Valid(result))
 					return false;
+				if (*type == ValueType::String)
+				{
+					std::string_view ignored;
+					if (!binding.strings.Read(result, ignored))
+						return false;
+				}
 			}
 			return true;
 		}, strings, structs, objects, strong_objects};

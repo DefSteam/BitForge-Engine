@@ -348,6 +348,9 @@ if(BITFORGE_PROJECT_FILE)
         add_test(NAME BitForgeProjectNativeModuleObjectSelfArgumentVM
             COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
                 6187382519971469249 6187382519971469400 true self)
+        add_test(NAME BitForgeProjectNativeModuleStringVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469420 "campaign!")
         add_test(NAME BitForgeProjectNativeModuleGame COMMAND BitForgeProjectGame)
     endif()
 endif()
