@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -249,6 +249,39 @@ elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "re
         shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
+elif args.mode == "native-authoring":
+    graph = work / "GraphSource" / "Graph.bf"
+    graph.parent.mkdir()
+    layout = graph.with_suffix(".bflayout")
+    fixture = work / "fixture.bf"
+    fixture.write_text('''bitforge-source 2
+asset 918273645001 class "Native picker smoke"
+meta "native_base" "5501781180575623304"
+graph 918273645002 function "Native overload picker"
+  node 918273645003 "entry"
+    pin 918273645004 exec-out "then" "" ""
+    endpin
+  endnode
+  node 918273645005 "local"
+    pin 918273645006 data-in "initial" "i32" "0"
+    endpin
+    pin 918273645007 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 918273645008 "return"
+    pin 918273645009 exec-in "in" "" ""
+    endpin
+    pin 918273645010 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 918273645007 918273645010
+endgraph
+''')
+    module_directory = work / "ModuleDemo"
+    module_directory.mkdir()
+    shutil.copy2(samples / "ModuleDemo" / "NativeModule.cpp", module_directory / "NativeModule.cpp")
+    entry = work / "NativePicker.bfproj"
+    entry.write_text('bitforge-project 1\nname "Native picker smoke"\nsource-root "GraphSource"\nnative-module "SampleGameplay" "ModuleDemo/NativeModule.cpp"\n')
 elif args.mode in ("macro-authoring", "macro-specialization"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
@@ -333,7 +366,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
+if args.mode in ("debug","hybrid","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -384,7 +417,34 @@ with log.open("w") as output:
         see("BitForge Engine Initialized")
         time.sleep(1)
         capture("graph.png")
-        if args.mode=="dev":
+        if args.mode=="native-authoring":
+            see("Opened Graph.bf")
+            click(1100,320) # Choose the i32 AddCampaignPoints overload.
+            keyboard("Down")
+            keyboard("Return")
+            click(1100,251) # Select the Native operation in the node palette.
+            for _ in range(11):
+                keyboard("Down")
+            keyboard("Return")
+            click(1100,288) # Add the selected native call.
+            drag((235,132),(731,174))
+            see("Wire updated")
+            drag((938,156),(529,132))
+            wait_for(lambda: text().count("Wire updated") >= 2)
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            assert 'meta "type" "5501781180575623304"' in saved
+            assert 'meta "member" "16064852137867053304"' in saved
+            assert 'data-in "arg0" "i32" "0"' in saved
+            assert 'meta "result" "918273645005"' in saved
+            click(585,26)
+            see("Bytecode active · building native patch")
+            see("Native patch active")
+            cli = args.editor.parent.parent / "Scripting" / "bitforge"
+            subprocess.run([str(cli), "test", str(entry), "918273645001", "918273645002", "0"], check=True)
+            capture("native-overload-authoring.png")
+        elif args.mode=="dev":
             click(585,26)
             see("Compile succeeded · play requires Linux Debug")
             click(270,173)
