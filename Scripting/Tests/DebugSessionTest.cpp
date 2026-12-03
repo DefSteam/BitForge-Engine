@@ -842,6 +842,67 @@ namespace
 		busy_world.Stop();
 	}
 
+	void CheckInheritedClassSchemaReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain,
+		const TypeRegistry& registry, const BindingSignatures& bindings)
+	{
+		auto base = Read(samples / "Actor" / "Boost.bf");
+		auto derived = Read(samples / "Actor" / "ArmoredBoost.bf");
+		Source alternate{8200, AssetKind::Class, "Alternate Boost", {}, {}, {}};
+		alternate.members.emplace(350, Member{MemberKind::Variable, "boost_amount", "f32", "9.0", {}});
+		alternate.members.emplace(352, Member{MemberKind::Variable, "alternate_counter", "u32", "23", {}});
+		const Source* assets[]{&base, &derived, &alternate};
+		DebugSession session(toolchain, bindings);
+		Require(session.ManualCompile(assets), "compile a derived class schema");
+		WaitForPatch(session);
+		Require(session.Target({8000, 8020}) == TargetKind::Native, "publish inherited accessor code before play");
+
+		wi::scene::Scene scene;
+		ObjectRuntime setup(scene, registry);
+		const auto entity = setup.Resolve(setup.CreateActor(ACTOR_COMPONENT_TYPE, "Inherited reload actor"));
+		Require(entity != wi::ecs::INVALID_ENTITY, "create actor with a derived script class");
+		auto& component = scene.actor_scripts.Create(entity);
+		component.asset = derived.id;
+		component.update = 8010;
+		ScriptWorld world(scene, registry);
+		Require(world.Start(session.Lifecycle()), "start a derived-class play world");
+		uint64_t value = 0;
+		Require(component.ReadVariable(350, ActorScriptComponent::VariableType::F32, value) &&
+			DecodeF32(static_cast<uint32_t>(value)) == 1.5f &&
+			component.ReadVariable(8500, ActorScriptComponent::VariableType::I32, value) && value == 3,
+			"play startup applies inherited and derived defaults");
+		Require(component.WriteVariable(350, ActorScriptComponent::VariableType::F32,
+			static_cast<uint32_t>(EncodeF32(2.75f))) &&
+			component.WriteVariable(8500, ActorScriptComponent::VariableType::I32, 7),
+			"author live overrides before reloading the schema");
+
+		base.members.emplace(351, Member{MemberKind::Variable, "counter", "i32", "12", {}});
+		derived.members.emplace(8501, Member{MemberKind::Variable, "enabled", "bool", "true", {}});
+		Require(session.ManualCompile(assets, &world) && !session.WaitingForNative() && world.Running() &&
+			component.ReadVariable(350, ActorScriptComponent::VariableType::F32, value) &&
+			DecodeF32(static_cast<uint32_t>(value)) == 2.75f &&
+			component.ReadVariable(351, ActorScriptComponent::VariableType::I32, value) && value == 12 &&
+			component.ReadVariable(8500, ActorScriptComponent::VariableType::I32, value) && value == 7 &&
+			component.ReadVariable(8501, ActorScriptComponent::VariableType::Bool, value) && value == 1,
+			"inherited and local schema additions initialize while live overrides survive");
+
+		derived.metadata[BaseClassMetadataKey] = std::to_string(alternate.id);
+		Require(session.ManualCompile(assets, &world) && !session.WaitingForNative() && world.Running() &&
+			component.variables.size() == 4 &&
+			!component.ReadVariable(351, ActorScriptComponent::VariableType::I32, value) &&
+			component.ReadVariable(350, ActorScriptComponent::VariableType::F32, value) &&
+			DecodeF32(static_cast<uint32_t>(value)) == 2.75f &&
+			component.ReadVariable(352, ActorScriptComponent::VariableType::U32, value) && value == 23 &&
+			component.ReadVariable(8500, ActorScriptComponent::VariableType::I32, value) && value == 7 &&
+			component.ReadVariable(8501, ActorScriptComponent::VariableType::Bool, value) && value == 1,
+			"reparenting migrates stable inherited fields, removes retired fields, and installs new base defaults");
+		ActorBinding binding{*world.Objects(), world.Objects()->TrackActor(entity), registry, &component, derived.id};
+		const auto inherited_read = session.RunLifecycle({derived.id, 8020}, {}, binding.Host());
+		Require(inherited_read.fault == Fault::None && inherited_read.value == EncodeF32(2.75f) &&
+			session.Target({derived.id, 8020}) == TargetKind::Native && world.Update(0),
+			"published native inherited accessor reads the reparented class instance");
+		world.Stop();
+	}
+
 	void CheckDefaultArgumentReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)
 	{
 		auto library = Read(samples / "ControlFlow" / "Defaults.bf");
@@ -2212,6 +2273,7 @@ int main(int argc, char** argv)
 		CheckNativeObjectCache(samples, toolchain);
 		CheckFaultTrace(samples, toolchain, registry);
 		CheckSerializedLifecycle(samples, toolchain, registry, bindings);
+		CheckInheritedClassSchemaReload(samples, toolchain, registry, bindings);
 		CheckUnsignedDebug(samples, toolchain, registry);
 		CheckStrings(samples, toolchain, registry);
 		CheckStringFields(samples, toolchain, registry);
