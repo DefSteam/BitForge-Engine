@@ -640,6 +640,7 @@ namespace bitforge::scripting
 		ProgramIR last_compiled;
 		// A pending structural or native-only patch can be ahead of the running schema.
 		ScriptVariableDefinitions active_variables;
+		ClassBaseAssets active_class_bases;
 		StructLayouts active_struct_layouts;
 
 		std::uint64_t generation = 0;
@@ -792,16 +793,17 @@ namespace bitforge::scripting
 		const bool await_native = s.mode != DebugMode::Interpreted && (s.latest || !changed.empty()) &&
 			(s.mode == DebugMode::NativeOnly || layout_changed ||
 				(changed.empty() && s.latest && s.latest->defer_schema));
-		const bool schema_changed = ir.class_variables != s.active_variables;
+		const bool inheritance_changed = ir.class_bases != s.active_class_bases;
+		const bool schema_changed = ir.class_variables != s.active_variables || inheritance_changed;
 		const bool migrate = !await_native && live_world && schema_changed;
 		const auto* migration_world = await_native && live_world && (schema_changed || layout_changed) ? world : nullptr;
 		std::unique_lock<std::mutex> migration_gate;
-		if (!await_native && (migrate || layout_changed))
+		if (!await_native && (migrate || layout_changed || inheritance_changed))
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
 			if (s.invocation_count.load() != 0 || (live_world && world->backend.context != this))
 			{
-				s.error = {{}, "script fields cannot migrate with active calls or an incompatible play backend"};
+				s.error = {{}, "script schema cannot change with active calls or an incompatible play backend"};
 				Stop();
 				return false;
 			}
@@ -812,6 +814,7 @@ namespace bitforge::scripting
 				return true;
 			// Make all allocations before modifying live instances.
 			auto variables = ir.class_variables;
+			auto class_bases = ir.class_bases;
 			auto layouts = ir.struct_layouts;
 			if (migrate && !MigrateVariables(*world, variables))
 			{
@@ -819,6 +822,7 @@ namespace bitforge::scripting
 				return false;
 			}
 			s.active_variables = std::move(variables);
+			s.active_class_bases = std::move(class_bases);
 			s.active_struct_layouts = std::move(layouts);
 			return true;
 		};
@@ -1027,26 +1031,30 @@ namespace bitforge::scripting
 		const bool layout_changed = job->defer_schema && s.last_compiled.struct_layouts != s.active_struct_layouts;
 		const bool migrate = job->defer_schema && world && world->Running() &&
 			s.last_compiled.class_variables != s.active_variables;
-		if ((layout_changed || migrate) && Paused())
+		const bool inheritance_changed = job->defer_schema &&
+			s.last_compiled.class_bases != s.active_class_bases;
+		if ((layout_changed || migrate || inheritance_changed) && Paused())
 			return;
 		std::unique_lock<std::mutex> migration_gate;
-		if (migrate || layout_changed)
+		if (migrate || layout_changed || inheritance_changed)
 		{
 			migration_gate = std::unique_lock(s.invocation_gate);
 			if (s.invocation_count.load() != 0)
 				return; // Retry this ready patch at the next owner-thread safe point.
 			if (world && world->Running() && world->backend.context != this)
 			{
-				s.error = {{}, "script fields cannot migrate with an incompatible play backend"};
+				s.error = {{}, "script schema cannot change with an incompatible play backend"};
 				Stop();
 				return;
 			}
 		}
 		ScriptVariableDefinitions next_variables;
 		StructLayouts next_layouts;
+		ClassBaseAssets next_class_bases;
 		if (job->defer_schema)
 		{
 			next_variables = s.last_compiled.class_variables;
+			next_class_bases = s.last_compiled.class_bases;
 			next_layouts = s.last_compiled.struct_layouts;
 		}
 		auto published = std::make_shared<Targets>(*job->candidate);
@@ -1064,6 +1072,7 @@ namespace bitforge::scripting
 		if (job->defer_schema)
 		{
 			s.active_variables = std::move(next_variables);
+			s.active_class_bases = std::move(next_class_bases);
 			s.active_struct_layouts = std::move(next_layouts);
 			if (s.mode == DebugMode::Hybrid)
 			{
@@ -1590,6 +1599,16 @@ namespace bitforge::scripting
 						return false;
 				}
 				return true;
+			},
+			[](void* context, Id actor_asset, Id binding_type) noexcept
+			{
+				const auto& session = *static_cast<DebugSession*>(context);
+				const auto found = session.state->active_class_bases.find(actor_asset);
+				return found != session.state->active_class_bases.end() &&
+					std::ranges::any_of(found->second, [binding_type](Id base)
+					{
+						return ScriptVariableBindingTypeId(base) == binding_type;
+					});
 			}
 		};
 	}

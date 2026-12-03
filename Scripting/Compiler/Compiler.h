@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GraphSource.h"
+#include "ClassInheritance.h"
 #include "Execution.h"
 
 #include <iosfwd>
@@ -130,6 +131,9 @@ namespace bitforge::scripting
 		// Defaults belong to the compiled class shape and are shared by VM and
 		// native lifecycle initialization.
 		ScriptVariableDefinitions class_variables;
+		// Nearest base first. Used only to validate inherited actor field bindings;
+		// function dispatch itself remains explicit by stable graph ID.
+		ClassBaseAssets class_bases;
 		StructLayouts struct_layouts;
 	};
 

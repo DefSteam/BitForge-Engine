@@ -25,15 +25,19 @@ namespace bitforge::scripting
 		Id asset = 0;
 		std::string message;
 	};
+	using ClassBaseAssets = std::map<Id, std::vector<Id>>;
 
 	// Returns class variables in base-to-derived order. Classes may not shadow
-	// inherited variable names or stable IDs. Other member kinds remain owned by
-	// their declaring asset and are not inherited by this initial slice.
+	// inherited variable names or stable IDs. When requested, returns each class's
+	// base assets in nearest-base-first order for checked inherited function access.
 	inline bool ResolveClassInheritance(std::span<const Source* const> assets,
-		std::map<Id, std::vector<ClassVariableMember>>& output, ClassInheritanceError& error)
+		std::map<Id, std::vector<ClassVariableMember>>& output, ClassInheritanceError& error,
+		ClassBaseAssets* base_assets = nullptr)
 	{
 		output.clear();
 		error = {};
+		if (base_assets != nullptr)
+			base_assets->clear();
 		std::map<Id, const Source*> sources;
 		for (const Source* asset : assets)
 		{
@@ -75,6 +79,7 @@ namespace bitforge::scripting
 			const Source& source = *found->second;
 			state[id] = 1;
 			std::vector<ClassVariableMember> members;
+			std::vector<Id> ancestors;
 			Id base = 0;
 			bool declares_base = false;
 			if (!base_id(source, base, declares_base))
@@ -98,6 +103,12 @@ namespace bitforge::scripting
 				if (!self(self, base))
 					return false;
 				members = output.at(base);
+				if (base_assets != nullptr)
+				{
+					ancestors.push_back(base);
+					const auto& parent_ancestors = base_assets->at(base);
+					ancestors.insert(ancestors.end(), parent_ancestors.begin(), parent_ancestors.end());
+				}
 			}
 
 			std::set<Id> ids;
@@ -124,6 +135,8 @@ namespace bitforge::scripting
 				members.push_back({id, member_id, &member});
 			}
 			output.emplace(id, std::move(members));
+			if (base_assets != nullptr)
+				base_assets->emplace(id, std::move(ancestors));
 			state[id] = 2;
 			return true;
 		};

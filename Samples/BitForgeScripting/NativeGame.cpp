@@ -26,7 +26,8 @@ namespace
 			return false;
 		auto& script = scene.actor_scripts.Create(entity);
 		script.asset = 8000;
-		script.start = script.update = 8010;
+		script.start = 8060;
+		script.update = 8010;
 		ScriptWorld world(scene, registry);
 		if (!world.Start(generated::ActorLifecycle()))
 			return false;

@@ -14,6 +14,44 @@ graph 8010 event "Initialize actor"
   endnode
   edge 8012 8014
 endgraph
+graph 8060 event "Verify inherited base access"
+  node 8061 "entry"
+    pin 8062 exec-out "then" "" ""
+    endpin
+  endnode
+  node 8101 "local"
+    pin 8102 data-in "initial" "f32" "0"
+    endpin
+    pin 8103 data-out "value" "f32" ""
+    endpin
+  endnode
+  node 8110 "call"
+    meta "asset" "300"
+    meta "graph" "360"
+    meta "result" "8101"
+    pin 8111 exec-in "in" "" ""
+    endpin
+    pin 8112 exec-out "then" "" ""
+    endpin
+  endnode
+  node 8120 "member_set"
+    meta "member" "350"
+    pin 8121 exec-in "in" "" ""
+    endpin
+    pin 8122 data-in "arg0" "f32" ""
+    endpin
+    pin 8123 exec-out "then" "" ""
+    endpin
+  endnode
+  node 8063 "return"
+    pin 8064 exec-in "in" "" ""
+    endpin
+  endnode
+  edge 8062 8111
+  edge 8112 8121
+  edge 8103 8122
+  edge 8123 8064
+endgraph
 graph 8020 function "Read inherited boost amount"
   node 8021 "entry"
     pin 8022 exec-out "then" "" ""

@@ -681,7 +681,18 @@ namespace bitforge::scripting
 				}
 				output << ";\n";
 			}
-			output << "    return true;\n  }\n}; }\n";
+			output << "    return true;\n  },\n"
+				<< "  [](void*, Id asset, Id binding_type) noexcept {\n";
+			for (const auto& [derived, bases] : program.class_bases)
+			{
+				if (bases.empty())
+					continue;
+				output << "    if (asset == " << derived << "ULL) {\n";
+				for (const auto base : bases)
+					output << "      if (binding_type == ScriptVariableBindingTypeId(" << base << "ULL)) return true;\n";
+				output << "    }\n";
+			}
+			output << "    return false;\n  }\n}; }\n";
 		}
 
 	}

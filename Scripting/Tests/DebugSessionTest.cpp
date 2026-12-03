@@ -853,8 +853,6 @@ namespace
 		const Source* assets[]{&base, &derived, &alternate};
 		DebugSession session(toolchain, bindings);
 		Require(session.ManualCompile(assets), "compile a derived class schema");
-		WaitForPatch(session);
-		Require(session.Target({8000, 8020}) == TargetKind::Native, "publish inherited accessor code before play");
 
 		wi::scene::Scene scene;
 		ObjectRuntime setup(scene, registry);
@@ -862,9 +860,13 @@ namespace
 		Require(entity != wi::ecs::INVALID_ENTITY, "create actor with a derived script class");
 		auto& component = scene.actor_scripts.Create(entity);
 		component.asset = derived.id;
+		component.start = 8060;
 		component.update = 8010;
 		ScriptWorld world(scene, registry);
-		Require(world.Start(session.Lifecycle()), "start a derived-class play world");
+		Require(world.Start(session.Lifecycle()) && session.Target({derived.id, 8060}) == TargetKind::Bytecode,
+			"run the derived base-access event in bytecode before native publication");
+		WaitForPatch(session, &world);
+		Require(session.Target({8000, 8020}) == TargetKind::Native, "publish inherited accessor code during play");
 		uint64_t value = 0;
 		Require(component.ReadVariable(350, ActorScriptComponent::VariableType::F32, value) &&
 			DecodeF32(static_cast<uint32_t>(value)) == 1.5f &&
@@ -901,6 +903,12 @@ namespace
 			session.Target({derived.id, 8020}) == TargetKind::Native && world.Update(0),
 			"published native inherited accessor reads the reparented class instance");
 		world.Stop();
+		component.start = 8060;
+		ScriptWorld reparented_world(scene, registry);
+		Require(!reparented_world.Start(session.Lifecycle()) && !reparented_world.Running() &&
+			reparented_world.FaultResult().fault == Fault::Native,
+			"a former base binding is rejected after the class is reparented");
+		reparented_world.Stop();
 	}
 
 	void CheckDefaultArgumentReload(const std::filesystem::path& samples, const NativePatch::Toolchain& toolchain)

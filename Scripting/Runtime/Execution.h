@@ -166,5 +166,7 @@ namespace bitforge::scripting
 		RunResult (*invoke)(void*, FunctionId, NativeHost) noexcept = nullptr;
 		// Optional class-default initializer for a scene-owned actor-script instance.
 		bool (*initialize)(void*, Id, VariableInitializer) noexcept = nullptr;
+		// Authorizes field bindings compiled in an ancestor class on a derived actor.
+		bool (*accepts_variable_binding)(void*, Id actor_asset, Id binding_type) noexcept = nullptr;
 	};
 }

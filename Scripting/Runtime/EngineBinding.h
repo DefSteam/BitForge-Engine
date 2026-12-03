@@ -259,6 +259,8 @@ namespace bitforge::scripting
 		StructAccess structs{};
 		ObjectAccess objects{};
 		StrongObjectAccess strong_objects{};
+		void* variable_binding_context = nullptr;
+		bool (*accepts_variable_binding)(void*, Id actor_asset, Id binding_type) noexcept = nullptr;
 
 		NativeHost Host() noexcept;
 	};
@@ -278,8 +280,11 @@ namespace bitforge::scripting
 					return arguments.size() == 1 && binding.strong_objects.ToObject(arguments.front(), result);
 				return false;
 			}
-			if (binding.script_instance && binding.script_asset != 0 &&
-				id.type == ScriptVariableBindingTypeId(binding.script_asset))
+			const bool is_script_variable_binding = binding.script_asset != 0 &&
+				(id.type == ScriptVariableBindingTypeId(binding.script_asset) ||
+				(binding.accepts_variable_binding && binding.accepts_variable_binding(
+					binding.variable_binding_context, binding.script_asset, id.type)));
+			if (binding.script_instance && is_script_variable_binding)
 			{
 				if (binding.runtime.Resolve(binding.actor) == wi::ecs::INVALID_ENTITY)
 					return false;

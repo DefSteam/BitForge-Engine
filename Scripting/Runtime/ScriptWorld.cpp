@@ -247,6 +247,8 @@ namespace bitforge::scripting
 		ActorBinding receiver{*objects, actor, registry, script, asset, strings.Access(), structs.Access(strong_objects.Access()),
 			MakeObjectAccess(*objects)};
 		receiver.strong_objects = strong_objects.Access();
+		receiver.variable_binding_context = backend.context;
+		receiver.accepts_variable_binding = backend.accepts_variable_binding;
 		const auto result = backend.invoke(backend.context, {asset, graph}, receiver.Host());
 		if (failure.fault == Fault::None && result.fault != Fault::None)
 			failure = result;
