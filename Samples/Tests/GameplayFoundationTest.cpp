@@ -671,6 +671,54 @@ int main()
 		"component-filtered gameplay actor queries did not apply registered all-of/none-of predicates safely"))
 		return 1;
 
+	const auto transform_only_entity = filtered_scene.Entity_CreateTransform("Transform-only entity");
+	const auto object_entity = filtered_scene.Entity_CreateTransform("Non-actor object entity");
+	filtered_scene.objects.Create(object_entity);
+	const std::array<std::string_view, 1> no_actor_component{"bitforge::scene::Scene::gameplay_actors"};
+	const std::array<std::string_view, 2> transform_and_object{
+		"wi::scene::Scene::transforms", "wi::scene::Scene::objects"};
+	std::array<SceneEntityHandle, 2> entity_results{};
+	std::size_t entity_total = 0;
+	std::size_t entity_written = 0;
+	const bool generic_query = filtered_runtime.QueryEntities(transform_component, no_actor_component,
+		entity_results, entity_total, entity_written) && entity_total == 2 && entity_written == 2 &&
+		filtered_runtime.ResolveEntity(entity_results[0]) == transform_only_entity &&
+		filtered_runtime.ResolveEntity(entity_results[1]) == object_entity;
+	std::array<SceneEntityHandle, 1> object_results{};
+	const bool generic_all_of = filtered_runtime.QueryEntities(transform_and_object, {},
+		object_results, entity_total, entity_written) && entity_total == 1 && entity_written == 1 &&
+		filtered_runtime.ResolveEntity(object_results[0]) == object_entity;
+	std::array<SceneEntityHandle, 1> truncated_entities{};
+	const bool generic_truncation = filtered_runtime.QueryEntities(transform_component, no_actor_component,
+		truncated_entities, entity_total, entity_written) && entity_total == 2 && entity_written == 1 &&
+		filtered_runtime.ResolveEntity(truncated_entities[0]) == transform_only_entity;
+	const bool generic_count_only = filtered_runtime.QueryEntities({}, {}, {}, entity_total, entity_written) &&
+		entity_total == 4 && entity_written == 0;
+	ObjectRuntime alternate_entity_runtime(filtered_scene, inheritance_registry);
+	const bool generic_cross_runtime_rejected =
+		alternate_entity_runtime.ResolveEntity(entity_results[0]) == wi::ecs::INVALID_ENTITY;
+	const auto removed_entity_handle = filtered_runtime.TrackEntity(object_entity);
+	filtered_scene.Entity_Remove(object_entity, false);
+	const bool generic_removal_invalidated = removed_entity_handle.IsValid() &&
+		filtered_runtime.ResolveEntity(removed_entity_handle) == wi::ecs::INVALID_ENTITY;
+	const std::array<std::string_view, 1> unknown_entity_component{"bitforge.tests.MissingComponent"};
+	const bool generic_unknown_rejected = !filtered_runtime.QueryEntities(unknown_entity_component, {},
+		entity_results, entity_total, entity_written) && entity_total == 0 && entity_written == 0 &&
+		!entity_results[0].IsValid();
+	const std::array<std::string_view, 2> duplicate_entity_filters{
+		"wi::scene::Scene::transforms", "wi::scene::Scene::transforms"};
+	const bool generic_duplicate_rejected = !filtered_runtime.QueryEntities(duplicate_entity_filters, {},
+		entity_results, entity_total, entity_written) && entity_total == 0 && entity_written == 0;
+	std::array<std::string_view, wi::gameplay::MAX_QUERY_COMPONENT_FILTERS + 1> oversized_entity_filters{};
+	oversized_entity_filters.fill("wi::scene::Scene::transforms");
+	const bool generic_oversized_rejected = !filtered_runtime.QueryEntities(oversized_entity_filters, {},
+		entity_results, entity_total, entity_written) && entity_total == 0 && entity_written == 0;
+	if (!Check(generic_query && generic_all_of && generic_truncation && generic_count_only &&
+		generic_cross_runtime_rejected && generic_removal_invalidated && generic_unknown_rejected &&
+		generic_duplicate_rejected && generic_oversized_rejected,
+		"runtime-scoped queries did not enumerate, filter, or invalidate general scene entities"))
+		return 1;
+
 	TypeRegistry registry;
 	if (!Check(RegisterExampleActorType(registry), "example actor registration failed") ||
 		!Check(registry.HasModule(ACTOR_COMPONENT_MODULE), "built-in actor module was not registered"))
@@ -708,10 +756,14 @@ int main()
 		uint64_t worker_payload = 0;
 		std::size_t query_total = 0;
 		std::size_t query_written = 0;
+		std::array<SceneEntityHandle, 1> worker_entities{};
 		off_thread_rejected = !runtime.IsOwnerThread() &&
 			runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Worker Actor") == ObjectHandle{} &&
 			!runtime.QueryActors(ACTOR_COMPONENT_TYPE, {}, query_total, query_written) &&
 			query_total == 0 && query_written == 0 &&
+			!runtime.QueryEntities({}, {}, worker_entities, query_total, query_written) &&
+			query_total == 0 && query_written == 0 && !worker_entities[0].IsValid() &&
+			runtime.TrackEntity(scene.transforms.GetEntity(0)) == SceneEntityHandle{} &&
 			runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY &&
 			!runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, worker_value) &&
 			!runtime.WriteFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, 8.0f) &&

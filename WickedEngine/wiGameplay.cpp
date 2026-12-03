@@ -1051,6 +1051,125 @@ namespace wi::gameplay
 		return TrackActorInternal(entity, true);
 	}
 
+	bool ObjectRuntime::ContainsEntity(wi::ecs::Entity entity) const
+	{
+		if (scene == nullptr || entity == wi::ecs::INVALID_ENTITY)
+			return false;
+		for (const auto& [name, entry] : scene->componentLibrary.entries)
+		{
+			(void)name;
+			if (entry.component_manager && entry.component_manager->Contains(entity))
+				return true;
+		}
+		return false;
+	}
+
+	SceneEntityHandle ObjectRuntime::TrackEntity(wi::ecs::Entity entity) const
+	{
+		if (!IsOwnerThread() || runtime_id == 0 || !ContainsEntity(entity))
+			return {};
+		return {entity, runtime_id};
+	}
+
+	wi::ecs::Entity ObjectRuntime::ResolveEntity(SceneEntityHandle handle) const
+	{
+		if (!IsOwnerThread() || !handle.IsValid() || handle.runtime != runtime_id ||
+			!ContainsEntity(handle.entity))
+			return wi::ecs::INVALID_ENTITY;
+		return handle.entity;
+	}
+
+	bool ObjectRuntime::QueryEntities(std::span<const std::string_view> all_of,
+		std::span<const std::string_view> none_of, std::span<SceneEntityHandle> output,
+		std::size_t& total_count, std::size_t& written_count)
+	{
+		total_count = 0;
+		written_count = 0;
+		std::ranges::fill(output, SceneEntityHandle{});
+		if (!IsOwnerThread() || scene == nullptr || runtime_id == 0 || querying_entities ||
+			all_of.size() > MAX_QUERY_COMPONENT_FILTERS || none_of.size() > MAX_QUERY_COMPONENT_FILTERS)
+			return false;
+
+		std::array<const wi::ecs::ComponentManager_Interface*, MAX_QUERY_COMPONENT_FILTERS> required{};
+		std::array<const wi::ecs::ComponentManager_Interface*, MAX_QUERY_COMPONENT_FILTERS> excluded{};
+		std::array<std::string_view, MAX_QUERY_COMPONENT_FILTERS * 2> seen_names{};
+		std::size_t required_count = 0;
+		std::size_t excluded_count = 0;
+		std::size_t seen_count = 0;
+		const auto resolve = [&](std::span<const std::string_view> names, auto& managers, std::size_t& count) {
+			for (const auto name : names)
+			{
+				if (name.empty() || std::ranges::find(std::span(seen_names).first(seen_count), name) !=
+					std::span(seen_names).first(seen_count).end())
+					return false;
+				const wi::ecs::ComponentManager_Interface* manager = nullptr;
+				for (const auto& [registered_name, entry] : scene->componentLibrary.entries)
+					if (registered_name == name)
+					{
+						manager = entry.component_manager.get();
+						break;
+					}
+				if (manager == nullptr)
+					return false;
+				seen_names[seen_count++] = name;
+				managers[count++] = manager;
+			}
+			return true;
+		};
+		if (!resolve(all_of, required, required_count) || !resolve(none_of, excluded, excluded_count))
+			return false;
+
+		const auto matches = [&](wi::ecs::Entity entity) {
+			for (std::size_t i = 0; i < required_count; ++i)
+				if (!required[i]->Contains(entity))
+					return false;
+			for (std::size_t i = 0; i < excluded_count; ++i)
+				if (excluded[i]->Contains(entity))
+					return false;
+			return true;
+		};
+
+		querying_entities = true;
+		struct QueryGuard
+		{
+			bool& active;
+			~QueryGuard() { active = false; }
+		} guard{querying_entities};
+
+		std::vector<wi::ecs::Entity> candidates;
+		if (required_count != 0)
+		{
+			const auto* source = *std::ranges::min_element(std::span(required).first(required_count), {},
+				[](const wi::ecs::ComponentManager_Interface* manager) { return manager->GetCount(); });
+			candidates.reserve(source->GetCount());
+			for (std::size_t i = 0; i < source->GetCount(); ++i)
+				candidates.push_back(source->GetEntity(i));
+		}
+		else
+		{
+			for (const auto& [name, entry] : scene->componentLibrary.entries)
+			{
+				(void)name;
+				if (!entry.component_manager)
+					continue;
+				const auto& entities = entry.component_manager->GetEntityArray();
+				candidates.insert(candidates.end(), entities.begin(), entities.end());
+			}
+		}
+		std::ranges::sort(candidates);
+		candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+		for (const wi::ecs::Entity entity : candidates)
+		{
+			if (!matches(entity))
+				continue;
+			++total_count;
+			if (written_count < output.size())
+				output[written_count++] = {entity, runtime_id};
+		}
+		return true;
+	}
+
 	ObjectHandle ObjectRuntime::TrackActorInternal(wi::ecs::Entity entity, bool invoke_start)
 	{
 		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || runtime_id == 0)

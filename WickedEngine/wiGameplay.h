@@ -61,6 +61,19 @@ namespace wi::gameplay
 		}
 	};
 
+	// Scene entity identity scoped to one ObjectRuntime. ECS entity IDs are
+	// monotonic and are not recycled; runtime validation also rejects cross-world
+	// handles and identities whose components have been removed.
+	struct SceneEntityHandle
+	{
+		wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;
+		uint64_t runtime = 0;
+
+		constexpr bool IsValid() const noexcept { return entity != wi::ecs::INVALID_ENTITY && runtime != 0; }
+		constexpr explicit operator bool() const noexcept { return IsValid(); }
+		constexpr bool operator==(const SceneEntityHandle&) const = default;
+	};
+
 	class StrongObjectRef;
 	class WeakObjectRef;
 	class ObjectRuntime;
@@ -397,6 +410,14 @@ namespace wi::gameplay
 		// Register an actor already present in the scene, such as after loading
 		// its components from an archive. Tracking does not transfer ownership.
 		ObjectHandle TrackActor(wi::ecs::Entity entity);
+		SceneEntityHandle TrackEntity(wi::ecs::Entity entity) const;
+		wi::ecs::Entity ResolveEntity(SceneEntityHandle handle) const;
+		// Queries the union of entities in registered scene component managers.
+		// Entities with no components are not included. Names are ComponentLibrary
+		// serialization keys; filters are bounded and use all-of/none-of semantics.
+		bool QueryEntities(std::span<const std::string_view> all_of,
+			std::span<const std::string_view> none_of, std::span<SceneEntityHandle> output,
+			std::size_t& total_count, std::size_t& written_count);
 		// Queries registered gameplay actor components by native type, including
 		// derived types. The operation runs on the owner thread and may track
 		// returned actors (and invoke their start callback if already started).
@@ -472,8 +493,10 @@ namespace wi::gameplay
 		std::unordered_map<uint64_t, ObjectHandle> object_handles;
 		bool started = false;
 		bool querying_actors = false;
+		bool querying_entities = false;
 
 		bool Matches(ObjectHandle handle) const;
+		bool ContainsEntity(wi::ecs::Entity entity) const;
 		void Invalidate(uint32_t index);
 		ObjectHandle TrackActorInternal(wi::ecs::Entity entity, bool invoke_start);
 	};
