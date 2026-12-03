@@ -2,6 +2,7 @@
 
 #include "Bytecode.h"
 #include "ScriptObjectStorage.h"
+#include "StringStorage.h"
 
 #include <memory>
 #include <optional>
@@ -11,21 +12,24 @@
 namespace bitforge::scripting
 {
 	// A detached bytecode invocation on the engine's shared job system. Values are
-	// scalar-only except for strong-object tokens covered by an owner-thread root
-	// snapshot. Worker code cannot resolve those tokens or call engine bindings.
+	// scalar values plus string arguments copied from an immutable snapshot and
+	// strong-object tokens covered by an owner-thread root snapshot. Worker code
+	// cannot resolve objects or call engine bindings.
 	// Dropping the last task handle requests cancellation and joins its job.
 	class ScriptTask
 	{
 	public:
 		static std::optional<ScriptTask> Start(std::shared_ptr<const VerifiedBytecode> program,
 			FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
-			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {});
+			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
+			std::shared_ptr<const StringTaskRoots> string_roots = {});
 
 		void Cancel() noexcept;
 		bool Running() const noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;
 		std::optional<RunResult> Result() const noexcept;
+		bool ReadStringResult(std::string& value) const noexcept;
 
 	private:
 		struct State;
@@ -66,12 +70,14 @@ namespace bitforge::scripting
 
 		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 			std::vector<Scalar> arguments, Limits limits, std::string& error,
-			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {});
+			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
+			std::shared_ptr<const StringTaskRoots> string_roots = {});
 		void Cancel() noexcept;
 		bool Ready() const noexcept;
 		void Wait() const;
 		std::size_t Size() const noexcept { return tasks.size(); }
 		std::optional<RunResult> Result(std::size_t index) const noexcept;
+		bool ReadStringResult(std::size_t index, std::string& value) const noexcept;
 
 	private:
 		std::vector<ScriptTask> tasks;

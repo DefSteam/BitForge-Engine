@@ -66,6 +66,8 @@ namespace
 		Require(a && a->fault == Fault::None && a->value == 6 &&
 			b && b->fault == Fault::None && b->value == 4950,
 			"independent script tasks execute on the shared engine job system");
+		std::string not_a_string;
+		Require(!first->ReadStringResult(not_a_string), "numeric task results are not exposed as strings");
 
 		// Keep many independent invocations in flight to exercise shared-pool
 		// publication and per-task result isolation under sanitizers.
@@ -199,6 +201,55 @@ namespace
 		}
 		Require(runtime.CollectManagedActors() == 1 && runtime.Resolve(actor_handle) == wi::ecs::INVALID_ENTITY,
 			"a task root snapshot releases its actor after the task and external roots are dropped");
+	}
+
+	void CheckStringTaskRoots()
+	{
+		const FunctionId entry{930, 931};
+		BytecodeFunction concat;
+		concat.signature = {{ValueType::String, ValueType::String}, ValueType::String};
+		concat.registers = {ValueType::String, ValueType::String, ValueType::String};
+		concat.blocks = {0};
+		concat.code = {{Opcode::StringConcat, 2, 0, 1}, {Opcode::Return, 2}};
+		concat.source = {{entry, 932, 0}, {entry, 933, 0}};
+		CompileError verification_error;
+		auto verified = VerifiedBytecode::Verify({{entry, std::move(concat)}}, {}, verification_error);
+		Require(verified.has_value(), verification_error.message);
+		auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
+
+		StringStorage input;
+		Scalar left = 0;
+		Scalar right = 0;
+		Require(input.Access().Intern("task ", left) && input.Access().Intern("string", right),
+			"intern detached task string inputs");
+		auto roots = input.CreateTaskRoots();
+		auto group_roots = input.CreateTaskRoots();
+		std::string error;
+		auto missing_roots = ScriptTask::Start(program, entry, {left, right}, {}, error);
+		Require(!missing_roots && error == "string task graphs require an immutable argument snapshot",
+			"string task arguments require an explicit snapshot");
+		StringStorage foreign;
+		Scalar foreign_value = 0;
+		Require(foreign.Access().Intern("foreign", foreign_value), "intern foreign-domain task input");
+		auto foreign_task = ScriptTask::Start(program, entry, {foreign_value, right}, {}, error, {}, roots);
+		Require(!foreign_task && error == "string task argument is not present in its root snapshot",
+			"reject a string handle from another invocation domain");
+
+		input.Reset();
+		auto task = ScriptTask::Start(program, entry, {left, right}, {}, error, {}, roots);
+		Require(task.has_value(), error);
+		ScriptTaskGroup group;
+		Require(group.Spawn(program, entry, {left, right}, {}, error, {}, group_roots), error);
+		group_roots.reset();
+		roots.reset();
+		task->Wait();
+		group.Wait();
+		const auto result = task->Result();
+		std::string returned;
+		Require(result && result->fault == Fault::None && task->ReadStringResult(returned) && returned == "task string",
+			"task-owned string storage supports worker concatenation and copied results after source teardown");
+		Require(group.ReadStringResult(0, returned) && returned == "task string",
+			"task groups expose copied string results without leaking task-domain handles");
 	}
 
 	void CheckBindingBoundary()
@@ -350,6 +401,7 @@ int main(int argc, char** argv)
 		CheckValueTasks(program);
 		CheckObjectTasksRejected();
 		CheckStrongObjectTaskRoots();
+		CheckStringTaskRoots();
 		CheckBindingBoundary();
 		CheckParallelLoopValidation(program);
 		CheckCancellation(source);

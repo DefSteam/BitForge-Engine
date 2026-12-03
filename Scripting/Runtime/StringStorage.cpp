@@ -26,6 +26,48 @@ namespace bitforge::scripting
 			}};
 	}
 
+	std::shared_ptr<const StringTaskRoots> StringStorage::CreateTaskRoots() const
+	{
+		std::vector<std::string> snapshot;
+		snapshot.reserve(slots.size());
+		for (const auto* value : slots)
+			snapshot.push_back(*value);
+		return std::shared_ptr<const StringTaskRoots>(new StringTaskRoots(std::move(snapshot), domain));
+	}
+
+	StringAccess StringTaskRoots::Access() const noexcept
+	{
+		return {const_cast<StringTaskRoots*>(this), nullptr,
+			[](void* self, Scalar value, const char*& text, std::size_t& length) noexcept {
+				return static_cast<const StringTaskRoots*>(self)->Read(value, text, length);
+			}, nullptr};
+	}
+
+	bool StringTaskRoots::Read(Scalar value, const char*& text, std::size_t& length) const noexcept
+	{
+		const auto bits = DecodeU64(value);
+		const auto index = bits & (max_strings - 1);
+		if (domain == 0 || bits >> slot_bits != domain || index >= values.size())
+			return false;
+		text = values[index].data();
+		length = values[index].size();
+		return true;
+	}
+
+	bool StringTaskRoots::CopyTo(Scalar source, StringStorage& destination, Scalar& result) const noexcept
+	{
+		if (source == 0)
+		{
+			result = 0;
+			return true;
+		}
+		const char* text = nullptr;
+		std::size_t length = 0;
+		if (!Read(source, text, length))
+			return false;
+		return destination.Access().Intern(std::string_view(text, length), result);
+	}
+
 	void StringStorage::Reset() noexcept
 	{
 		slots.clear();

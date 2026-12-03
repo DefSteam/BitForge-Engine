@@ -22,6 +22,8 @@ namespace bitforge::scripting
 		std::vector<Scalar> arguments;
 		Limits limits;
 		std::shared_ptr<const StrongObjectTaskRoots> strong_roots;
+		StringStorage strings;
+		ValueType result_type = ValueType::Void;
 		wi::jobsystem::context job;
 		std::atomic_bool cancelled = false;
 		std::atomic_bool started = false;
@@ -33,13 +35,12 @@ namespace bitforge::scripting
 	{
 		bool WorkerSafe(ValueType type)
 		{
-			if (type == ValueType::StrongObject)
-				return true;
-			return type != ValueType::String && type != ValueType::Object && !IsStructType(type);
+			return type == ValueType::StrongObject || type == ValueType::String ||
+				(type != ValueType::Object && !IsStructType(type));
 		}
 
 		bool WorkerSafeCallGraph(const VerifiedBytecode& program, FunctionId entry, bool& uses_strong_objects,
-			std::string& error)
+			bool& uses_strings, std::string& error)
 		{
 			const auto& functions = program.Functions();
 			std::set<FunctionId> visited;
@@ -71,6 +72,12 @@ namespace bitforge::scripting
 					std::ranges::any_of(body.locals, [](const LocalSlot& local) {
 						return local.type == ValueType::StrongObject;
 					});
+				uses_strings = uses_strings || body.signature.result == ValueType::String ||
+					std::ranges::find(body.signature.parameters, ValueType::String) != body.signature.parameters.end() ||
+					std::ranges::find(body.registers, ValueType::String) != body.registers.end() ||
+					std::ranges::any_of(body.locals, [](const LocalSlot& local) {
+						return local.type == ValueType::String;
+					});
 				for (const auto& operation : body.code)
 				{
 					if (operation.opcode == Opcode::Native)
@@ -88,7 +95,8 @@ namespace bitforge::scripting
 
 	std::optional<ScriptTask> ScriptTask::Start(std::shared_ptr<const VerifiedBytecode> program,
 		FunctionId entry, std::vector<Scalar> arguments, Limits limits, std::string& error,
-		std::shared_ptr<const StrongObjectTaskRoots> strong_roots)
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
+		std::shared_ptr<const StringTaskRoots> string_roots)
 	{
 		error.clear();
 		if (!program)
@@ -110,11 +118,19 @@ namespace bitforge::scripting
 		}
 
 		bool uses_strong_objects = false;
-		if (!WorkerSafeCallGraph(*program, entry, uses_strong_objects, error))
+		bool uses_strings = false;
+		if (!WorkerSafeCallGraph(*program, entry, uses_strong_objects, uses_strings, error))
 			return std::nullopt;
 		if (uses_strong_objects && !strong_roots)
 		{
 			error = "strong-object task graphs require an owner-thread root snapshot";
+			return std::nullopt;
+		}
+		const bool string_arguments = std::ranges::find(root->second.signature.parameters, ValueType::String) !=
+			root->second.signature.parameters.end();
+		if (string_arguments && !string_roots)
+		{
+			error = "string task graphs require an immutable argument snapshot";
 			return std::nullopt;
 		}
 		if (strong_roots)
@@ -129,11 +145,27 @@ namespace bitforge::scripting
 		}
 
 		auto task = std::make_shared<State>();
+		const auto result_type = root->second.signature.result;
+		if (string_roots)
+		{
+			for (std::size_t i = 0; i < arguments.size(); ++i)
+				if (root->second.signature.parameters[i] == ValueType::String)
+				{
+					Scalar copied = 0;
+					if (!string_roots->CopyTo(arguments[i], task->strings, copied))
+					{
+						error = "string task argument is not present in its root snapshot";
+						return std::nullopt;
+					}
+					arguments[i] = copied;
+				}
+		}
 		task->program = std::move(program);
 		task->entry = entry;
 		task->arguments = std::move(arguments);
 		task->limits = limits;
 		task->strong_roots = std::move(strong_roots);
+		task->result_type = result_type;
 		task->limits.cancellation = &task->cancelled;
 		wi::jobsystem::Execute(task->job, [task_state = task.get()](wi::jobsystem::JobArgs) noexcept
 		{
@@ -141,6 +173,7 @@ namespace bitforge::scripting
 			try
 			{
 				NativeHost host;
+				host.strings = task_state->strings.Access();
 				if (task_state->strong_roots)
 					host.strong_objects = task_state->strong_roots->Access();
 				task_state->result = Execute(*task_state->program, task_state->entry, task_state->arguments,
@@ -183,6 +216,24 @@ namespace bitforge::scripting
 		if (!Ready())
 			return std::nullopt;
 		return state->result;
+	}
+
+	bool ScriptTask::ReadStringResult(std::string& value) const noexcept
+	{
+		if (!Ready() || state->result.fault != Fault::None || state->result_type != ValueType::String)
+			return false;
+		std::string_view text;
+		if (!state->strings.Access().Read(state->result.value, text))
+			return false;
+		try
+		{
+			value.assign(text);
+			return true;
+		}
+		catch (...)
+		{
+			return false;
+		}
 	}
 
 	struct ScriptParallelLoop::State
@@ -234,11 +285,12 @@ namespace bitforge::scripting
 			return std::nullopt;
 		}
 		bool uses_strong_objects = false;
-		if (!WorkerSafeCallGraph(*program, body, uses_strong_objects, error))
+		bool uses_strings = false;
+		if (!WorkerSafeCallGraph(*program, body, uses_strong_objects, uses_strings, error))
 			return std::nullopt;
-		if (uses_strong_objects)
+		if (uses_strong_objects || uses_strings)
 		{
-			error = "parallel loop graphs do not accept managed object references";
+			error = "parallel loop graphs do not accept strings or managed object references";
 			return std::nullopt;
 		}
 
@@ -318,10 +370,11 @@ namespace bitforge::scripting
 
 	bool ScriptTaskGroup::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
 		std::vector<Scalar> arguments, Limits limits, std::string& error,
-		std::shared_ptr<const StrongObjectTaskRoots> strong_roots)
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
+		std::shared_ptr<const StringTaskRoots> string_roots)
 	{
 		auto task = ScriptTask::Start(std::move(program), entry, std::move(arguments), limits, error,
-			std::move(strong_roots));
+			std::move(strong_roots), std::move(string_roots));
 		if (!task)
 			return false;
 		tasks.push_back(std::move(*task));
@@ -350,5 +403,10 @@ namespace bitforge::scripting
 		if (index >= tasks.size())
 			return std::nullopt;
 		return tasks[index].Result();
+	}
+
+	bool ScriptTaskGroup::ReadStringResult(std::size_t index, std::string& value) const noexcept
+	{
+		return index < tasks.size() && tasks[index].ReadStringResult(value);
 	}
 }
