@@ -23,11 +23,21 @@ int main()
 	if (!actor)
 		return 3;
 	ActorBinding binding{runtime, actor, registry};
-	const auto result = generated::graph_6187382519971469249_6187382519971469250(binding.Host());
+	const auto set_result = generated::graph_6187382519971469249_6187382519971469280(binding.Host(), 3);
+	if (set_result.fault != Fault::None)
+		return 5;
+	if (DecodeU32(set_result.value) != 3)
+		return 6;
+	const auto result = generated::graph_6187382519971469249_6187382519971469260(binding.Host());
+	if (result.fault != Fault::None)
+		return 7;
 	const auto entity = runtime.Resolve(actor);
 	const auto* component = scene.gameplay_actors.GetComponent(entity);
-	const bool valid = result.fault == Fault::None && component != nullptr && component->score == 7;
+	if (DecodeU32(result.value) != 10)
+		return 8;
+	if (component == nullptr || component->score != 10)
+		return 9;
 	if (!runtime.DestroyActor(actor))
 		return 4;
-	return valid ? 0 : 5;
+	return 0;
 }

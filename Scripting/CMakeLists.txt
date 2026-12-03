@@ -330,6 +330,10 @@ if(BITFORGE_PROJECT_FILE)
         add_test(NAME BitForgeProjectNativeModuleVM
             COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
                 6187382519971469249 6187382519971469260 7)
+        add_test(NAME BitForgeProjectNativeModulePropertyVM
+            COMMAND bitforge test "${BITFORGE_PROJECT_FILE}"
+                6187382519971469249 6187382519971469280 3 3)
+        add_test(NAME BitForgeProjectNativeModuleGame COMMAND BitForgeProjectGame)
     endif()
 endif()
 

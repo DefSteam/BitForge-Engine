@@ -9,6 +9,8 @@ namespace
 		wi::gameplay::StableId("bitforge.samples.NativeActor");
 	constexpr wi::gameplay::MemberId add_campaign_points_function =
 		wi::gameplay::StableId("bitforge.samples.NativeActor.AddCampaignPoints");
+	constexpr wi::gameplay::MemberId campaign_points_property =
+		wi::gameplay::StableId("bitforge.samples.NativeActor.CampaignPoints");
 
 	void* GetSampleNativeActor(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
 	{
@@ -29,6 +31,22 @@ namespace
 		score += 7u;
 		return true;
 	}
+
+	bool ReadCampaignPoints(void* component, uint64_t& value) noexcept
+	{
+		if (component == nullptr)
+			return false;
+		value = static_cast<wi::gameplay::ActorComponent*>(component)->score;
+		return true;
+	}
+
+	bool WriteCampaignPoints(void* component, uint64_t value) noexcept
+	{
+		if (component == nullptr || value > std::numeric_limits<uint32_t>::max())
+			return false;
+		static_cast<wi::gameplay::ActorComponent*>(component)->score = static_cast<uint32_t>(value);
+		return true;
+	}
 }
 
 BITFORGE_NATIVE_MODULE(SampleGameplay)
@@ -40,6 +58,14 @@ BITFORGE_NATIVE_MODULE(SampleGameplay)
 	actor.base_type = wi::gameplay::ACTOR_COMPONENT_TYPE;
 	actor.cast_base = CastSampleNativeActorToActor;
 	if (!registry.RegisterType(std::move(actor)))
+		return false;
+	wi::gameplay::PropertyDescriptor property;
+	property.id = campaign_points_property;
+	property.name = "campaign_points";
+	property.type = wi::gameplay::PropertyType::U32;
+	property.read = ReadCampaignPoints;
+	property.write = WriteCampaignPoints;
+	if (!registry.RegisterProperty(sample_native_actor_type, std::move(property)))
 		return false;
 
 	wi::gameplay::FunctionDescriptor function;

@@ -34,12 +34,74 @@ graph 6187382519971469260 function "Apply points from a function"
     pin 6187382519971469265 exec-out "then" "" ""
     endpin
   endnode
+  node 6187382519971469269 "local"
+    pin 6187382519971469270 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469271 data-out "value" "u32" ""
+    endpin
+  endnode
+  node 6187382519971469272 "property_get"
+    meta "member" "2458984354307108975"
+    meta "result" "6187382519971469269"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469273 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469274 exec-out "then" "" ""
+    endpin
+  endnode
   node 6187382519971469266 "return"
     pin 6187382519971469267 exec-in "in" "" ""
     endpin
-    pin 6187382519971469268 data-in "value" "i32" "7"
+    pin 6187382519971469268 data-in "value" "u32" ""
     endpin
   endnode
   edge 6187382519971469262 6187382519971469264
-  edge 6187382519971469265 6187382519971469267
+  edge 6187382519971469265 6187382519971469273
+  edge 6187382519971469274 6187382519971469267
+  edge 6187382519971469271 6187382519971469268
+endgraph
+graph 6187382519971469280 function "Set and read campaign points"
+  node 6187382519971469281 "entry"
+    pin 6187382519971469282 exec-out "then" "" ""
+    endpin
+    pin 6187382519971469283 data-out "value" "u32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 6187382519971469284 "property_set"
+    meta "member" "2458984354307108975"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469285 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469286 data-in "arg0" "u32" ""
+    endpin
+    pin 6187382519971469287 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469288 "local"
+    pin 6187382519971469289 data-in "initial" "u32" "0"
+    endpin
+    pin 6187382519971469290 data-out "value" "u32" ""
+    endpin
+  endnode
+  node 6187382519971469291 "property_get"
+    meta "member" "2458984354307108975"
+    meta "result" "6187382519971469288"
+    meta "type" "5501781180575623304"
+    pin 6187382519971469292 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469293 exec-out "then" "" ""
+    endpin
+  endnode
+  node 6187382519971469294 "return"
+    pin 6187382519971469295 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469296 data-in "value" "u32" ""
+    endpin
+  endnode
+  edge 6187382519971469282 6187382519971469285
+  edge 6187382519971469283 6187382519971469286
+  edge 6187382519971469287 6187382519971469292
+  edge 6187382519971469293 6187382519971469295
+  edge 6187382519971469290 6187382519971469296
 endgraph
