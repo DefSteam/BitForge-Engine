@@ -105,7 +105,7 @@ graph 3361 function "Try a fallible function"
     endpin
   endnode
   node 3368 "try_call"
-    meta "graph" "3381"
+    meta "graph" "3401"
     meta "result" "3365"
     pin 3369 exec-in "in" "" ""
     endpin
@@ -143,6 +143,41 @@ graph 3361 function "Try a fallible function"
   edge 3371 3374
   edge 3372 3377
   edge 3384 3378
+endgraph
+graph 3401 function "Forward to a fallible function"
+  node 3402 "entry"
+    pin 3403 exec-out "then" "" ""
+    endpin
+    pin 3404 data-out "divisor" "i32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 3405 "local"
+    pin 3406 data-in "initial" "i32" "0"
+    endpin
+    pin 3407 data-out "value" "i32" ""
+    endpin
+  endnode
+  node 3408 "call"
+    meta "graph" "3381"
+    meta "result" "3405"
+    pin 3409 exec-in "in" "" ""
+    endpin
+    pin 3410 data-in "arg0" "i32" ""
+    endpin
+    pin 3411 exec-out "then" "" ""
+    endpin
+  endnode
+  node 3412 "return"
+    pin 3413 exec-in "in" "" ""
+    endpin
+    pin 3414 data-in "value" "i32" ""
+    endpin
+  endnode
+  edge 3403 3409
+  edge 3404 3410
+  edge 3407 3414
+  edge 3411 3413
 endgraph
 graph 3381 function "May fail by division"
   node 3382 "entry"

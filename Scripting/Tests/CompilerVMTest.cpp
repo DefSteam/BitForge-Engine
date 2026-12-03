@@ -1680,7 +1680,7 @@ namespace
 		Require(Compile(inputs, {}, ir, error), error.message);
 		std::ostringstream description;
 		WriteIR(description, ir);
-		Require(description.view().find("try_call 3300/3381 %0 -> local 0 success 2 failure 3") != std::string_view::npos,
+		Require(description.view().find("try_call 3300/3401 %0 -> local 0 success 2 failure 3") != std::string_view::npos,
 			"IR records the recoverable function call and both branches");
 		auto malformed_target = Encode(ir);
 		for (auto& op : malformed_target.at({3300, 3361}).code)
@@ -1723,7 +1723,7 @@ namespace
 		const ScriptDispatch dispatch{&patched, [](void* context, FunctionId callee, const Scalar* arguments,
 			std::size_t count, SourceLocation) noexcept {
 			auto& state = *static_cast<PatchedCall*>(context);
-			if (callee != FunctionId{3300, 3381} || count != 1)
+			if (callee != FunctionId{3300, 3401} || count != 1)
 				return RunResult{Fault::Runtime};
 			return state.fails ? RunResult{Fault::Arithmetic} : RunResult{Fault::None, 10 / arguments[0]};
 		}};
