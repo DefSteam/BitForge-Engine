@@ -258,6 +258,11 @@ void ContentBrowserWindow::ResizeLayout()
 	deleteFileButton.SetSize(XMFLOAT2(85, 25));
 	deleteFileButton.AttachTo(this);
 
+	revealFileButton.Detach();
+	revealFileButton.SetPos(XMFLOAT2(translation.x + separator + 435, translation.y + scale.y - 95));
+	revealFileButton.SetSize(XMFLOAT2(85, 25));
+	revealFileButton.AttachTo(this);
+
 	size_t seli = 0;
 	for (auto& x : folderButtons)
 	{
@@ -436,12 +441,14 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 		RemoveWidget(&renameFileButton);
 		RemoveWidget(&duplicateFileButton);
 		RemoveWidget(&deleteFileButton);
+		RemoveWidget(&revealFileButton);
 		rename_file_target.clear();
 		rename_file_selecting = false;
 		duplicate_file_target.clear();
 		duplicate_file_selecting = false;
 		delete_file_target.clear();
 		delete_file_selecting = false;
+		reveal_file_selecting = false;
 		openFolderButton.Create(ICON_OPEN " Go to location");
 		openFolderButton.SetSize(XMFLOAT2(60, 60));
 
@@ -699,6 +706,18 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 							});
 					});
 					AddWidget(&deleteFileButton, wi::gui::Window::AttachmentOptions::NONE);
+					revealFileButton.Create("Reveal");
+					revealFileButton.SetTooltip("Open the selected project file's containing folder on disk");
+					revealFileButton.SetLocalizationEnabled(false);
+					revealFileButton.OnClick([this](wi::gui::EventArgs args) {
+						reveal_file_selecting = true;
+						rename_file_selecting = duplicate_file_selecting = delete_file_selecting = false;
+						rename_file_target.clear();
+						duplicate_file_target.clear();
+						delete_file_target.clear();
+						wi::backlog::post("BitForge Content Browser: select a project file or folder to reveal on disk");
+					});
+					AddWidget(&revealFileButton, wi::gui::Window::AttachmentOptions::NONE);
 					importButton.Create("Import file");
 					importButton.SetSize(XMFLOAT2(60, 60));
 					importButton.SetTooltip("Copy a file from disk into the current project content folder");
@@ -1023,6 +1042,37 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
 	button.OnClick([this, fileName, is_folder](wi::gui::EventArgs args) {
+		if (reveal_file_selecting)
+		{
+			std::error_code error;
+			const auto path = std::filesystem::canonical(fileName, error);
+			if (error || (!std::filesystem::is_regular_file(path, error) &&
+				!std::filesystem::is_directory(path, error)) || error)
+			{
+				reveal_file_selecting = false;
+				wi::backlog::post("BitForge Content Browser: selected path is unavailable", wi::backlog::LogLevel::Error);
+				return;
+			}
+			bool project_owned = false;
+			for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+			{
+				const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+				if (!error && IsPathWithin(path, root))
+				{
+					project_owned = true;
+					break;
+				}
+				error.clear();
+			}
+			reveal_file_selecting = false;
+			if (!project_owned)
+			{
+				wi::backlog::post("BitForge Content Browser: reveal is limited to project content", wi::backlog::LogLevel::Error);
+				return;
+			}
+			wi::helper::OpenUrl((std::filesystem::is_directory(path) ? path : path.parent_path()).string());
+			return;
+		}
 		if (delete_file_selecting && !is_folder)
 		{
 			std::error_code error;

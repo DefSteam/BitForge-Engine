@@ -393,6 +393,14 @@ if args.mode in ("struct-field", "struct-reload", "nested-field"):
     env["PATH"] = str(dialogs) + os.pathsep + env.get("PATH", os.defpath)
     env["XDG_SESSION_DESKTOP"] = "gnome"
     env["BITFORGE_SMOKE_SCENE"] = str(scene_path)
+if args.mode == "browser":
+    dialogs = work / "dialogs"
+    dialogs.mkdir(exist_ok=True)
+    xdg_open = dialogs / "xdg-open"
+    xdg_open.write_text('#!/bin/sh\nprintf \'%s\\n\' "$1" > "$BITFORGE_REVEAL_CAPTURE"\n')
+    xdg_open.chmod(0o755)
+    env["PATH"] = str(dialogs) + os.pathsep + env.get("PATH", os.defpath)
+    env["BITFORGE_REVEAL_CAPTURE"] = str(work / "revealed-path.txt")
 log=work/"editor.log"
 command=[str(args.editor),"vulkan","alwaysactive",str(entry)]
 if os.environ.get("BITFORGE_EDITOR_GDB"):
@@ -1514,6 +1522,24 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             changed_pixels = float(comparison.stderr.strip().split()[0])
             assert changed_pixels > 1000, "new project content did not refresh while browsing"
+            (work / "ProjectContent" / "Reveal & Folder").mkdir()
+            time.sleep(1.0)
+            click(700,108)
+            keyboard("a", control=True)
+            keyboard("BackSpace")
+            type_text("Reveal")
+            keyboard("Return")
+            time.sleep(.25)
+            click(850,604) # Arm reveal for a project-owned folder.
+            click(510,200) # Select the filtered folder.
+            wait_for(lambda: (work / "revealed-path.txt").exists())
+            assert (work / "revealed-path.txt").read_text().strip() == str(work / "ProjectContent" / "Reveal & Folder"), \
+                "reveal did not pass the project folder as a single path argument"
+            click(700,108)
+            keyboard("a", control=True)
+            keyboard("BackSpace")
+            keyboard("Return")
+            time.sleep(.25)
             click(510,200) # Enter the nested project content folder.
             time.sleep(.25)
             capture("project-content-nested.png")

@@ -42,11 +42,18 @@
 #pragma comment(lib,"kvm")
 #elif defined(PLATFORM_LINUX)
 #include <sys/sysinfo.h>
+#include <sys/wait.h>
+#include <spawn.h>
+#include <cerrno>
 #endif // PLATFORM_LINUX
 
 #ifdef PLATFORM_WINDOWS_DESKTOP
 #include <comdef.h> // com_error
 #endif // PLATFORM_WINDOWS_DESKTOP
+
+#if defined(PLATFORM_LINUX)
+extern char** environ;
+#endif
 
 #ifdef __APPLE__
 #include <mach/mach.h>
@@ -2055,8 +2062,25 @@ namespace wi::helper
 #endif // PLATFORM_WINDOWS_DESKTOP
 
 #ifdef PLATFORM_LINUX
-		std::string op = "xdg-open " + url;
-		int status = system(op.c_str());
+		// Paths can contain spaces or shell metacharacters. Pass the URL as one
+		// argument instead of constructing a shell command from caller input.
+		char* arguments[] = {
+			const_cast<char*>("xdg-open"),
+			const_cast<char*>(url.c_str()),
+			nullptr,
+		};
+		pid_t child = 0;
+		int status = posix_spawnp(&child, "xdg-open", nullptr, nullptr, arguments, environ);
+		if (status == 0)
+		{
+			int child_status = 0;
+			pid_t waited = 0;
+			do
+			{
+				waited = waitpid(child, &child_status, 0);
+			} while (waited < 0 && errno == EINTR);
+			status = waited == child && WIFEXITED(child_status) ? WEXITSTATUS(child_status) : -1;
+		}
 		wi::backlog::post("wi::helper::OpenUrl(" + url + ") returned status: " + std::to_string(status));
 		return;
 #endif // PLATFORM_WINDOWS_DESKTOP

@@ -55,6 +55,8 @@ public:
 	wi::gui::Button deleteFileButton;
 	std::filesystem::path delete_file_target;
 	bool delete_file_selecting = false;
+	wi::gui::Button revealFileButton;
+	bool reveal_file_selecting = false;
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;
