@@ -729,7 +729,7 @@ with log.open("w") as output:
             click(610,69)
             keyboard("Down")
             keyboard("Return")
-            click(1073,69)
+            click(860,69)
             see("Call added")
             click(1218,69)
             capture("authored-call.png")
