@@ -5,6 +5,7 @@
 #include <bit>
 #include <iostream>
 #include <limits>
+#include <string_view>
 #include <thread>
 
 namespace
@@ -510,6 +511,44 @@ int main()
 		"query tracking did not start new actors once and stop them in reverse order"))
 		return 1;
 	inheritance_runtime.Stop();
+
+	wi::scene::Scene filtered_scene;
+	ObjectRuntime filtered_runtime(filtered_scene, inheritance_registry);
+	const ObjectHandle transformed_actor = filtered_runtime.CreateActor(INHERITANCE_DERIVED_TYPE,
+		"Transformed Filter Actor");
+	const wi::ecs::Entity bare_actor_entity = wi::ecs::CreateEntity();
+	filtered_scene.gameplay_actors.Create(bare_actor_entity).type_id = INHERITANCE_DERIVED_TYPE;
+	const std::array<std::string_view, 1> transform_component{"wi::scene::Scene::transforms"};
+	std::array<ObjectHandle, 2> filtered_actors{};
+	std::size_t filtered_total = 0;
+	std::size_t filtered_written = 0;
+	const bool all_of_filter_valid = filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE, transform_component, {},
+		filtered_actors, filtered_total, filtered_written) && filtered_total == 1 && filtered_written == 1 &&
+		filtered_actors[0] == transformed_actor;
+	const bool none_of_filter_valid = filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE, {}, transform_component,
+		filtered_actors, filtered_total, filtered_written) && filtered_total == 1 && filtered_written == 1 &&
+		filtered_runtime.Resolve(filtered_actors[0]) == bare_actor_entity;
+	const std::array<std::string_view, 1> unknown_component{"bitforge.tests.MissingComponent"};
+	const bool invalid_filter_rejected = !filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE, unknown_component, {},
+		filtered_actors, filtered_total, filtered_written) && filtered_total == 0 && filtered_written == 0 &&
+		filtered_actors[0] == ObjectHandle{};
+	const std::array<std::string_view, 2> duplicate_components{
+		"wi::scene::Scene::transforms", "wi::scene::Scene::transforms"};
+	const bool duplicate_filter_rejected = !filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE,
+		duplicate_components, {}, filtered_actors, filtered_total, filtered_written) &&
+		filtered_total == 0 && filtered_written == 0;
+	const bool overlapping_filter_rejected = !filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE,
+		transform_component, transform_component, filtered_actors, filtered_total, filtered_written) &&
+		filtered_total == 0 && filtered_written == 0;
+	std::array<std::string_view, wi::gameplay::MAX_QUERY_COMPONENT_FILTERS + 1> oversized_filter{};
+	oversized_filter.fill("wi::scene::Scene::transforms");
+	const bool oversized_filter_rejected = !filtered_runtime.QueryActors(INHERITANCE_BASE_TYPE, oversized_filter, {},
+		filtered_actors, filtered_total, filtered_written) && filtered_total == 0 && filtered_written == 0;
+	if (!Check(transformed_actor.IsValid() && all_of_filter_valid && none_of_filter_valid &&
+		invalid_filter_rejected && duplicate_filter_rejected && overlapping_filter_rejected &&
+		oversized_filter_rejected,
+		"component-filtered gameplay actor queries did not apply registered all-of/none-of predicates safely"))
+		return 1;
 
 	TypeRegistry registry;
 	if (!Check(RegisterExampleActorType(registry), "example actor registration failed") ||

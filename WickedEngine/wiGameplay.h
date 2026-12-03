@@ -25,6 +25,7 @@ namespace wi::gameplay
 	using MemberId = uint64_t;
 	using ModuleId = uint64_t;
 	inline constexpr std::size_t MAX_NATIVE_FUNCTION_PARAMETERS = 32;
+	inline constexpr std::size_t MAX_QUERY_COMPONENT_FILTERS = 32;
 
 	// IDs are derived from stable, explicitly named identifiers. Registration
 	// rejects collisions within each registry instead of silently replacing data.
@@ -357,6 +358,13 @@ namespace wi::gameplay
 		// placed in output. Lifecycle callbacks may make a returned handle stale, so
 		// resolve each handle again before use.
 		bool QueryActors(TypeId expected_type, std::span<ObjectHandle> output,
+			std::size_t& total_count, std::size_t& written_count);
+		// Component names are the serialization keys registered in this scene's
+		// ComponentLibrary. Every all_of component must be present and every none_of
+		// component absent. Each filter list is bounded and unknown/duplicate names
+		// reject the query. Results remain gameplay actors, not arbitrary entities.
+		bool QueryActors(TypeId expected_type, std::span<const std::string_view> all_of,
+			std::span<const std::string_view> none_of, std::span<ObjectHandle> output,
 			std::size_t& total_count, std::size_t& written_count);
 		// VM object payloads are opaque tokens scoped to this runtime. They are
 		// validated against the full generation-checked handle before resolving.

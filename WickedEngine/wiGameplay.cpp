@@ -1096,12 +1096,48 @@ namespace wi::gameplay
 	bool ObjectRuntime::QueryActors(TypeId expected_type, std::span<ObjectHandle> output,
 		std::size_t& total_count, std::size_t& written_count)
 	{
+		return QueryActors(expected_type, {}, {}, output, total_count, written_count);
+	}
+
+	bool ObjectRuntime::QueryActors(TypeId expected_type, std::span<const std::string_view> all_of,
+		std::span<const std::string_view> none_of, std::span<ObjectHandle> output,
+		std::size_t& total_count, std::size_t& written_count)
+	{
 		total_count = 0;
 		written_count = 0;
 		std::ranges::fill(output, ObjectHandle{});
 		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || expected_type == 0 ||
-			registry->FindType(expected_type) == nullptr || querying_actors)
+			registry->FindType(expected_type) == nullptr || querying_actors ||
+			all_of.size() > MAX_QUERY_COMPONENT_FILTERS || none_of.size() > MAX_QUERY_COMPONENT_FILTERS)
 			return false;
+
+		std::vector<const wi::ecs::ComponentManager_Interface*> required_components;
+		std::vector<const wi::ecs::ComponentManager_Interface*> excluded_components;
+		std::vector<std::string_view> component_names;
+		component_names.reserve(all_of.size() + none_of.size());
+		const auto resolve_components = [&](std::span<const std::string_view> names,
+			std::vector<const wi::ecs::ComponentManager_Interface*>& managers) {
+			managers.reserve(names.size());
+			for (const std::string_view name : names)
+			{
+				if (name.empty() || std::ranges::find(component_names, name) != component_names.end())
+					return false;
+				const auto entry = scene->componentLibrary.entries.find(std::string(name));
+				if (entry == scene->componentLibrary.entries.end() || !entry->second.component_manager)
+					return false;
+				component_names.push_back(name);
+				managers.push_back(entry->second.component_manager.get());
+			}
+			return true;
+		};
+		if (!resolve_components(all_of, required_components) || !resolve_components(none_of, excluded_components))
+			return false;
+		const auto matches_components = [&](wi::ecs::Entity entity) {
+			return std::ranges::all_of(required_components,
+				[&](const auto* manager) { return manager->Contains(entity); }) &&
+				std::ranges::none_of(excluded_components,
+					[&](const auto* manager) { return manager->Contains(entity); });
+		};
 
 		querying_actors = true;
 		struct QueryGuard
@@ -1120,7 +1156,8 @@ namespace wi::gameplay
 			const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
 			if (actor == nullptr || registry->FindType(actor->type_id) == nullptr ||
 				!registry->IsA(actor->type_id, expected_type) ||
-				registry->GetComponentAs(*scene, entity, actor->type_id, actor->type_id) == nullptr)
+				registry->GetComponentAs(*scene, entity, actor->type_id, actor->type_id) == nullptr ||
+				!matches_components(entity))
 				continue;
 			matches.push_back(entity);
 		}
@@ -1132,7 +1169,7 @@ namespace wi::gameplay
 				break;
 			const ActorComponent* actor = scene->gameplay_actors.GetComponent(entity);
 			if (actor == nullptr || registry->FindType(actor->type_id) == nullptr ||
-				!registry->IsA(actor->type_id, expected_type))
+				!registry->IsA(actor->type_id, expected_type) || !matches_components(entity))
 				continue;
 			const ObjectHandle handle = TrackActorInternal(entity, false);
 			if (!handle || Resolve(handle) == wi::ecs::INVALID_ENTITY)

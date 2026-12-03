@@ -3,6 +3,7 @@
 
 #include <array>
 #include <limits>
+#include <string_view>
 
 namespace
 {
@@ -47,9 +48,12 @@ namespace
 	bool CountCampaignActors(wi::gameplay::NativeCallContext& context,
 		std::span<const uint64_t> arguments, uint64_t& result) noexcept
 	{
+		constexpr std::array<std::string_view, 1> required_components{
+			"wi::scene::Scene::transforms"};
 		std::size_t total = 0;
 		std::size_t written = 0;
-		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type, {}, total, written) ||
+		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type,
+			required_components, {}, {}, total, written) ||
 			written != 0 || total > std::numeric_limits<uint32_t>::max())
 			return false;
 		result = total;
@@ -59,10 +63,13 @@ namespace
 	bool FindCampaignActor(wi::gameplay::NativeCallContext& context,
 		std::span<const uint64_t> arguments, uint64_t& result) noexcept
 	{
+		constexpr std::array<std::string_view, 1> required_components{
+			"wi::scene::Scene::transforms"};
 		std::array<wi::gameplay::ObjectHandle, 1> actors{};
 		std::size_t total = 0;
 		std::size_t written = 0;
-		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type, actors, total, written))
+		if (!arguments.empty() || !context.objects.QueryActors(sample_native_actor_type,
+			required_components, {}, actors, total, written))
 			return false;
 		if (written == 0)
 		{
