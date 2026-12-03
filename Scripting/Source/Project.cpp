@@ -79,7 +79,7 @@ namespace bitforge::scripting
 			{
 				Id id = 0;
 				valid = version >= 2 && record.Number(id) && id != 0 && record.Text(value) &&
-					!value.empty() && record.Done() && std::ranges::none_of(result.assets,
+					!value.empty() && !PathFromUtf8(value).is_absolute() && record.Done() && std::ranges::none_of(result.assets,
 						[&](const ProjectAssetReference& asset) { return asset.id == id; });
 				if (valid)
 					result.assets.push_back({id, PathFromUtf8(value)});

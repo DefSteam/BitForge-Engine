@@ -193,6 +193,9 @@ namespace
 		std::istringstream invalid_asset("bitforge-project 2\nname \"Invalid\"\nsource-root \"Source\"\n"
 			"asset 0 \"Source/Answer.bf\"\n");
 		Require(!ReadProject(invalid_asset, invalid_project, diagnostic), "zero project asset ID rejected");
+		std::istringstream absolute_asset("bitforge-project 2\nname \"Invalid\"\nsource-root \"Source\"\n"
+			"asset 42 \"/tmp/asset.bf\"\n");
+		Require(!ReadProject(absolute_asset, invalid_project, diagnostic), "absolute project asset path rejected");
 
 		project.source_roots.emplace_back("./Source/.");
 		std::map<Id, SourceAsset> assets;
