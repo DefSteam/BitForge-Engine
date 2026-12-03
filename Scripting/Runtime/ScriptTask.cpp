@@ -504,6 +504,12 @@ namespace bitforge::scripting
 			error = "script parallel loop body requires one i32 or u32 index parameter";
 			return std::nullopt;
 		}
+		if (signature.result == ValueType::Void || signature.result == ValueType::String ||
+			IsObjectType(signature.result) || IsStructType(signature.result))
+		{
+			error = "script parallel loop body must return a scalar or enum value";
+			return std::nullopt;
+		}
 		if (signature.parameters.front() == ValueType::I32 &&
 			count > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) + 1u)
 		{
@@ -515,9 +521,9 @@ namespace bitforge::scripting
 		bool uses_strings = false;
 		if (!WorkerSafeCallGraph(*program, body, uses_structs, uses_strong_objects, uses_strings, error))
 			return std::nullopt;
-		if (uses_structs || uses_strong_objects || uses_strings)
+		if (uses_strong_objects)
 		{
-			error = "parallel loop graphs currently accept scalar values only";
+			error = "parallel loop graphs cannot use managed strong-object values without per-iteration root snapshots";
 			return std::nullopt;
 		}
 
@@ -541,8 +547,13 @@ namespace bitforge::scripting
 				static_cast<Scalar>(args.jobIndex);
 			try
 			{
+				StringStorage strings;
+				StructStorage structs;
+				NativeHost host;
+				host.strings = strings.Access();
+				host.structs = structs.Access();
 				state->results[args.jobIndex] = Execute(*state->program, state->body,
-					std::span<const Scalar>{&index, 1}, {}, state->limits);
+					std::span<const Scalar>{&index, 1}, host, state->limits);
 			}
 			catch (...)
 			{

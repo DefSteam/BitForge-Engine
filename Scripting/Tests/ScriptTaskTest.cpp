@@ -339,9 +339,20 @@ namespace
 		Require(struct_result_group.ReadStructResult(0, StructType(5290), grouped_item_structs.Access(),
 			grouped_item_strings.Access(), nullptr, {}, grouped_item),
 			"task groups expose copied struct results by child index");
-		auto struct_parallel = ScriptParallelLoop::Start(program, {5200, 5301}, 4, {}, error);
-		Require(!struct_parallel && error == "parallel loop graphs currently accept scalar values only",
-			"parallel loops reject call graphs that require per-iteration struct storage");
+		auto struct_parallel = ScriptParallelLoop::Start(program, {5200, 5301}, 64, {}, error);
+		Require(struct_parallel.has_value(), error.empty() ? "failed to start a struct-using parallel loop" : error);
+		struct_parallel->Wait();
+		Require(struct_parallel->Ready() && struct_parallel->Size() == 64,
+			"parallel loop joins calls that use per-iteration struct storage");
+		for (std::size_t index = 0; index < struct_parallel->Size(); ++index)
+		{
+			const auto result = struct_parallel->Result(index);
+			Require(result && result->fault == Fault::None && result->value == static_cast<Scalar>(index),
+				"parallel loop isolates string and struct storage for each index");
+		}
+		auto struct_result_parallel = ScriptParallelLoop::Start(program, {5200, 5201}, 4, {}, error);
+		Require(!struct_result_parallel && error == "script parallel loop body must return a scalar or enum value",
+			"parallel loops reject aggregate results whose per-iteration storage would expire");
 		StringStorage strings;
 		Scalar label = 0;
 		Require(strings.Access().Intern("Café", label), "intern a struct task string field");
