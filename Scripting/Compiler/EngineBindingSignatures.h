@@ -6,6 +6,8 @@
 #include "ScriptObjectBindings.h"
 #include "wiGameplay.h"
 
+#include <set>
+
 namespace bitforge::scripting
 {
 	inline bool ExtendScriptVariableBindings(std::span<const Source* const> assets, BindingSignatures& bindings)
@@ -56,19 +58,28 @@ namespace bitforge::scripting
 			const auto* type = registry.FindType(id);
 			if (!type)
 				continue;
-			for (const auto& member : type->functions)
-				if (!result.emplace(BindingId{id, member.id}, Signature{}).second)
-					return {};
-			for (const auto& property : type->properties)
+			std::set<wi::gameplay::MemberId> seen_functions;
+			std::set<wi::gameplay::MemberId> seen_properties;
+			for (const wi::gameplay::TypeDescriptor* owner = type; owner != nullptr;
+				owner = owner->base_type != 0 ? registry.FindType(owner->base_type) : nullptr)
 			{
-				const auto value_type = ScriptPropertyValueType(property.type);
-				if (!value_type)
-					return {};
-				const auto read = BindingId{id, PropertyReadBindingMemberId(property.id)};
-				const auto write = BindingId{id, PropertyWriteBindingMemberId(property.id)};
-				if (!result.emplace(read, Signature{{}, *value_type}).second ||
-					!result.emplace(write, Signature{{*value_type}, ValueType::Void}).second)
-					return {};
+				for (const auto& member : owner->functions)
+					if (seen_functions.insert(member.id).second &&
+						!result.emplace(BindingId{id, member.id}, Signature{}).second)
+						return {};
+				for (const auto& property : owner->properties)
+				{
+					if (!seen_properties.insert(property.id).second)
+						continue;
+					const auto value_type = ScriptPropertyValueType(property.type);
+					if (!value_type)
+						return {};
+					const auto read = BindingId{id, PropertyReadBindingMemberId(property.id)};
+					const auto write = BindingId{id, PropertyWriteBindingMemberId(property.id)};
+					if (!result.emplace(read, Signature{{}, *value_type}).second ||
+						!result.emplace(write, Signature{{*value_type}, ValueType::Void}).second)
+						return {};
+				}
 			}
 		}
 		return result;

@@ -377,25 +377,29 @@ namespace bitforge::scripting
 			const auto* type = binding.registry.FindType(id.type);
 			if (!type)
 				return false;
-			for (const auto& property : type->properties)
+			for (const wi::gameplay::TypeDescriptor* owner = type; owner != nullptr;
+				owner = owner->base_type != 0 ? binding.registry.FindType(owner->base_type) : nullptr)
 			{
-				const auto value_type = ScriptPropertyValueType(property.type);
-				if (!value_type)
-					return false;
-				if (id.member == PropertyReadBindingMemberId(property.id))
+				for (const auto& property : owner->properties)
 				{
-					uint64_t value = 0;
-					if (!arguments.empty() || !binding.runtime.ReadProperty(binding.actor, id.type,
-						property.id, property.type, value))
+					const auto value_type = ScriptPropertyValueType(property.type);
+					if (!value_type)
 						return false;
-					result = FromStoredScriptValue(*value_type, value);
-					return true;
-				}
-				if (id.member == PropertyWriteBindingMemberId(property.id))
-				{
-					return arguments.size() == 1 && ValidScalar(*value_type, arguments.front()) &&
-						binding.runtime.WriteProperty(binding.actor, id.type, property.id, property.type,
-						ToStoredScriptValue(*value_type, arguments.front()));
+					if (id.member == PropertyReadBindingMemberId(property.id))
+					{
+						uint64_t value = 0;
+						if (!arguments.empty() || !binding.runtime.ReadProperty(binding.actor, id.type,
+							property.id, property.type, value))
+							return false;
+						result = FromStoredScriptValue(*value_type, value);
+						return true;
+					}
+					if (id.member == PropertyWriteBindingMemberId(property.id))
+					{
+						return arguments.size() == 1 && ValidScalar(*value_type, arguments.front()) &&
+							binding.runtime.WriteProperty(binding.actor, id.type, property.id, property.type,
+							ToStoredScriptValue(*value_type, arguments.front()));
+					}
 				}
 			}
 			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);

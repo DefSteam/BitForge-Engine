@@ -22,6 +22,9 @@ using namespace bitforge::scripting;
 
 namespace
 {
+	constexpr wi::gameplay::TypeId SCRIPT_NATIVE_DERIVED_TYPE =
+		wi::gameplay::StableId("bitforge.tests.CompilerVMNativeDerivedActor");
+
 	void Require(bool condition, std::string_view message)
 	{
 		if (!condition)
@@ -37,6 +40,36 @@ namespace
 		if (!ReadSource(input, source, error))
 			throw std::runtime_error(error.message);
 		return source;
+	}
+
+	void* GetScriptNativeDerivedComponent(wi::scene::Scene& scene, wi::ecs::Entity entity) noexcept
+	{
+		auto* component = scene.gameplay_actors.GetComponent(entity);
+		return component != nullptr && component->type_id == SCRIPT_NATIVE_DERIVED_TYPE ? component : nullptr;
+	}
+
+	void* CastScriptNativeDerivedToActorComponent(void* component) noexcept
+	{
+		return component;
+	}
+
+	struct NativeReceiverRemap
+	{
+		NativeHost host;
+		wi::gameplay::TypeId source_type = 0;
+		wi::gameplay::TypeId destination_type = 0;
+	};
+
+	NativeHost MakeNativeReceiverRemap(NativeHost host, NativeReceiverRemap& remap,
+		wi::gameplay::TypeId source_type, wi::gameplay::TypeId destination_type) noexcept
+	{
+		remap = {host, source_type, destination_type};
+		return {&remap, [](void* context, BindingId id, std::span<const Scalar> arguments, Scalar& result) noexcept {
+			auto& remap = *static_cast<NativeReceiverRemap*>(context);
+			if (id.type == remap.source_type)
+				id.type = remap.destination_type;
+			return remap.host.call(remap.host.context, id, arguments, result);
+		}, host.strings, host.structs, host.objects, host.strong_objects};
 	}
 
 	void CheckCompile(const std::filesystem::path& samples)
@@ -1783,8 +1816,15 @@ namespace
 	{
 		using namespace wi::gameplay;
 		TypeRegistry registry;
-		Require(RegisterExampleActorType(registry) && registry.Freeze(), "register real actor binding");
-		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE};
+		TypeDescriptor native_derived;
+		native_derived.id = SCRIPT_NATIVE_DERIVED_TYPE;
+		native_derived.name = "bitforge.tests.CompilerVMNativeDerivedActor";
+		native_derived.get_component = GetScriptNativeDerivedComponent;
+		native_derived.base_type = ACTOR_COMPONENT_TYPE;
+		native_derived.cast_base = CastScriptNativeDerivedToActorComponent;
+		Require(RegisterExampleActorType(registry) && registry.RegisterType(native_derived) && registry.Freeze(),
+			"register real and derived actor bindings");
+		const TypeId actor_types[]{ACTOR_COMPONENT_TYPE, SCRIPT_NATIVE_DERIVED_TYPE};
 		auto signatures = ExportActorBindings(registry, actor_types);
 		const std::array<std::pair<MemberId, ValueType>, 7> reflected_types{{
 			{ACTOR_ENABLED_PROPERTY, ValueType::Bool}, {ACTOR_HEALTH_PROPERTY, ValueType::I32},
@@ -1799,6 +1839,11 @@ namespace
 				write != signatures.end() && write->second == Signature{{type}, ValueType::Void},
 				"export reflected properties with their declared scalar signatures");
 		}
+		const auto inherited_speed = signatures.find({SCRIPT_NATIVE_DERIVED_TYPE,
+			PropertyReadBindingMemberId(ACTOR_MOVE_SPEED_PROPERTY)});
+		const auto inherited_boost = signatures.find({SCRIPT_NATIVE_DERIVED_TYPE, ACTOR_BOOST_SPEED_FUNCTION});
+		Require(inherited_speed != signatures.end() && inherited_speed->second == Signature{{}, ValueType::F32} &&
+			inherited_boost != signatures.end(), "export inherited native properties and functions for a derived receiver");
 		auto boost = Load(samples / "Actor" / "Boost.bf");
 		auto object_asset = Load(samples / "Actor" / "ObjectReferences.bf");
 		auto armored = Load(samples / "Actor" / "ArmoredBoost.bf");
@@ -1829,6 +1874,27 @@ namespace
 		Require(!VerifiedBytecode::Verify(Encode(ir), {}, error), "reject unregistered binding in bytecode");
 		const auto verified = VerifiedBytecode::Verify(Encode(ir), signatures, error);
 		Require(verified.has_value(), "verify engine bytecode");
+
+		auto derived_boost = boost;
+		const auto base_type_text = std::to_string(ACTOR_COMPONENT_TYPE);
+		const auto derived_type_text = std::to_string(SCRIPT_NATIVE_DERIVED_TYPE);
+		for (auto& [graph_id, graph] : derived_boost.graphs)
+		{
+			(void)graph_id;
+			for (auto& [node_id, node] : graph.nodes)
+			{
+				(void)node_id;
+				const auto type = node.metadata.find("type");
+				if (type != node.metadata.end() && type->second == base_type_text)
+					type->second = derived_type_text;
+			}
+		}
+		const Source* derived_inputs[]{&derived_boost, &object_asset, &armored, &unsigned_asset};
+		ProgramIR derived_ir;
+		Require(Compile(derived_inputs, signatures, derived_ir, error),
+			"compile script-native calls through a registered derived receiver");
+		const auto verified_derived = VerifiedBytecode::Verify(Encode(derived_ir), signatures, error);
+		Require(verified_derived.has_value(), "verify derived receiver bytecode");
 
 		const auto expect_invalid_inheritance = [&](Source changed_boost, Source changed_armored,
 			std::string_view reason) {
@@ -1868,6 +1934,34 @@ namespace
 		ObjectRuntime runtime(scene, registry);
 		auto original = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Scripting test actor");
 		Require(original.IsValid(), "create actor");
+		const auto derived_actor = runtime.CreateActor(SCRIPT_NATIVE_DERIVED_TYPE, "Scripting derived actor");
+		wi::gameplay::ActorScriptComponent derived_instance;
+		derived_instance.asset = boost.id;
+		Require(derived_actor.IsValid() && derived_instance.InitializeVariable(350,
+			wi::gameplay::ActorScriptComponent::VariableType::F32, static_cast<uint32_t>(EncodeF32(1.5f))),
+			"create a script actor using the registered native derived component");
+		ActorBinding derived_context{runtime, derived_actor, registry, &derived_instance, boost.id};
+		derived_context.objects = MakeObjectAccess(runtime);
+		const auto derived_vm_event = Execute(*verified_derived, {boost.id, 301}, {}, derived_context.Host());
+		float derived_speed = 0;
+		const auto derived_vm_read = Execute(*verified_derived, {boost.id, 320}, {}, derived_context.Host());
+		Require(derived_vm_event.fault == Fault::None && derived_vm_read.fault == Fault::None &&
+			derived_vm_read.value == EncodeF32(2.0f) && runtime.ReadFloat(derived_actor,
+			SCRIPT_NATIVE_DERIVED_TYPE, ACTOR_MOVE_SPEED_PROPERTY, derived_speed) && derived_speed == 2.0f,
+			"VM dispatches inherited native functions and properties for a derived receiver");
+		ActorBinding wrong_native_receiver{runtime, original, registry, &derived_instance, boost.id};
+		wrong_native_receiver.objects = MakeObjectAccess(runtime);
+		Require(Execute(*verified_derived, {boost.id, 320}, {}, wrong_native_receiver.Host()).fault == Fault::Native,
+			"derived native binding rejects an actor that has only the base component type");
+		NativeReceiverRemap native_receiver_remap;
+		const NativeHost derived_native_host = MakeNativeReceiverRemap(derived_context.Host(), native_receiver_remap,
+			ACTOR_COMPONENT_TYPE, SCRIPT_NATIVE_DERIVED_TYPE);
+		const auto derived_native_event = generated::graph_300_301(derived_native_host);
+		const auto derived_native_read = generated::graph_300_320(derived_native_host);
+		Require(derived_native_event.fault == Fault::None && derived_native_read.fault == Fault::None &&
+			derived_native_read.value == EncodeF32(3.0f) && runtime.ReadFloat(derived_actor,
+			SCRIPT_NATIVE_DERIVED_TYPE, ACTOR_MOVE_SPEED_PROPERTY, derived_speed) && derived_speed == 3.0f,
+			"generated C++ dispatches through the inherited native receiver adapter");
 		wi::gameplay::ActorScriptComponent instance;
 		instance.asset = boost.id;
 		Require(instance.InitializeVariable(350, wi::gameplay::ActorScriptComponent::VariableType::F32,
