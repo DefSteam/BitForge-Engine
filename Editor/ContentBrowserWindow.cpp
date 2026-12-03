@@ -6,6 +6,18 @@
 using namespace wi::ecs;
 using namespace wi::scene;
 
+namespace
+{
+	bool IsPathWithin(const std::filesystem::path& file, const std::filesystem::path& root)
+	{
+		auto file_part = file.begin();
+		for (auto root_part = root.begin(); root_part != root.end(); ++root_part, ++file_part)
+			if (file_part == file.end() || *file_part != *root_part)
+				return false;
+		return true;
+	}
+}
+
 void ContentBrowserWindow::Create(EditorComponent* _editor)
 {
 	editor = _editor;
@@ -168,8 +180,8 @@ void ContentBrowserWindow::ResizeLayout()
 	sortingComboBox.AttachTo(this);
 
 	searchField.Detach();
-	searchField.SetPos(XMFLOAT2(translation.x + separator * 2 + 20, translation.y + control_size + padding));
-	searchField.SetSize(XMFLOAT2(std::max(180.0f, width - separator * 2 - 30), 25));
+	searchField.SetPos(XMFLOAT2(translation.x + separator * 2 + 105, translation.y + control_size + padding));
+	searchField.SetSize(XMFLOAT2(std::max(160.0f, width - separator * 2 - 115), 25));
 	searchField.AttachTo(this);
 
 	openFolderButton.Detach();
@@ -391,15 +403,39 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 					"H", "CPP", "TXT", "MP4", "WEBM", "OGV", "WAV", "OGG", "MP3",
 					"FLAC", "PNG", "JPG", "JPEG", "BMP", "TGA", "DDS", "HDR", "EXR"
 				};
-				for (std::size_t root_index = 0; root_index < editor->graphWorkspace.ProjectContentRootCount(); ++root_index)
+				const auto root_count = editor->graphWorkspace.ProjectContentRootCount();
+				if (project_content_root != SIZE_MAX && project_content_root >= root_count)
 				{
-					const auto root = editor->graphWorkspace.ProjectContentRootPath(root_index);
+					project_content_root = SIZE_MAX;
+					project_content_folder.clear();
+				}
+				if (project_content_root == SIZE_MAX && root_count == 1)
+					project_content_root = 0;
+				if (project_content_root == SIZE_MAX)
+				{
+					for (std::size_t root_index = 0; root_index < root_count; ++root_index)
+					{
+						AddFolder(editor->graphWorkspace.ProjectContentRootPath(root_index));
+					}
+				}
+				else
+				{
+					const auto root = editor->graphWorkspace.ProjectContentRootPath(project_content_root);
+					const auto current = (root / project_content_folder).lexically_normal();
 					std::error_code error;
-					std::filesystem::recursive_directory_iterator it(root, error);
-					const std::filesystem::recursive_directory_iterator end;
+					std::filesystem::directory_iterator it(current, error);
+					const std::filesystem::directory_iterator end;
 					for (; !error && it != end; it.increment(error))
 					{
-						if (!it->is_regular_file(error) || error)
+						if (it->is_directory(error) && !error)
+						{
+							const auto canonical_root = std::filesystem::canonical(root, error);
+							const auto canonical_entry = std::filesystem::canonical(it->path(), error);
+							if (!error && IsPathWithin(canonical_entry, canonical_root))
+								AddFolder(it->path());
+							continue;
+						}
+						if (error || !it->is_regular_file(error) || error)
 							continue;
 						const auto extension = wi::helper::toUpper(it->path().extension().string().substr(1));
 						if (!supported_extensions.contains(extension))
@@ -410,13 +446,34 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 							extension == "VRMA" ? ICON_ANIMATION : ICON_OBJECT;
 						AddItem(it->path().string(), icon);
 					}
-				}
-				if (editor->graphWorkspace.ProjectContentRootCount() == 1)
-				{
-					const auto root = editor->graphWorkspace.ProjectContentRootPath(0).string();
-					openFolderButton.Create(ICON_OPEN " Open project content folder");
+					openFolderButton.Create(project_content_folder.empty() && root_count > 1 ?
+						ICON_OPEN " All roots" : project_content_folder.empty() ?
+						ICON_OPEN " Open folder" : ICON_OPEN " Up one folder");
 					openFolderButton.SetSize(XMFLOAT2(60, 60));
-					openFolderButton.OnClick([root](wi::gui::EventArgs args) { wi::helper::OpenUrl(root); });
+					openFolderButton.OnClick([this, root, root_count, current](wi::gui::EventArgs args) {
+						if (!project_content_folder.empty())
+						{
+							project_content_folder = project_content_folder.parent_path();
+							if (project_content_folder == ".")
+								project_content_folder.clear();
+						}
+						else if (root_count > 1)
+							project_content_root = SIZE_MAX;
+						else
+							wi::helper::OpenUrl(current.string());
+						if (project_content_root != SIZE_MAX)
+						{
+							std::error_code error;
+							const auto root_real = std::filesystem::canonical(root, error);
+							const auto current_real = std::filesystem::canonical(root / project_content_folder, error);
+							if (error || !IsPathWithin(current_real, root_real))
+							{
+								project_content_root = SIZE_MAX;
+								project_content_folder.clear();
+							}
+						}
+						SetSelection(SELECTION_PROJECT_CONTENT);
+					});
 					AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
 				}
 			}
@@ -554,6 +611,31 @@ void ContentBrowserWindow::AddItem(const std::string& fileName, const std::strin
 	added_items.push_back(info);
 }
 
+void ContentBrowserWindow::AddFolder(const std::filesystem::path& path)
+{
+	std::error_code error;
+	const auto canonical_path = std::filesystem::canonical(path, error);
+	if (error || !std::filesystem::is_directory(canonical_path, error) || error)
+		return;
+	for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+	{
+		const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+		if (error)
+			continue;
+		if (!IsPathWithin(canonical_path, root))
+			continue;
+		ItemInfo info;
+		info.fileName = canonical_path.string();
+		info.icon = ICON_OPEN;
+		info.is_folder = true;
+		info.recent_index = SIZE_MAX;
+		info.file_size = 0;
+		if (std::ranges::none_of(added_items, [&](const ItemInfo& item) { return item.fileName == info.fileName; }))
+			added_items.push_back(std::move(info));
+		return;
+	}
+}
+
 void ContentBrowserWindow::SortAndCreateItemButtons()
 {
 	if (!search_filter.empty())
@@ -566,21 +648,29 @@ void ContentBrowserWindow::SortAndCreateItemButtons()
 	{
 	case SORTING_RECENT:
 		std::stable_sort(added_items.begin(), added_items.end(), [](const ItemInfo& a, const ItemInfo& b) {
+			if (a.is_folder != b.is_folder)
+				return a.is_folder;
 			return a.recent_index < b.recent_index;
 		});
 		break;
 	case SORTING_NAME:
 		std::sort(added_items.begin(), added_items.end(), [](const ItemInfo& a, const ItemInfo& b) {
+			if (a.is_folder != b.is_folder)
+				return a.is_folder;
 			return wi::helper::toUpper(wi::helper::GetFileNameFromPath(a.fileName)) < wi::helper::toUpper(wi::helper::GetFileNameFromPath(b.fileName));
 		});
 		break;
 	case SORTING_PATH:
 		std::sort(added_items.begin(), added_items.end(), [](const ItemInfo& a, const ItemInfo& b) {
+			if (a.is_folder != b.is_folder)
+				return a.is_folder;
 			return wi::helper::toUpper(a.fileName) < wi::helper::toUpper(b.fileName);
 		});
 		break;
 	case SORTING_SIZE:
 		std::sort(added_items.begin(), added_items.end(), [](const ItemInfo& a, const ItemInfo& b) {
+			if (a.is_folder != b.is_folder)
+				return a.is_folder;
 			return a.file_size > b.file_size;
 		});
 		break;
@@ -590,15 +680,17 @@ void ContentBrowserWindow::SortAndCreateItemButtons()
 
 	for (const auto& item : added_items)
 	{
-		CreateItemButton(item.fileName, item.icon);
+		CreateItemButton(item.fileName, item.icon, item.is_folder);
 	}
 }
 
-void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const std::string& icon)
+void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const std::string& icon, bool is_folder)
 {
 	static constexpr auto siz = XMFLOAT2(240, 120);
 
-	if (!wi::helper::FileExists(fileName))
+	std::error_code file_error;
+	if (is_folder ? !std::filesystem::is_directory(fileName, file_error) || file_error :
+		!wi::helper::FileExists(fileName))
 		return;
 
 	const std::string itemName = wi::helper::GetFileNameFromPath(fileName);
@@ -610,19 +702,52 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 	button.SetSize(siz);
 	button.SetLocalizationEnabled(false);
 	button.SetDescription(itemName);
-	button.OnClick([this, fileName](wi::gui::EventArgs args) {
-		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName](uint64_t userdata) {
+	button.OnClick([this, fileName, is_folder](wi::gui::EventArgs args) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName, is_folder](uint64_t userdata) {
+			if (is_folder)
+			{
+				const auto folder = std::filesystem::path(fileName);
+				for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+				{
+					std::error_code error;
+					const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+					if (error)
+						continue;
+					if (IsPathWithin(folder, root))
+					{
+						project_content_root = i;
+						project_content_folder = std::filesystem::relative(folder, root, error);
+						if (error)
+						{
+							project_content_root = SIZE_MAX;
+							project_content_folder.clear();
+							return;
+						}
+						if (project_content_folder == ".")
+							project_content_folder.clear();
+						SetSelection(SELECTION_PROJECT_CONTENT);
+						break;
+					}
+				}
+				return;
+			}
 			editor->Open(fileName);
+			this->SetVisible(false);
 			});
-		this->SetVisible(false);
 		});
-	button.OnRightClick([this, fileName, extension](wi::gui::EventArgs args) {
-		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName, extension](uint64_t userdata) {
+	button.OnRightClick([this, fileName, extension, is_folder](wi::gui::EventArgs args) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fileName, extension, is_folder](uint64_t userdata) {
+			if (is_folder)
+			{
+				wi::helper::OpenUrl(fileName);
+				return;
+			}
 			if (extension != "BF" && extension != "BFPROJ")
 				editor->NewScene();
 			editor->Open(fileName);
 			});
-		this->SetVisible(false);
+		if (!is_folder)
+			this->SetVisible(false);
 		});
 	button.font_description.params.h_align = wi::font::WIFALIGN_CENTER;
 	button.font_description.params.v_align = wi::font::WIFALIGN_TOP;

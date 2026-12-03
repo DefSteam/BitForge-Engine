@@ -1,4 +1,7 @@
 #pragma once
+
+#include <filesystem>
+
 class EditorComponent;
 
 class ContentBrowserWindow : public wi::gui::Window
@@ -40,11 +43,14 @@ public:
 	wi::gui::ComboBox sortingComboBox;
 	wi::gui::TextInputField searchField;
 	std::string search_filter;
+	std::size_t project_content_root = SIZE_MAX;
+	std::filesystem::path project_content_folder;
 
 	struct ItemInfo
 	{
 		std::string fileName;
 		std::string icon;
+		bool is_folder = false;
 		size_t recent_index = 0;
 		size_t file_size = 0;
 	};
@@ -55,8 +61,9 @@ public:
 	void SetSelection(SELECTION selection);
 	void AddItems(const std::string& folder, const std::string& extension, const std::string& icon);
 	void AddItem(const std::string& fileName, const std::string& icon);
+	void AddFolder(const std::filesystem::path& path);
 	void SortAndCreateItemButtons();
-	void CreateItemButton(const std::string& fileName, const std::string& icon);
+	void CreateItemButton(const std::string& fileName, const std::string& icon, bool is_folder = false);
 
 	void Update(const wi::Canvas& canvas, float dt) override;
 	void Render(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const override;

@@ -315,8 +315,11 @@ elif args.mode in ("hybrid", "browser"):
     entry = work / "EditorDemo.bfproj"
     if args.mode == "browser":
         project_content = work / "ProjectContent"
-        project_content.mkdir()
+        (project_content / "Nested").mkdir(parents=True)
         shutil.copy2(samples / "Source" / "Answer.bf", project_content / "Answer.bf")
+        nested_graph = (project_content / "Nested" / "NestedAnswer.bf")
+        nested_graph.write_text((samples / "Source" / "Answer.bf").read_text().replace(
+            "asset 100 ", "asset 900001 ", 1))
         entry.write_text('bitforge-project 2\nname "Editor smoke"\nsource-root "."\ncontent-root "ProjectContent"\n')
     else:
         entry.write_text('bitforge-project 1\nname "Editor smoke"\nsource-root "."\n')
@@ -1425,6 +1428,18 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
+            click(510,200) # Enter the nested project content folder.
+            time.sleep(.25)
+            capture("project-content-nested.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "project-content.png"),
+                 str(work / "project-content-nested.png"), "null:"],
+                text=True, capture_output=True)
+            changed_pixels = float(comparison.stderr.strip().split()[0])
+            assert changed_pixels > 1000, "entering a project content folder did not change the view"
+            click(300,660) # Return to the project content root.
+            time.sleep(.25)
+            capture("project-content-root-restored.png")
             click(700,108) # Filter the project content by path.
             keyboard("a", control=True)
             type_text("no-such-project-asset")

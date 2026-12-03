@@ -161,7 +161,7 @@ Open a `.bf` or `.bfproj` from the editor's Open dialog, or press **F8** to open
 
 Opening a graph or project through the editor records it in the existing recent-file list. The Content Browser's **All** and recent-folder views show `.bf` and `.bfproj` files with the script icon and open them in the graph workspace.
 
-With a project open, choose **Project Content** to browse supported files from its configured content roots. The search field filters the current view by filename or path after Enter; the existing sort menu controls ordering.
+With a project open, choose **Project Content** to browse supported files from its configured content roots. Open folders to navigate one level at a time, and use **Up one folder** to return. The search field filters the current view by filename or path after Enter; the existing sort menu controls ordering. Right-click a folder to reveal it in the file manager.
 
 - **New actor** creates an asset at the path in the workspace. Add an event or a function, then choose an operation in the node palette and click **Add node**.
 - Drag from one pin to another to connect compatible types. Drag across the same two endpoints again to disconnect a wire. Click a data input to edit its default in the inspector, then click **Apply default**.
