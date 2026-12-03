@@ -1111,32 +1111,45 @@ namespace wi::gameplay
 			all_of.size() > MAX_QUERY_COMPONENT_FILTERS || none_of.size() > MAX_QUERY_COMPONENT_FILTERS)
 			return false;
 
-		std::vector<const wi::ecs::ComponentManager_Interface*> required_components;
-		std::vector<const wi::ecs::ComponentManager_Interface*> excluded_components;
-		std::vector<std::string_view> component_names;
-		component_names.reserve(all_of.size() + none_of.size());
+		std::array<const wi::ecs::ComponentManager_Interface*, MAX_QUERY_COMPONENT_FILTERS> required_components{};
+		std::array<const wi::ecs::ComponentManager_Interface*, MAX_QUERY_COMPONENT_FILTERS> excluded_components{};
+		std::array<std::string_view, MAX_QUERY_COMPONENT_FILTERS * 2> component_names{};
+		std::size_t required_component_count = 0;
+		std::size_t excluded_component_count = 0;
+		std::size_t component_name_count = 0;
 		const auto resolve_components = [&](std::span<const std::string_view> names,
-			std::vector<const wi::ecs::ComponentManager_Interface*>& managers) {
-			managers.reserve(names.size());
+			auto& managers, std::size_t& manager_count) {
 			for (const std::string_view name : names)
 			{
-				if (name.empty() || std::ranges::find(component_names, name) != component_names.end())
+				if (name.empty() || std::find(component_names.data(),
+					component_names.data() + component_name_count, name) != component_names.data() + component_name_count)
 					return false;
-				const auto entry = scene->componentLibrary.entries.find(std::string(name));
-				if (entry == scene->componentLibrary.entries.end() || !entry->second.component_manager)
+				const wi::ecs::ComponentManager_Interface* manager = nullptr;
+				for (const auto& [registered_name, entry] : scene->componentLibrary.entries)
+				{
+					if (std::string_view{registered_name} != name)
+						continue;
+					manager = entry.component_manager.get();
+					break;
+				}
+				if (manager == nullptr)
 					return false;
-				component_names.push_back(name);
-				managers.push_back(entry->second.component_manager.get());
+				component_names[component_name_count++] = name;
+				managers[manager_count++] = manager;
 			}
 			return true;
 		};
-		if (!resolve_components(all_of, required_components) || !resolve_components(none_of, excluded_components))
+		if (!resolve_components(all_of, required_components, required_component_count) ||
+			!resolve_components(none_of, excluded_components, excluded_component_count))
 			return false;
 		const auto matches_components = [&](wi::ecs::Entity entity) {
-			return std::ranges::all_of(required_components,
-				[&](const auto* manager) { return manager->Contains(entity); }) &&
-				std::ranges::none_of(excluded_components,
-					[&](const auto* manager) { return manager->Contains(entity); });
+			for (std::size_t i = 0; i < required_component_count; ++i)
+				if (!required_components[i]->Contains(entity))
+					return false;
+			for (std::size_t i = 0; i < excluded_component_count; ++i)
+				if (excluded_components[i]->Contains(entity))
+					return false;
+			return true;
 		};
 
 		querying_actors = true;
