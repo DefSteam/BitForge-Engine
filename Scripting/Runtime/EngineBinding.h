@@ -47,6 +47,10 @@ namespace bitforge::scripting
 			if (struct_type != 0 && struct_type < StructTypeBit)
 				return StructType(struct_type);
 			break;
+		case Stored::Object:
+			// Scene entity references require ObjectRuntime validation and do not
+			// have a VM ValueType yet.
+			break;
 		}
 		return std::nullopt;
 	}

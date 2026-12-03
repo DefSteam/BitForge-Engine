@@ -172,6 +172,19 @@ int main()
 	if (!Check(!externally_removed_managed.IsValid() && !externally_removed_weak.IsValid(),
 		"external scene removal did not invalidate managed actor references"))
 		return 1;
+	const wi::ecs::Entity serialized_source = runtime.Resolve(reused);
+	const wi::ecs::Entity serialized_target = scene.Entity_CreateTransform("Serialized Reference Target");
+	scene.gameplay_actors.Create(serialized_target).type_id = ACTOR_COMPONENT_TYPE;
+	auto& serialized_script = scene.actor_scripts.Create(serialized_source);
+	serialized_script.asset = StableId("bitforge.tests.ReferenceSerialization");
+	const std::vector<ActorScriptComponent::StructField> object_fields{
+		{1, ActorScriptComponent::VariableType::Object, serialized_target}};
+	if (!Check(serialized_script.InitializeObject(900, serialized_target) &&
+		serialized_script.InitializeObject(901, wi::ecs::INVALID_ENTITY) &&
+		serialized_script.WriteObject(900, serialized_target) &&
+		serialized_script.InitializeStruct(902, StableId("bitforge.tests.ReferenceHolder"), object_fields),
+		"initialize nullable actor object fields"))
+		return 1;
 
 	wi::Archive archive;
 	wi::ecs::EntitySerializer write_serializer;
@@ -181,9 +194,39 @@ int main()
 	wi::scene::Scene loaded_scene;
 	wi::ecs::EntitySerializer read_serializer;
 	loaded_scene.componentLibrary.Serialize(archive, read_serializer);
-	if (!Check(loaded_scene.gameplay_actors.GetCount() == 1, "gameplay component was not serialized") ||
+	const auto loaded_reference_source = loaded_scene.actor_scripts.GetEntity(0);
+	wi::ecs::Entity loaded_target = wi::ecs::INVALID_ENTITY;
+	wi::ecs::Entity loaded_null = 99;
+	std::span<const ActorScriptComponent::StructField> loaded_fields;
+	if (!Check(loaded_scene.gameplay_actors.GetCount() == 2, "gameplay components were not serialized") ||
 		!Check(loaded_scene.gameplay_actors[0].type_id == ACTOR_COMPONENT_TYPE, "serialized type ID changed") ||
-		!Check(loaded_scene.gameplay_actors[0].move_speed == 1.0f, "serialized component property changed"))
+		!Check(loaded_scene.gameplay_actors[0].move_speed == 1.0f, "serialized component property changed") ||
+		!Check(loaded_scene.actor_scripts.GetCount() == 1 &&
+			loaded_reference_source != serialized_source &&
+			loaded_scene.gameplay_actors.GetComponent(loaded_reference_source) != nullptr &&
+			loaded_scene.actor_scripts[0].ReadObject(900, loaded_target) && loaded_target != serialized_target &&
+			loaded_scene.gameplay_actors.GetComponent(loaded_target) != nullptr,
+			"serialized object reference was remapped to the loaded target entity") ||
+		!Check(loaded_scene.actor_scripts[0].ReadObject(901, loaded_null) && loaded_null == wi::ecs::INVALID_ENTITY,
+			"serialized null object reference remained null") ||
+		!Check(loaded_scene.actor_scripts[0].ReadStruct(902, StableId("bitforge.tests.ReferenceHolder"), loaded_fields) &&
+			loaded_fields.size() == 1 && loaded_fields.front().type == ActorScriptComponent::VariableType::Object &&
+			loaded_fields.front().value == loaded_target,
+			"nested struct object reference was remapped with its parent actor"))
+		return 1;
+	wi::Archive legacy_archive;
+	legacy_archive.SetReadModeAndResetPos(false);
+	wi::ecs::EntitySerializer legacy_writer;
+	legacy_writer.version = 6;
+	serialized_script.Serialize(legacy_archive, legacy_writer);
+	legacy_archive.SetReadModeAndResetPos(true);
+	wi::ecs::EntitySerializer legacy_reader;
+	legacy_reader.version = 6;
+	ActorScriptComponent legacy_script;
+	legacy_script.Serialize(legacy_archive, legacy_reader);
+	if (!Check(!legacy_script.ReadObject(900, loaded_target) && !legacy_script.ReadObject(901, loaded_null) &&
+		!legacy_script.ReadStruct(902, StableId("bitforge.tests.ReferenceHolder"), loaded_fields),
+		"version-six serialization omitted unsupported object reference fields"))
 		return 1;
 
 	runtime.Stop();
@@ -199,7 +242,7 @@ int main()
 	}
 	if (!Check(!surviving_world_reference.IsValid() && !invalidated_world_reference.IsValid(),
 		"world teardown did not invalidate managed references") ||
-		!Check(scene.gameplay_actors.GetCount() == 1, "world teardown retained its managed ECS actor"))
+		!Check(scene.gameplay_actors.GetCount() == 2, "world teardown retained its managed ECS actor"))
 		return 1;
 
 	std::cout << "Gameplay foundation test passed\n";

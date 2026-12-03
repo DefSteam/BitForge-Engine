@@ -76,6 +76,11 @@ namespace wi::gameplay
 						return false;
 					string_budget -= field.text.size();
 				}
+				else if (field.type == Type::Object)
+				{
+					if (field.enum_type != 0 || !field.text.empty())
+						return false;
+				}
 				else if (!field.text.empty() ||
 					(field.type == Type::Enum ? field.enum_type == 0 || field.value == 0 :
 						field.enum_type != 0 || !ValidScriptVariableValue(field.type, field.value)))
@@ -98,6 +103,23 @@ namespace wi::gameplay
 			return id != 0 && type != 0 && it != variables.end() && it->id == id &&
 				it->type == Type::Struct && it->struct_type == type && ValidStructFields(it->fields) &&
 				(it + 1 == variables.end() || (it + 1)->id != id);
+		}
+
+		template<typename Variables, typename Iterator>
+		bool IsObjectField(const Variables& variables, Iterator it, uint64_t id)
+		{
+			using Type = ActorScriptComponent::VariableType;
+			return id != 0 && it != variables.end() && it->id == id && it->type == Type::Object &&
+				it->enum_type == 0 && it->struct_type == 0 && it->text.empty() && it->fields.empty() &&
+				(it + 1 == variables.end() || (it + 1)->id != id);
+		}
+
+		bool ContainsObjectField(std::span<const ActorScriptComponent::StructField> fields)
+		{
+			for (const auto& field : fields)
+				if (field.type == ActorScriptComponent::VariableType::Object || ContainsObjectField(field.fields))
+					return true;
+			return false;
 		}
 
 	}
@@ -212,6 +234,39 @@ namespace wi::gameplay
 		return true;
 	}
 
+	bool ActorScriptComponent::InitializeObject(uint64_t id, wi::ecs::Entity entity)
+	{
+		if (id == 0)
+			return false;
+		const auto it = ScriptVariablePosition(variables, id);
+		if (it != variables.end() && it->id == id)
+			return IsObjectField(variables, it, id);
+		Variable variable;
+		variable.id = id;
+		variable.type = VariableType::Object;
+		variable.value = entity;
+		variables.insert(it, std::move(variable));
+		return true;
+	}
+
+	bool ActorScriptComponent::ReadObject(uint64_t id, wi::ecs::Entity& entity) const
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!IsObjectField(variables, it, id))
+			return false;
+		entity = it->value;
+		return true;
+	}
+
+	bool ActorScriptComponent::WriteObject(uint64_t id, wi::ecs::Entity entity)
+	{
+		const auto it = ScriptVariablePosition(variables, id);
+		if (!IsObjectField(variables, it, id))
+			return false;
+		it->value = entity;
+		return true;
+	}
+
 	bool ActorScriptComponent::InitializeStruct(uint64_t id, uint64_t type, std::vector<StructField> fields)
 	{
 		if (id == 0 || type == 0 || !ValidStructFields(fields))
@@ -280,14 +335,23 @@ namespace wi::gameplay
 				if (end - archive.GetPos() < field_header)
 					return false;
 				uint8_t tag;
-				archive >> field.id >> tag >> payload;
+				archive >> field.id >> tag;
 				field.type = static_cast<VariableType>(tag);
+				if (version >= 7 && field.type == VariableType::Object)
+				{
+					wi::ecs::Entity entity = wi::ecs::INVALID_ENTITY;
+					wi::ecs::SerializeEntity(archive, entity, serializer);
+					payload = entity;
+				}
+				else
+					archive >> payload;
 				return true;
 			};
 			const auto read_leaf = [&](auto& field, uint64_t payload, size_t& string_budget) {
 				if ((version < 3 && field.type == VariableType::String) ||
 					(version < 4 && field.type == VariableType::Enum) ||
-					(version < 5 && field.type == VariableType::Struct))
+					(version < 5 && field.type == VariableType::Struct) ||
+					(version < 7 && field.type == VariableType::Object))
 					field.type = static_cast<VariableType>(UINT8_MAX);
 				if (field.type == VariableType::String)
 				{
@@ -376,14 +440,21 @@ namespace wi::gameplay
 				const auto supported = [&](const Variable& field) {
 					return (version >= 3 || field.type != VariableType::String) &&
 						(version >= 4 || field.type != VariableType::Enum) &&
+						(version >= 7 || field.type != VariableType::Object) &&
 						(field.type != VariableType::Struct || (version >= 5 && ValidStructFields(field.fields) &&
 							(version >= 6 || std::none_of(field.fields.begin(), field.fields.end(),
-								[](const StructField& child) { return child.type == VariableType::Struct; }))));
+								[](const StructField& child) { return child.type == VariableType::Struct; })) &&
+							(version >= 7 || !ContainsObjectField(field.fields))));
 				};
 				const auto count = static_cast<uint64_t>(std::count_if(variables.begin(), variables.end(), supported));
 				archive << count;
 				const auto write_leaf = [&](const auto& field) {
-					if (field.type == VariableType::String)
+					if (field.type == VariableType::Object)
+					{
+						wi::ecs::Entity entity = field.value;
+						wi::ecs::SerializeEntity(archive, entity, serializer);
+					}
+					else if (field.type == VariableType::String)
 						archive << field.text;
 					else
 					{

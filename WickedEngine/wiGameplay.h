@@ -117,7 +117,7 @@ namespace wi::gameplay
 		uint64_t start = 0;
 		uint64_t update = 0;
 		uint64_t stop = 0;
-		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct };
+		enum class VariableType : uint8_t { Bool, I32, F32, U32, F64, I64, U64, String, Enum, Struct, Object };
 		static constexpr size_t MaxStringBytes = 4 * 1024 * 1024;
 		static constexpr size_t MaxStructFields = 256;
 		static constexpr size_t MaxStructDepth = 16;
@@ -156,6 +156,11 @@ namespace wi::gameplay
 		bool InitializeEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
 		bool ReadEnum(uint64_t id, uint64_t enum_type, uint64_t& case_id) const;
 		bool WriteEnum(uint64_t id, uint64_t enum_type, uint64_t case_id);
+		// Stores a nullable ECS entity identity. Archive reads/writes remap it
+		// through EntitySerializer; resolution into ObjectHandle remains runtime-scoped.
+		bool InitializeObject(uint64_t id, wi::ecs::Entity entity);
+		bool ReadObject(uint64_t id, wi::ecs::Entity& entity) const;
+		bool WriteObject(uint64_t id, wi::ecs::Entity entity);
 		bool InitializeStruct(uint64_t id, uint64_t struct_type, std::vector<StructField> fields);
 		// The view borrows scene storage until mutation of the component.
 		bool ReadStruct(uint64_t id, uint64_t struct_type, std::span<const StructField>& fields) const;
