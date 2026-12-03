@@ -20,7 +20,7 @@ namespace bitforge::scripting
 		I64Constant, I64Add, I64Subtract, I64Multiply, I64Divide,
 		U64Constant, U64Add, U64Subtract, U64Multiply, U64Divide,
 		Widen, TryConvert, Bitwise, BitNot, Predicate, BoolNot, Remainder, Negate, StringConstant, StringConcat, StringByteLength,
-		EnumConstant, MakeStruct, GetStructField, WithStructField, ObjectConstant, TryNative
+		EnumConstant, MakeStruct, GetStructField, WithStructField, ObjectConstant, TryNative, TryCall
 	};
 
 	struct BytecodeOp

@@ -343,7 +343,7 @@ namespace bitforge::scripting
 		{
 			enum class Kind
 			{
-				Entry, Local, Store, Binary, Branch, Return, Call, Native, TryNative, Convert, TryConvert,
+				Entry, Local, Store, Binary, Branch, Return, Call, TryCall, Native, TryNative, Convert, TryConvert,
 				BitNot, BoolNot, Negate, StringByteLength, MakeStruct, GetStructField, WithStructField,
 				Reroute, ExecReroute
 			} kind;
@@ -812,14 +812,21 @@ namespace bitforge::scripting
 					if (!incoming() || (fn.signature.result != ValueType::Void && !data("value", fn.signature.result)))
 						return false;
 				}
-				else if (op == "call")
+				else if (op == "call" || op == "try_call")
 				{
-					info.kind = Kind::Call;
+					info.kind = op == "try_call" ? Kind::TryCall : Kind::Call;
 					info.callee = ReadGraphCall(node, current.asset);
 					const auto target = functions.find(info.callee);
 					if (target == functions.end() || target->second.graph->kind != GraphKind::Function)
 						return Fail("unresolved function call", id);
-					if (!incoming() || !arguments(target->second.signature, target->second.parameter_defaults) || !next("then"))
+					if (!incoming() || !arguments(target->second.signature, target->second.parameter_defaults))
+						return false;
+					if (op == "try_call")
+					{
+						if (!next("success") || !next("failure"))
+							return false;
+					}
+					else if (!next("then"))
 						return false;
 				}
 				else if (op == "native" || op == "try_native" || op == "property_get" || op == "property_set" ||
@@ -1287,6 +1294,15 @@ namespace bitforge::scripting
 					block.end.first = successor(0);
 					block.end.second = successor(1);
 				}
+				else if (node.kind == Kind::TryCall)
+				{
+					block.end.kind = Terminator::Kind::TryCall;
+					block.end.destination_local = node.local;
+					block.end.callee = node.callee;
+					block.end.arguments = std::move(values);
+					block.end.first = successor(0);
+					block.end.second = successor(1);
+				}
 				else
 				{
 					block.end.kind = Terminator::Kind::Jump;
@@ -1700,6 +1716,14 @@ namespace bitforge::scripting
 					break;
 				case Terminator::Kind::TryNative:
 					output << "try_native " << end.binding.type << '/' << end.binding.member;
+					for (const auto argument : end.arguments)
+						output << " %" << argument;
+					if (end.destination_local != NoSlot)
+						output << " -> local " << end.destination_local;
+					output << " success " << end.first << " failure " << end.second;
+					break;
+				case Terminator::Kind::TryCall:
+					output << "try_call " << end.callee.asset << '/' << end.callee.graph;
 					for (const auto argument : end.arguments)
 						output << " %" << argument;
 					if (end.destination_local != NoSlot)

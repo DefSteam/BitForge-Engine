@@ -213,14 +213,14 @@ namespace bitforge::editor
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, InspectObject, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
-			ToggleFunctions, CloseFunctions, AddParameter, AddCall, RefreshMacroCall, SetMacroPinType };
+			ToggleFunctions, CloseFunctions, AddParameter, AddCall, AddTryCall, RefreshMacroCall, SetMacroPinType };
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list,
 			native_member_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
-		std::array<veyra::WidgetHandle, 6> function_controls;
+		std::array<veyra::WidgetHandle, 7> function_controls;
 		std::array<veyra::WidgetHandle, 2> macro_pin_type_controls;
 		std::vector<FunctionId> call_targets;
 		bool functions_open = false;
@@ -479,8 +479,8 @@ namespace bitforge::editor
 			parameter_spec = ui.create_editable_text(controls,"value:i32").value();
 			call_target_list = ui.create_dropdown(controls,{"Call target"}).value();
 			function_controls = {parameter_spec,row_button("Add parameter",Action::AddParameter),call_target_list,
-				row_button("Add call",Action::AddCall),row_button("Refresh macro",Action::RefreshMacroCall),
-				row_button("Close",Action::CloseFunctions)};
+				row_button("Add call",Action::AddCall),row_button("Try call",Action::AddTryCall),
+				row_button("Refresh macro",Action::RefreshMacroCall),row_button("Close",Action::CloseFunctions)};
 			for (const auto control : function_controls)
 				(void)ui.set_visible(control,false);
 			macro_pin_type_field = ui.create_editable_text(controls,"i32").value();
@@ -1082,11 +1082,12 @@ namespace bitforge::editor
 				labels.emplace_back("No function or macro");
 			(void)ui.set_options(call_target_list,std::move(labels),selected_target);
 			(void)ui.set_enabled(function_controls[3],!call_targets.empty() && GraphSource());
+			(void)ui.set_enabled(function_controls[4],!call_targets.empty() && GraphSource());
 			const auto* current = GraphSource();
 			const bool macro = current && current->kind == GraphKind::Macro;
 			(void)ui.set_text(function_controls[1],macro ? "Add port" : "Add parameter");
 			(void)ui.set_enabled(function_controls[1],current && (macro || current->kind == GraphKind::Function));
-			(void)ui.set_enabled(function_controls[4],false);
+			(void)ui.set_enabled(function_controls[5],false);
 		}
 
 		void ShowFunctions(bool visible)
@@ -1153,7 +1154,7 @@ namespace bitforge::editor
 			Status(macro ? "Macro port added" : "Parameter added");
 		}
 
-		void AddFunctionCall()
+		void AddFunctionCall(bool recoverable = false)
 		{
 			const auto* current = GraphSource();
 			const auto index = ui.selected_index(call_target_list);
@@ -1183,14 +1184,14 @@ namespace bitforge::editor
 				return NodePosition{std::llround(point.x*1024),std::llround(point.y*1024)};
 			};
 			Diagnostic diagnostic;
-			const auto call = document->AddCall(graph,*source,target.graph,at(0),at(224),diagnostic);
+			const auto call = document->AddCall(graph,*source,target.graph,at(0),at(224),diagnostic,recoverable);
 			if (!call)
 			{
 				Status(diagnostic.message);
 				return;
 			}
 			SetSelection({*call,0});
-			Status("Call added");
+			Status(recoverable ? "Try call added" : "Call added");
 		}
 
 		void RefreshSelectedMacroCall()
@@ -1456,7 +1457,7 @@ namespace bitforge::editor
 			(void)ui.set_enabled(default_button, struct_action || default_value.has_value());
 			const auto* source = GraphSource();
 			const auto node = source ? source->nodes.find(hit.node) : std::map<Id, Node>::const_iterator{};
-			(void)ui.set_enabled(function_controls[4], functions_open && source &&
+			(void)ui.set_enabled(function_controls[5], functions_open && source &&
 				node != source->nodes.end() && node->second.operation == "macro");
 			bool show_macro_type = false;
 			if (functions_open && pin && hit.pin && source && node != source->nodes.end() &&
@@ -2176,7 +2177,8 @@ namespace bitforge::editor
 				FunctionId target{asset,graph};
 				if (const auto* source = GraphSource())
 					if (const auto node = source->nodes.find(selected.node);
-						node != source->nodes.end() && node->second.operation == "call")
+						node != source->nodes.end() &&
+						(node->second.operation == "call" || node->second.operation == "try_call"))
 						target = ReadGraphCall(node->second,asset);
 				if (target.asset && target.graph)
 					symbol = GraphSymbol{GraphSymbolKind::Graph,target.asset,target.graph};
@@ -3692,6 +3694,7 @@ namespace bitforge::editor
 			case Action::CloseFunctions: ShowFunctions(false); break;
 			case Action::AddParameter: AddFunctionParameter(); break;
 			case Action::AddCall: AddFunctionCall(); break;
+			case Action::AddTryCall: AddFunctionCall(true); break;
 			case Action::RefreshMacroCall: RefreshSelectedMacroCall(); break;
 			case Action::SetMacroPinType: SetSelectedMacroPinType(); break;
 			case Action::ToggleProfile:
@@ -4033,7 +4036,7 @@ namespace bitforge::editor
 			if (default_batch_open)
 				place_row(default_batch_controls,std::array{0.53f,0.12f,0.10f,0.15f,0.10f});
 			if (functions_open)
-				place_row(function_controls,std::array{0.20f,0.12f,0.36f,0.10f,0.14f,0.08f});
+				place_row(function_controls,std::array{0.20f,0.12f,0.32f,0.08f,0.09f,0.11f,0.08f});
 			if (macro_pin_type_open)
 				place_row(macro_pin_type_controls,std::array{0.78f,0.22f},search_height);
 			if (merge_open)

@@ -1671,6 +1671,70 @@ namespace
 		}
 	}
 
+	void CheckRecoverableFunctionCall(const std::filesystem::path& samples)
+	{
+		auto source = Load(samples / "ControlFlow" / "Recover.bf");
+		const Source* inputs[]{&source};
+		ProgramIR ir;
+		CompileError error;
+		Require(Compile(inputs, {}, ir, error), error.message);
+		std::ostringstream description;
+		WriteIR(description, ir);
+		Require(description.view().find("try_call 3300/3381 %0 -> local 0 success 2 failure 3") != std::string_view::npos,
+			"IR records the recoverable function call and both branches");
+		auto malformed_target = Encode(ir);
+		for (auto& op : malformed_target.at({3300, 3361}).code)
+			if (op.opcode == Opcode::TryCall)
+			{
+				op.callee.graph = 9999;
+				break;
+			}
+		Require(!VerifiedBytecode::Verify(std::move(malformed_target), {}, error),
+			"bytecode verifier rejects an unresolved recoverable call target");
+		auto malformed_branch = Encode(ir);
+		for (auto& op : malformed_branch.at({3300, 3361}).code)
+			if (op.opcode == Opcode::TryCall)
+			{
+				op.z = 9999;
+				break;
+			}
+		Require(!VerifiedBytecode::Verify(std::move(malformed_branch), {}, error),
+			"bytecode verifier rejects an invalid recoverable call branch");
+		auto verified = VerifiedBytecode::Verify(Encode(ir), {}, error);
+		Require(verified.has_value(), error.message);
+		const auto check = [&](Scalar divisor, Scalar expected, Id expected_node, Limits limits = {}) {
+			const std::array arguments{divisor};
+			const auto direct = Execute(*verified, {3300, 3381}, arguments);
+			const auto vm = Execute(*verified, {3300, 3361}, arguments, {}, limits);
+			const auto native = generated::graph_3300_3361({}, static_cast<std::int32_t>(divisor));
+			Require(vm.fault == Fault::None && native.fault == Fault::None && vm.value == expected &&
+				native.value == expected && vm.location == native.location && vm.location.node == expected_node,
+				"VM/native try-call mismatch (input " + std::to_string(divisor) + ", vm fault/value/node " +
+				std::to_string(static_cast<unsigned>(vm.fault)) + "/" + std::to_string(vm.value) + "/" +
+				std::to_string(vm.location.node) + ", direct callee fault/value/node " +
+				std::to_string(static_cast<unsigned>(direct.fault)) + "/" + std::to_string(direct.value) + "/" +
+				std::to_string(direct.location.node) + ", native fault/value/node " +
+				std::to_string(static_cast<unsigned>(native.fault)) + "/" + std::to_string(native.value) + "/" +
+				std::to_string(native.location.node) + ")");
+		};
+		check(2, 5, 3373);
+		check(0, -17, 3376);
+		const std::array arguments{Scalar{2}};
+		const auto limited = Execute(*verified, {3300, 3361}, arguments, {}, {.frames = 1});
+		Require(limited.fault == Fault::None && limited.value == -17 && limited.location.node == 3376,
+			"try_call routes a frame-limit failure to its fallback branch");
+
+		BytecodeExecution resumed(std::make_shared<const VerifiedBytecode>(std::move(*verified)),
+			{3300, 3361}, std::array<Scalar, 1>{0});
+		const auto caught = resumed.Resume({}, SIZE_MAX);
+		Require(caught.state == BytecodeRunState::SliceEnded && resumed.FrameCount() == 1,
+			"resumable VM yields after unwinding a caught callee fault");
+		const auto recovered = resumed.Resume({}, SIZE_MAX);
+		Require(recovered.state == BytecodeRunState::Complete && recovered.result.fault == Fault::None &&
+			recovered.result.value == -17 && recovered.result.location.node == 3376,
+			"resuming continues at the caller failure branch after a caught fault");
+	}
+
 	void CheckWidening(const std::filesystem::path& samples)
 	{
 		auto source = Load(samples / "WideInteger" / "Widen.bf");
@@ -2408,6 +2472,7 @@ int main(int argc, char** argv)
 		CheckWidening(samples);
 		CheckRecoverableConversion(samples);
 		CheckRecoverableNativeCall(samples);
+		CheckRecoverableFunctionCall(samples);
 		CheckIntegerBits(samples);
 		CheckRemainderAndNegation(samples);
 		CheckStrings(samples);

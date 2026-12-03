@@ -485,7 +485,7 @@ namespace bitforge::scripting
 	}
 
 	std::optional<Id> GraphDocument::AddCall(Id graph, const Source& asset, Id function,
-		NodePosition location, NodePosition result_position, Diagnostic& diagnostic)
+		NodePosition location, NodePosition result_position, Diagnostic& diagnostic, bool recoverable)
 	{
 		auto revision = Current();
 		const auto parent = revision.logic.graphs.find(graph);
@@ -502,6 +502,11 @@ namespace bitforge::scripting
 		const bool macro = target != target_asset.graphs.end() && target->second.kind == GraphKind::Macro;
 		if (macro)
 		{
+			if (recoverable)
+			{
+				Fail(diagnostic, "recoverable calls require a function graph target");
+				return std::nullopt;
+			}
 			std::map<Id, Pin> ports;
 			if (!DescribeMacro(target_asset, function, ports, error))
 			{
@@ -536,6 +541,11 @@ namespace bitforge::scripting
 				});
 		if (generic_function)
 		{
+			if (recoverable)
+			{
+				Fail(diagnostic, "recoverable calls do not support generic function targets");
+				return std::nullopt;
+			}
 			Source template_asset = target_asset;
 			auto& template_graph = template_asset.graphs.at(function);
 			template_graph.kind = GraphKind::Macro;
@@ -658,11 +668,17 @@ namespace bitforge::scripting
 			return std::nullopt;
 		}
 		const Id call_id = NewId();
-		Node call{"call", {}, {{"graph", std::to_string(function)}}};
+		Node call{recoverable ? "try_call" : "call", {}, {{"graph", std::to_string(function)}}};
 		if (!local)
 			call.metadata.emplace("asset", std::to_string(asset.id));
 		call.pins.emplace(NewId(), Pin{PinKind::ExecIn, "in", {}, {}, {}});
-		call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "then", {}, {}, {}});
+		if (recoverable)
+		{
+			call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "success", {}, {}, {}});
+			call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "failure", {}, {}, {}});
+		}
+		else
+			call.pins.emplace(NewId(), Pin{PinKind::ExecOut, "then", {}, {}, {}});
 		for (std::size_t index = 0; index < signature.parameters.size(); ++index)
 			call.pins.emplace(NewId(), Pin{PinKind::DataIn, "arg" + std::to_string(index),
 				TypeName(signature.parameters[index]), {}, {}});

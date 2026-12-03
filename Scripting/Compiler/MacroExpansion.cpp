@@ -454,11 +454,14 @@ namespace bitforge::scripting
 				for (auto& [graph_id, graph] : source.graphs)
 					for (auto& [node_id, call] : graph.nodes)
 					{
-						if (call.operation != "call")
+						if (call.operation != "call" && call.operation != "try_call")
 							continue;
 						const auto target = ReadGraphCall(call, source.id);
 						if (!generic_functions.contains(target))
 							continue;
+						if (call.operation == "try_call")
+							return Fail(error, {source.id, graph_id}, node_id, 0,
+								"recoverable calls do not support generic function targets");
 						const auto target_source = source_indices.find(target.asset);
 						if (target_source == source_indices.end())
 							return Fail(error, {source.id, graph_id}, node_id, 0, "generic function asset is unavailable");
@@ -805,7 +808,7 @@ namespace bitforge::scripting
 				{
 					const auto& original = body->nodes.at(old_id);
 					Node cloned{original.operation, {}, original.metadata};
-					if (cloned.operation == "call" && !cloned.metadata.contains("asset"))
+					if ((cloned.operation == "call" || cloned.operation == "try_call") && !cloned.metadata.contains("asset"))
 						cloned.metadata["asset"] = std::to_string(target.asset);
 					if (target.asset != caller.asset && (cloned.operation == "member_get" || cloned.operation == "member_set"))
 						return Fail(error, caller, origin, 0, "macro cannot access instance members from another asset");

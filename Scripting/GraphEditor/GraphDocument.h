@@ -51,7 +51,7 @@ namespace bitforge::scripting
 		std::optional<GraphPinAddress> AddMacroPort(Id graph, Id boundary, std::string name, std::string type,
 			std::string default_value, Diagnostic& diagnostic);
 		std::optional<Id> AddCall(Id graph, const Source& asset, Id function,
-			NodePosition position, NodePosition result_position, Diagnostic& diagnostic);
+			NodePosition position, NodePosition result_position, Diagnostic& diagnostic, bool recoverable = false);
 		bool RefreshMacroCall(Id graph, Id node, const Source& asset, Diagnostic& diagnostic);
 		bool SetMacroCallPinType(Id graph, Id node, Id pin, std::string type,
 			const Source& asset, Diagnostic& diagnostic);

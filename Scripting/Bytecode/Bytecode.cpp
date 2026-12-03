@@ -273,6 +273,12 @@ namespace bitforge::scripting
 					return target != bindings.end() && call(target->second) &&
 						starts.contains(op.y) && starts.contains(op.z);
 				}
+				case Opcode::TryCall:
+				{
+					const auto target = program.find(op.callee);
+					return target != program.end() && call(target->second.signature) &&
+						starts.contains(op.y) && starts.contains(op.z);
+				}
 				case Opcode::Return:
 					return fn.signature.result == ValueType::Void ? op.x == NoSlot : read(op.x, fn.signature.result);
 				default: return false;
@@ -520,6 +526,14 @@ namespace bitforge::scripting
 					op.binding = block.end.binding;
 					op.arguments = block.end.arguments;
 					break;
+				case Terminator::Kind::TryCall:
+					op.opcode = Opcode::TryCall;
+					op.x = block.end.destination_local;
+					op.y = body.blocks[block.end.first];
+					op.z = body.blocks[block.end.second];
+					op.callee = block.end.callee;
+					op.arguments = block.end.arguments;
+					break;
 				case Terminator::Kind::Return:
 					op.opcode = Opcode::Return;
 					op.x = block.end.value;
@@ -597,6 +611,8 @@ namespace bitforge::scripting
 				Slot ip;
 				Slot result_local;
 				SourceLocation called_from;
+				Slot catch_success = NoSlot;
+				Slot catch_failure = NoSlot;
 			};
 
 			Fault Push(const BytecodeFunction& fn, std::span<const Scalar> args, Slot destination, SourceLocation caller)
@@ -672,7 +688,29 @@ namespace bitforge::scripting
 			const ObjectAccess object_access = host.objects.validate ? host.objects : objects;
 			const StrongObjectAccess strong_access = host.strong_objects.validate ? host.strong_objects : strong_objects;
 			std::size_t count = 0;
-			const auto finish = [&](RunResult result) { return Finish(result, count, fault_callers); };
+			const auto finish = [&](RunResult result) {
+				if (result.fault != Fault::None)
+				{
+					for (std::size_t index = stack.size(); index > 1; --index)
+					{
+						const auto caller_index = index - 2;
+						if (stack[caller_index].catch_failure == NoSlot)
+							continue;
+						while (stack.size() > caller_index + 1)
+						{
+							live_slots -= stack.back().registers.size() + stack.back().locals.size();
+							stack.pop_back();
+							if (frames.returned)
+								frames.returned(frames.context);
+						}
+						stack.back().ip = stack.back().catch_failure;
+						stack.back().catch_success = NoSlot;
+						stack.back().catch_failure = NoSlot;
+						return BytecodeRun{BytecodeRunState::SliceEnded, {}, count};
+					}
+				}
+				return Finish(result, count, fault_callers);
+			};
 			while (true)
 			{
 				auto& frame = stack.back();
@@ -829,6 +867,50 @@ namespace bitforge::scripting
 					frame.ip = valid ? op.y : op.z;
 					break;
 				}
+				case Opcode::TryCall:
+				{
+					bool valid = true;
+					for (const auto slot : op.arguments)
+						valid = valid && ValidArgument(*frame.fn, frame.fn->registers[slot], r[slot], strings, structs,
+							object_access, strong_access);
+					if (!valid)
+					{
+						frame.ip = op.z;
+						break;
+					}
+					marshal();
+					if (dispatch.call)
+					{
+						const auto result = dispatch.call(dispatch.context, op.callee, call_arguments.data(),
+							call_arguments.size(), location);
+						valid = result.fault == Fault::None;
+						if (valid && op.x != NoSlot)
+						{
+							const auto type = frame.fn->locals[op.x].type;
+							valid = ValidArgument(*frame.fn, type, result.value, strings, structs,
+								object_access, strong_access);
+							if (valid)
+								frame.locals[op.x] = result.value;
+						}
+						frame.ip = valid ? op.y : op.z;
+					}
+					else
+					{
+						frame.catch_success = op.y;
+						frame.catch_failure = op.z;
+						frame.ip = op.y;
+						const auto& callee = functions->at(op.callee);
+						if (const auto fault = Push(callee, call_arguments, op.x, location); fault != Fault::None)
+						{
+							frame.ip = op.z;
+							frame.catch_success = NoSlot;
+							frame.catch_failure = NoSlot;
+						}
+						else if (frames.pushed)
+							frames.pushed(frames.context, op.callee);
+					}
+					break;
+				}
 				case Opcode::Call:
 					for (std::size_t i = 0; i < op.arguments.size(); ++i)
 					{
@@ -896,6 +978,8 @@ namespace bitforge::scripting
 						frames.returned(frames.context);
 					if (stack.empty())
 						return finish({Fault::None, value, location});
+					stack.back().catch_success = NoSlot;
+					stack.back().catch_failure = NoSlot;
 					if (destination != NoSlot)
 						stack.back().locals[destination] = value;
 					break;
@@ -956,7 +1040,12 @@ namespace bitforge::scripting
 		{
 			Machine machine(&program, entry, arguments, limits, host.strings, host.structs, host.objects,
 				host.strong_objects);
-			return machine.Run(host, SIZE_MAX, dispatch, {}).result;
+			while (true)
+			{
+				const auto run = machine.Run(host, SIZE_MAX, dispatch, {});
+				if (run.state != BytecodeRunState::SliceEnded)
+					return run.result;
+			}
 		}
 		catch (...)
 		{

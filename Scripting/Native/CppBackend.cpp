@@ -656,6 +656,55 @@ namespace bitforge::scripting
 					output << "    goto b" << end.first << "; }\n";
 					break;
 				}
+				case Terminator::Kind::TryCall:
+				{
+					output << "  { const std::array<Scalar," << end.arguments.size() << "> args{";
+					for (Slot argument : end.arguments)
+					{
+						WritePacked(output, fn.registers[argument], "r" + std::to_string(argument));
+						output << ',';
+					}
+					output << "}; auto result = ";
+					if (patch)
+					{
+						output << "host.script(host.context,{" << end.callee.asset << "ULL," << end.callee.graph
+							<< "ULL},args.data(),args.size(),";
+						At(output, end.source);
+						output << ")";
+					}
+					else
+					{
+						output << Symbol(end.callee) << "(host";
+						for (Slot argument : end.arguments)
+							output << ",r" << argument;
+						output << ",depth+1,live_slots+" << (fn.registers.size() + fn.locals.size()) << ')';
+					}
+					output << "; if (result.fault != Fault::None) goto b" << end.second << ";\n";
+					if (end.destination_local != NoSlot)
+					{
+						const auto type = fn.locals[end.destination_local].type;
+						if (IsEnumType(type))
+							output << "    if (!IsCase_" << EnumTypeId(type) << "(DecodeU64(result.value))) goto b" << end.second << ";\n";
+						else if (IsStructType(type))
+						{
+							output << "    if (!IsStruct(host.structs,host.strings,host.objects,host.strong_objects,";
+							WriteType(output, type);
+							output << ",result.value)) goto b" << end.second << ";\n";
+						}
+						else if (IsObjectType(type))
+						{
+							output << "    if (!ValidValue(";
+							WriteType(output, type);
+							output << ",result.value,host.strings,host.objects,host.strong_objects)) goto b"
+								<< end.second << ";\n";
+						}
+						output << "    l" << end.destination_local << " = ";
+						WriteFromScalar(output, type, "result.value");
+						output << ";\n";
+					}
+					output << "    goto b" << end.first << "; }\n";
+					break;
+				}
 				case Terminator::Kind::Return:
 					if (end.value != NoSlot && IsObjectType(fn.registers[end.value]))
 					{

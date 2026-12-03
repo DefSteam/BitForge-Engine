@@ -49,6 +49,8 @@ The CLI test runner reads each argument type from the selected function signatur
 
 `Actor/Boost.bf` graph 580 demonstrates `try_native` with the registered `BoostSpeed` binding. The DebugSession compiler/VM test supplies successful and rejected native callbacks and checks that bytecode and generated C++ take the same execution branch.
 
+`ControlFlow/Recover.bf` includes graph 3361, which calls graph 3381 with `try_call`. Division by zero selects the fallback pin; successful division stores the result before selecting the success pin. `BitForgeScriptCompilerVMTest` compares VM and generated C++ results and separately checks VM recovery from the frame limit.
+
 `ControlFlow/Predicates.bf` demonstrates Boolean logic and numeric comparisons. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 3700 3921 true true 2` to evaluate a Boolean AND and a numeric comparison. The CLI accepts `true`, `false`, `1`, and `0` for Boolean arguments and expected results, and prints Boolean results as `1` or `0`. The same graph with arguments `false 0` reports a division fault from the right input.
 
 `ControlFlow/Strings.bf` forwards a quoted UTF-8 default through a function call and a local. Run `bitforge test Samples/BitForgeScripting/NativeDemo.bfproj 4400 4401 'Café' 'Café'` for a string argument and return. The native demo checks the same string storage path using a default containing quotes and a backslash.

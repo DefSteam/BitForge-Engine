@@ -67,13 +67,14 @@ namespace bitforge::scripting
 
 	struct Terminator
 	{
-		enum class Kind { Jump, Branch, Return, TryConvert, TryNative } kind;
+		enum class Kind { Jump, Branch, Return, TryConvert, TryNative, TryCall } kind;
 		SourceLocation source;
 		Slot value = NoSlot;
 		Slot first = NoSlot;
 		Slot second = NoSlot;
 		Slot destination_local = NoSlot;
 		BindingId binding;
+		FunctionId callee;
 		std::vector<Slot> arguments;
 		bool operator==(const Terminator&) const = default;
 	};
