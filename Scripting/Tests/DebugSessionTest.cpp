@@ -2327,8 +2327,17 @@ namespace
 			pause_objects->CollectManagedActors() == 1 &&
 			pause_objects->Resolve(pause_handle) == wi::ecs::INVALID_ENTITY,
 			"completed paused update releases its strong roots");
+		auto teardown_target = pause_objects->CreateManagedActor(ACTOR_COMPONENT_TYPE, "Paused teardown target");
+		const auto teardown_handle = teardown_target.Handle();
+		const auto teardown_entity = pause_objects->Resolve(teardown_handle);
+		Require(teardown_target.IsValid() && teardown_entity != wi::ecs::INVALID_ENTITY &&
+			pause_attachment.WriteObject(391, teardown_entity) &&
+			session.UpdateWorld(pause_world, 1.0f / 60) && session.Paused(),
+			"pause again with a strong managed actor root before direct world stop");
+		teardown_target.Reset();
 		pause_world.Stop();
-		Require(pause_world.Objects() == nullptr, "play-world runtime expires after stop");
+		Require(!session.Paused() && pause_world.Objects() == nullptr,
+			"world stop discards a suspended strong root before ObjectRuntime destruction");
 
 		wi::scene::Scene authored_scene;
 		wi::scene::Scene loaded_scene;
