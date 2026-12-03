@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -242,10 +242,10 @@ elif args.mode == "string-field":
     fixture = samples / "Actor" / "StringFields.bf"
 elif args.mode == "parameter-default":
     fixture = samples / "ControlFlow" / "Defaults.bf"
-elif args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
+elif args.mode in ("function-authoring", "try-call-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
     fixture = samples / "Source" / "Answer.bf"
     shutil.copy2(fixture.with_suffix(".bflayout"), layout)
-    if args.mode == "function-authoring":
+    if args.mode in ("function-authoring", "try-call-authoring"):
         shutil.copy2(samples / "ControlFlow" / "Defaults.bf", work / "Defaults.bf")
     entry = work / "Authoring.bfproj"
     entry.write_text('bitforge-project 1\nname "Function authoring smoke"\nsource-root "."\n')
@@ -344,8 +344,8 @@ if args.mode == "struct-reload":
     actor = re.sub(r'  node (5422|5427) "[^"]+"\n.*?  endnode\n', '', actor, flags=re.S)
     actor = re.sub(r'  edge (5426|5429) \d+\n', '', actor)
     graph.write_text(actor.replace("edge 5420 5428", "edge 5420 5432"))
-if args.mode in ("function-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
-    result_type = {"function-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
+if args.mode in ("function-authoring", "try-call-authoring", "widening", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "enum-values"):
+    result_type = {"function-authoring": "u32", "try-call-authoring": "u32", "widening": "i64", "bit-shift": "u64", "boolean": "bool",
                    "remainder": "i32", "negate": "i32", "string": "bool", "string-ops": "i32", "enum-values": "bool"}[args.mode]
     initial = "false" if result_type == "bool" else "42"
     graph.write_text(graph.read_text().replace('"i32" "42"', f'"{result_type}" "{initial}"'))
@@ -376,7 +376,7 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
+if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -718,7 +718,8 @@ with log.open("w") as output:
             edited = graph.read_text()
             assert 'pin 106 data-in "value" "i32" "7"' in edited
             assert 'pin 206 data-in "value" "i32" "9"' in edited
-        elif args.mode=="function-authoring":
+        elif args.mode in ("function-authoring", "try-call-authoring"):
+            recoverable = args.mode == "try-call-authoring"
             click(1130,225)
             see("Add a parameter with")
             click(136,69)
@@ -729,27 +730,36 @@ with log.open("w") as output:
             click(610,69)
             keyboard("Down")
             keyboard("Return")
-            click(860,69)
-            see("Call added")
+            click(970 if recoverable else 860,69)
+            see("Try call added" if recoverable else "Call added")
             click(1218,69)
             capture("authored-call.png")
-            for number, (start, finish) in enumerate((
-                ((245,152),(269,152)), ((245,152),(508,150)), ((714,150),(269,152)),
-                ((245,172),(508,170)), ((938,150),(269,172)),
-            ), 1):
-                drag(start,finish)
-                wait_for(lambda: text().count("Wire updated") >= number)
-            click(510,26)
-            see("Graph saved")
-            saved = graph.read_text()
-            assert 'data-out "seed" "u32" ""\n      meta "default" "22"' in saved
-            assert 'meta "asset" "1300"\n    meta "graph" "1301"' in saved
-            assert 'data-in "arg2" "u32" ""' in saved
-            click(585,26)
-            see("Native patch active")
-            cli = args.editor.parent.parent / "Scripting" / "bitforge"
-            subprocess.run([str(cli),"test",str(entry),"100","101","34","22"],check=True)
-            capture("wired-call.png")
+            if recoverable:
+                click(510,26)
+                see("Graph saved")
+                saved = graph.read_text()
+                assert '"try_call"' in saved
+                assert 'exec-out "success"' in saved and 'exec-out "failure"' in saved
+                assert 'meta "asset" "1300"\n    meta "graph" "1301"' in saved
+                capture("authored-try-call.png")
+            else:
+                for number, (start, finish) in enumerate((
+                    ((245,152),(269,152)), ((245,152),(508,150)), ((714,150),(269,152)),
+                    ((245,172),(508,170)), ((938,150),(269,172)),
+                ), 1):
+                    drag(start,finish)
+                    wait_for(lambda: text().count("Wire updated") >= number)
+                click(510,26)
+                see("Graph saved")
+                saved = graph.read_text()
+                assert 'data-out "seed" "u32" ""\n      meta "default" "22"' in saved
+                assert 'meta "asset" "1300"\n    meta "graph" "1301"' in saved
+                assert 'data-in "arg2" "u32" ""' in saved
+                click(585,26)
+                see("Native patch active")
+                cli = args.editor.parent.parent / "Scripting" / "bitforge"
+                subprocess.run([str(cli),"test",str(entry),"100","101","34","22"],check=True)
+                capture("wired-call.png")
         elif args.mode == "widening":
             click(1130,225)
             see("Add a parameter with")
