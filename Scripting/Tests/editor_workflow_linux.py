@@ -1437,6 +1437,41 @@ with log.open("w") as output:
             click(280,225) # Select the distinct project content roots view.
             time.sleep(.25)
             capture("project-content.png")
+            click(510,200) # Select the configured source root.
+            time.sleep(.2)
+            click(510,200) # Open the selected source root.
+            time.sleep(.25)
+            capture("source-root-files.png")
+            click(700,108)
+            keyboard("a", control=True)
+            type_text("Graph.bf")
+            keyboard("Return")
+            time.sleep(.25)
+            capture("source-root-graph.png")
+            click(510,200) # Open a graph found under the source root.
+            time.sleep(.5)
+            capture("graph-from-source-root.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "source-root-graph.png"),
+                 str(work / "graph-from-source-root.png"), "null:"],
+                text=True, capture_output=True)
+            changed_pixels = float(comparison.stderr.strip().split()[0])
+            assert changed_pixels > 1000, "opening a source-root graph did not switch away from the Content Browser"
+            click(785,26)
+            time.sleep(.5)
+            click(990,18)
+            time.sleep(.5)
+            click(280,225) # Return to the project's configured roots.
+            time.sleep(.25)
+            click(700,108)
+            keyboard("a", control=True)
+            keyboard("BackSpace")
+            keyboard("Return")
+            time.sleep(.2)
+            click(300,665) # Show all roots from the selected source root.
+            time.sleep(.25)
+            click(765,200) # Select ProjectContent for content asset operations.
+            time.sleep(.5)
             click(450,674) # Enter a new project folder name.
             type_text("CreatedDuringSmoke")
             capture("project-content-folder-name.png")

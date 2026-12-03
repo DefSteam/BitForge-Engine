@@ -4216,30 +4216,30 @@ namespace bitforge::editor
 			if (std::filesystem::exists(destination_file, error) || error || destination_file == source_file)
 				return false;
 
-			std::vector<std::filesystem::path> content_roots;
-			for (const auto& relative_root : state->project_assets.Configuration().content_roots)
+			const auto content_asset = std::ranges::find_if(state->project_assets.ContentAssets(),
+				[&](const auto& entry) { return entry.second.file == source_file; });
+			if (content_asset != state->project_assets.ContentAssets().end())
 			{
-				const auto root = std::filesystem::canonical(state->project_file.parent_path() / relative_root, error);
-				if (error || !std::filesystem::is_directory(root, error) || error)
+				bool allowed = false;
+				for (const auto& relative_root : state->project_assets.Configuration().content_roots)
+				{
+					const auto root = std::filesystem::canonical(state->project_file.parent_path() / relative_root, error);
+					if (!error && std::filesystem::is_directory(root, error) && !error &&
+						IsWithin(source_file, root) && IsWithin(destination_file, root))
+					{
+						allowed = true;
+						break;
+					}
+					error.clear();
+				}
+				if (!allowed || destination_file.extension() != source_file.extension())
 					return false;
-				content_roots.push_back(root);
-			}
-			const auto content_root = std::ranges::find_if(content_roots,
-				[&](const auto& root) { return IsWithin(source_file, root) && IsWithin(destination_file, root); });
-			if (content_root == content_roots.end())
-				return false;
-			if (destination_file.extension() != source_file.extension())
-				return false;
-
-			for (const auto& [id, asset] : state->project_assets.ContentAssets())
-			{
-				if (asset.file != source_file)
-					continue;
 				Diagnostic diagnostic;
 				std::filesystem::path problem_file;
 				const auto relative_destination = std::filesystem::relative(destination_file,
 					state->project_file.parent_path(), error);
-				if (error || !MoveProjectAsset(state->project_file, id, relative_destination, problem_file, diagnostic))
+				if (error || !MoveProjectAsset(state->project_file, content_asset->first,
+					relative_destination, problem_file, diagnostic))
 				{
 					state->Status(diagnostic.message.empty() ? "Could not rename project asset." : diagnostic.message);
 					return false;
@@ -4256,6 +4256,20 @@ namespace bitforge::editor
 				[&](const auto& entry) { return entry.second.file == source_file; });
 			if (graph == state->project_assets.Assets().end() || source_file.extension() != ".bf" ||
 				destination_file.extension() != source_file.extension())
+				return false;
+			bool allowed = false;
+			for (const auto& relative_root : state->project_assets.Configuration().source_roots)
+			{
+				const auto root = std::filesystem::canonical(state->project_file.parent_path() / relative_root, error);
+				if (!error && std::filesystem::is_directory(root, error) && !error &&
+					IsWithin(source_file, root) && IsWithin(destination_file, root))
+				{
+					allowed = true;
+					break;
+				}
+				error.clear();
+			}
+			if (!allowed)
 				return false;
 			std::filesystem::rename(source_file, destination_file, error);
 			if (error)
@@ -4404,6 +4418,67 @@ namespace bitforge::editor
 			return {};
 		return (state->project_file.parent_path() /
 			state->project_assets.Configuration().content_roots[index]).lexically_normal();
+	}
+
+	std::size_t GraphWorkspace::ProjectBrowserRootCount() const noexcept
+	{
+		return state ? state->project_assets.Configuration().source_roots.size() +
+			state->project_assets.Configuration().content_roots.size() : 0;
+	}
+
+	std::filesystem::path GraphWorkspace::ProjectBrowserRootPath(std::size_t index) const
+	{
+		if (!state)
+			return {};
+		const auto& configuration = state->project_assets.Configuration();
+		if (index < configuration.source_roots.size())
+			return (state->project_file.parent_path() / configuration.source_roots[index]).lexically_normal();
+		index -= configuration.source_roots.size();
+		if (index >= configuration.content_roots.size())
+			return {};
+		return (state->project_file.parent_path() / configuration.content_roots[index]).lexically_normal();
+	}
+
+	std::size_t GraphWorkspace::ProjectBrowserRootForPath(const std::filesystem::path& path) const noexcept
+	{
+		try
+		{
+			if (!state)
+				return SIZE_MAX;
+			std::error_code error;
+			const auto candidate = std::filesystem::canonical(path, error);
+			if (error)
+				return SIZE_MAX;
+			std::size_t best = SIZE_MAX;
+			std::size_t best_depth = 0;
+			for (std::size_t index = 0; index < ProjectBrowserRootCount(); ++index)
+			{
+				const auto root = std::filesystem::canonical(ProjectBrowserRootPath(index), error);
+				if (error || !IsWithin(candidate, root))
+				{
+					error.clear();
+					continue;
+				}
+				const auto depth = static_cast<std::size_t>(std::distance(root.begin(), root.end()));
+				if (best == SIZE_MAX || depth > best_depth ||
+					(depth == best_depth && ProjectBrowserRootIsContent(index)))
+				{
+					best = index;
+					best_depth = depth;
+				}
+			}
+			return best;
+		}
+		catch (...)
+		{
+			return SIZE_MAX;
+		}
+	}
+
+	bool GraphWorkspace::ProjectBrowserRootIsContent(std::size_t index) const noexcept
+	{
+		return state && index >= state->project_assets.Configuration().source_roots.size() &&
+			index < ProjectBrowserRootCount();
 	}
 
 	void GraphWorkspace::Release() noexcept { state.reset(); }

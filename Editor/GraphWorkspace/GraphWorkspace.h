@@ -40,6 +40,10 @@ namespace bitforge::editor
 		bool DeleteProjectContentAsset(const std::filesystem::path& source) noexcept;
 		std::size_t ProjectContentRootCount() const noexcept;
 		std::filesystem::path ProjectContentRootPath(std::size_t index) const;
+		std::size_t ProjectBrowserRootCount() const noexcept;
+		std::filesystem::path ProjectBrowserRootPath(std::size_t index) const;
+		std::size_t ProjectBrowserRootForPath(const std::filesystem::path& path) const noexcept;
+		bool ProjectBrowserRootIsContent(std::size_t index) const noexcept;
 		void Release() noexcept;
 		struct Placement
 		{

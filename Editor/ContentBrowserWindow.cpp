@@ -374,11 +374,11 @@ void ContentBrowserWindow::RefreshContent()
 			current_selection = SELECTION_GRAPHS;
 		}
 	}
-	if (editor->graphWorkspace.ProjectContentRootCount() != 0)
+	if (editor->graphWorkspace.ProjectBrowserRootCount() != 0)
 	{
 		wi::gui::Button& button = folderButtons[SELECTION_PROJECT_CONTENT];
 		button.Create("Project Content");
-		button.SetTooltip("Supported files under the open project's content roots");
+		button.SetTooltip("Supported files under the open project's source and content roots");
 		button.SetLocalizationEnabled(false);
 		button.SetSize(XMFLOAT2(wid, hei));
 		button.OnClick([this](wi::gui::EventArgs args) {
@@ -492,7 +492,7 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 					"H", "CPP", "TXT", "MP4", "WEBM", "OGV", "WAV", "OGG", "MP3",
 					"FLAC", "PNG", "JPG", "JPEG", "BMP", "TGA", "DDS", "HDR", "EXR"
 				};
-				const auto root_count = editor->graphWorkspace.ProjectContentRootCount();
+				const auto root_count = editor->graphWorkspace.ProjectBrowserRootCount();
 				if (project_content_root != SIZE_MAX && project_content_root >= root_count)
 				{
 					project_content_root = SIZE_MAX;
@@ -504,12 +504,12 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 				{
 					for (std::size_t root_index = 0; root_index < root_count; ++root_index)
 					{
-						AddFolder(editor->graphWorkspace.ProjectContentRootPath(root_index));
+						AddFolder(editor->graphWorkspace.ProjectBrowserRootPath(root_index));
 					}
 				}
 				else
 				{
-					const auto root = editor->graphWorkspace.ProjectContentRootPath(project_content_root);
+					const auto root = editor->graphWorkspace.ProjectBrowserRootPath(project_content_root);
 					const auto current = (root / project_content_folder).lexically_normal();
 					std::error_code error;
 					std::filesystem::directory_iterator it(current, error);
@@ -526,6 +526,13 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						}
 						if (error || !it->is_regular_file(error) || error)
 							continue;
+						const auto canonical_root = std::filesystem::canonical(root, error);
+						const auto canonical_entry = std::filesystem::canonical(it->path(), error);
+						if (error || !IsPathWithin(canonical_entry, canonical_root))
+						{
+							error.clear();
+							continue;
+						}
 						const auto extension = wi::helper::toUpper(it->path().extension().string().substr(1));
 						if (!supported_extensions.contains(extension))
 							continue;
@@ -533,7 +540,7 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 							(extension == "WISCENE" || extension == "OBJ" || extension == "GLTF" ||
 							 extension == "GLB" || extension == "VRM" || extension == "FBX" || extension == "PLY") ? ICON_OBJECT :
 							extension == "VRMA" ? ICON_ANIMATION : ICON_OBJECT;
-						AddItem(it->path().string(), icon);
+						AddItem(canonical_entry.string(), icon);
 					}
 					openFolderButton.Create(project_content_folder.empty() && root_count > 1 ?
 						ICON_OPEN " All roots" : project_content_folder.empty() ?
@@ -564,53 +571,57 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						SetSelection(SELECTION_PROJECT_CONTENT);
 					});
 					AddWidget(&openFolderButton, wi::gui::Window::AttachmentOptions::NONE);
-					createFolderField.Create("");
-					createFolderField.SetTooltip("New folder name. Use one path component.");
-					createFolderField.SetLocalizationEnabled(false);
-					createFolderField.SetCancelInputEnabled(false);
-					AddWidget(&createFolderField, wi::gui::Window::AttachmentOptions::NONE);
-					createFolderButton.Create("Create folder");
-					createFolderButton.SetTooltip("Create a folder inside the current project content folder");
-					createFolderButton.SetLocalizationEnabled(false);
-					createFolderButton.OnClick([this, current](wi::gui::EventArgs args) {
-						const auto name = createFolderField.GetValue();
-						const auto relative_name = PathFromUtf8(name);
-						if (name.empty() || name.find_first_of("/\\:") != std::string::npos ||
-							relative_name.has_root_path() || relative_name.has_parent_path() ||
-							relative_name == "." || relative_name == "..")
-						{
-							wi::backlog::post("BitForge Content Browser: enter a single folder name", wi::backlog::LogLevel::Error);
-							return;
-						}
-						wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
-							[this, current, relative_name](uint64_t userdata) {
-								if (project_content_root >= editor->graphWorkspace.ProjectContentRootCount())
-									return;
-								std::error_code error;
-								const auto root = std::filesystem::canonical(
-									editor->graphWorkspace.ProjectContentRootPath(project_content_root), error);
-								if (error)
-									return;
-								const auto active = std::filesystem::canonical(root / project_content_folder, error);
-								if (error)
-									return;
-								const auto selected = std::filesystem::canonical(current, error);
-								if (error || active != selected || !IsPathWithin(active, root))
-								{
-									wi::backlog::post("BitForge Content Browser: active project folder changed", wi::backlog::LogLevel::Error);
-									return;
-								}
-								if (!std::filesystem::create_directory(active / relative_name, error) || error)
-								{
-									wi::backlog::post("BitForge Content Browser: could not create folder" +
-										(error ? ": " + error.message() : ": folder already exists"), wi::backlog::LogLevel::Error);
-									return;
-								}
-								createFolderField.SetValue("");
-								SetSelection(SELECTION_PROJECT_CONTENT);
-							});
-					});
-					AddWidget(&createFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+					const bool writable_content_root = editor->graphWorkspace.ProjectBrowserRootIsContent(project_content_root);
+					if (writable_content_root)
+					{
+						createFolderField.Create("");
+						createFolderField.SetTooltip("New folder name. Use one path component.");
+						createFolderField.SetLocalizationEnabled(false);
+						createFolderField.SetCancelInputEnabled(false);
+						AddWidget(&createFolderField, wi::gui::Window::AttachmentOptions::NONE);
+						createFolderButton.Create("Create folder");
+						createFolderButton.SetTooltip("Create a folder inside the current project content folder");
+						createFolderButton.SetLocalizationEnabled(false);
+						createFolderButton.OnClick([this, current](wi::gui::EventArgs args) {
+							const auto name = createFolderField.GetValue();
+							const auto relative_name = PathFromUtf8(name);
+							if (name.empty() || name.find_first_of("/\\:") != std::string::npos ||
+								relative_name.has_root_path() || relative_name.has_parent_path() ||
+								relative_name == "." || relative_name == "..")
+							{
+								wi::backlog::post("BitForge Content Browser: enter a single folder name", wi::backlog::LogLevel::Error);
+								return;
+							}
+							wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+								[this, current, relative_name](uint64_t userdata) {
+									if (!editor->graphWorkspace.ProjectBrowserRootIsContent(project_content_root))
+										return;
+									std::error_code error;
+									const auto root = std::filesystem::canonical(
+										editor->graphWorkspace.ProjectBrowserRootPath(project_content_root), error);
+									if (error)
+										return;
+									const auto active = std::filesystem::canonical(root / project_content_folder, error);
+									if (error)
+										return;
+									const auto selected = std::filesystem::canonical(current, error);
+									if (error || active != selected || !IsPathWithin(active, root))
+									{
+										wi::backlog::post("BitForge Content Browser: active project folder changed", wi::backlog::LogLevel::Error);
+										return;
+									}
+									if (!std::filesystem::create_directory(active / relative_name, error) || error)
+									{
+										wi::backlog::post("BitForge Content Browser: could not create folder" +
+											(error ? ": " + error.message() : ": folder already exists"), wi::backlog::LogLevel::Error);
+										return;
+									}
+									createFolderField.SetValue("");
+									SetSelection(SELECTION_PROJECT_CONTENT);
+								});
+						});
+						AddWidget(&createFolderButton, wi::gui::Window::AttachmentOptions::NONE);
+					}
 					renameFileField.Create("");
 					renameFileField.SetTooltip("Select a project file with Rename file, then enter its new filename.");
 					renameFileField.SetLocalizationEnabled(false);
@@ -653,59 +664,62 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 							});
 					});
 					AddWidget(&renameFileButton, wi::gui::Window::AttachmentOptions::NONE);
-					duplicateFileButton.Create("Duplicate");
-					duplicateFileButton.SetTooltip("Duplicate a stable-ID referenced project asset.");
-					duplicateFileButton.SetLocalizationEnabled(false);
-					duplicateFileButton.OnClick([this](wi::gui::EventArgs args) {
-						if (duplicate_file_target.empty())
-						{
-							duplicate_file_selecting = true;
-							rename_file_selecting = false;
-							rename_file_target.clear();
-							delete_file_selecting = false;
-							delete_file_target.clear();
-							wi::backlog::post("BitForge Content Browser: select a referenced project asset to duplicate");
-							return;
-						}
-						wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
-							[this](uint64_t userdata) {
-								std::filesystem::path duplicate;
-								if (!editor->graphWorkspace.DuplicateProjectContentAsset(duplicate_file_target, duplicate))
-								{
-									wi::backlog::post("BitForge Content Browser: only indexed project assets can be duplicated", wi::backlog::LogLevel::Error);
-									return;
-								}
-								duplicate_file_target.clear();
-								SetSelection(SELECTION_PROJECT_CONTENT);
-							});
-					});
-					AddWidget(&duplicateFileButton, wi::gui::Window::AttachmentOptions::NONE);
-					deleteFileButton.Create("Delete");
-					deleteFileButton.SetTooltip("Delete a referenced project asset and remove its stable project reference.");
-					deleteFileButton.SetLocalizationEnabled(false);
-					deleteFileButton.OnClick([this](wi::gui::EventArgs args) {
-						if (delete_file_target.empty())
-						{
-							delete_file_selecting = true;
-							rename_file_selecting = false;
-							duplicate_file_selecting = false;
-							rename_file_target.clear();
-							duplicate_file_target.clear();
-							wi::backlog::post("BitForge Content Browser: select a referenced asset, then click Delete again");
-							return;
-						}
-						wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
-							[this](uint64_t userdata) {
-								if (!editor->graphWorkspace.DeleteProjectContentAsset(delete_file_target))
-								{
-									wi::backlog::post("BitForge Content Browser: only indexed project assets can be deleted", wi::backlog::LogLevel::Error);
-									return;
-								}
+					if (writable_content_root)
+					{
+						duplicateFileButton.Create("Duplicate");
+						duplicateFileButton.SetTooltip("Duplicate a stable-ID referenced project asset.");
+						duplicateFileButton.SetLocalizationEnabled(false);
+						duplicateFileButton.OnClick([this](wi::gui::EventArgs args) {
+							if (duplicate_file_target.empty())
+							{
+								duplicate_file_selecting = true;
+								rename_file_selecting = false;
+								rename_file_target.clear();
+								delete_file_selecting = false;
 								delete_file_target.clear();
-								SetSelection(SELECTION_PROJECT_CONTENT);
-							});
-					});
-					AddWidget(&deleteFileButton, wi::gui::Window::AttachmentOptions::NONE);
+								wi::backlog::post("BitForge Content Browser: select a referenced project asset to duplicate");
+								return;
+							}
+							wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+								[this](uint64_t userdata) {
+									std::filesystem::path duplicate;
+									if (!editor->graphWorkspace.DuplicateProjectContentAsset(duplicate_file_target, duplicate))
+									{
+										wi::backlog::post("BitForge Content Browser: only indexed project assets can be duplicated", wi::backlog::LogLevel::Error);
+										return;
+									}
+									duplicate_file_target.clear();
+									SetSelection(SELECTION_PROJECT_CONTENT);
+								});
+						});
+						AddWidget(&duplicateFileButton, wi::gui::Window::AttachmentOptions::NONE);
+						deleteFileButton.Create("Delete");
+						deleteFileButton.SetTooltip("Delete a referenced project asset and remove its stable project reference.");
+						deleteFileButton.SetLocalizationEnabled(false);
+						deleteFileButton.OnClick([this](wi::gui::EventArgs args) {
+							if (delete_file_target.empty())
+							{
+								delete_file_selecting = true;
+								rename_file_selecting = false;
+								duplicate_file_selecting = false;
+								rename_file_target.clear();
+								duplicate_file_target.clear();
+								wi::backlog::post("BitForge Content Browser: select a referenced asset, then click Delete again");
+								return;
+							}
+							wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+								[this](uint64_t userdata) {
+									if (!editor->graphWorkspace.DeleteProjectContentAsset(delete_file_target))
+									{
+										wi::backlog::post("BitForge Content Browser: only indexed project assets can be deleted", wi::backlog::LogLevel::Error);
+										return;
+									}
+									delete_file_target.clear();
+									SetSelection(SELECTION_PROJECT_CONTENT);
+								});
+						});
+						AddWidget(&deleteFileButton, wi::gui::Window::AttachmentOptions::NONE);
+					}
 					revealFileButton.Create("Reveal");
 					revealFileButton.SetTooltip("Open the selected project file's containing folder on disk");
 					revealFileButton.SetLocalizationEnabled(false);
@@ -718,65 +732,68 @@ void ContentBrowserWindow::SetSelection(SELECTION selection)
 						wi::backlog::post("BitForge Content Browser: select a project file or folder to reveal on disk");
 					});
 					AddWidget(&revealFileButton, wi::gui::Window::AttachmentOptions::NONE);
-					importButton.Create("Import file");
-					importButton.SetSize(XMFLOAT2(60, 60));
-					importButton.SetTooltip("Copy a file from disk into the current project content folder");
-					importButton.OnClick([this, current](wi::gui::EventArgs args) {
-						wi::helper::FileDialogParams params;
-						params.type = wi::helper::FileDialogParams::OPEN;
-						params.description = "Import file";
-						params.multiselect = false;
-						wi::helper::FileDialog(params, [this, current](std::string file_name) {
-							wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
-								[this, current, file_name = std::move(file_name)](uint64_t userdata) {
-									std::error_code error;
-									if (project_content_root >= editor->graphWorkspace.ProjectContentRootCount())
+					if (writable_content_root)
+					{
+						importButton.Create("Import file");
+						importButton.SetSize(XMFLOAT2(60, 60));
+						importButton.SetTooltip("Copy a file from disk into the current project content folder");
+						importButton.OnClick([this, current](wi::gui::EventArgs args) {
+							wi::helper::FileDialogParams params;
+							params.type = wi::helper::FileDialogParams::OPEN;
+							params.description = "Import file";
+							params.multiselect = false;
+							wi::helper::FileDialog(params, [this, current](std::string file_name) {
+								wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+									[this, current, file_name = std::move(file_name)](uint64_t userdata) {
+										std::error_code error;
+										if (!editor->graphWorkspace.ProjectBrowserRootIsContent(project_content_root))
+										{
+											wi::backlog::post("BitForge Content Browser: project content selection changed before import", wi::backlog::LogLevel::Error);
+											return;
+										}
+										const auto active_root = std::filesystem::canonical(
+											editor->graphWorkspace.ProjectBrowserRootPath(project_content_root), error);
+										if (error)
+										{
+											wi::backlog::post("BitForge Content Browser: active project content root is unavailable", wi::backlog::LogLevel::Error);
+											return;
+										}
+										const auto active_folder = std::filesystem::canonical(active_root / project_content_folder, error);
+										if (error)
+										{
+											wi::backlog::post("BitForge Content Browser: active project content folder is unavailable", wi::backlog::LogLevel::Error);
+											return;
+										}
+										const auto selected_folder = std::filesystem::canonical(current, error);
+										if (error || !IsPathWithin(active_folder, active_root) || active_folder != selected_folder)
 									{
-										wi::backlog::post("BitForge Content Browser: project content selection changed before import", wi::backlog::LogLevel::Error);
+										wi::backlog::post("BitForge Content Browser: import folder changed before the file dialog completed", wi::backlog::LogLevel::Error);
 										return;
 									}
-									const auto active_root = std::filesystem::canonical(
-										editor->graphWorkspace.ProjectContentRootPath(project_content_root), error);
+									const auto source = std::filesystem::canonical(file_name, error);
+									if (error || !std::filesystem::is_regular_file(source, error) || error)
+									{
+										wi::backlog::post("BitForge Content Browser: selected import is not a regular file", wi::backlog::LogLevel::Error);
+										return;
+									}
+									const auto destination = current / source.filename();
+									if (std::filesystem::exists(destination, error) || error)
+									{
+										wi::backlog::post("BitForge Content Browser: import destination already exists or cannot be checked", wi::backlog::LogLevel::Error);
+										return;
+									}
+									std::filesystem::copy_file(source, destination, std::filesystem::copy_options::none, error);
 									if (error)
 									{
-										wi::backlog::post("BitForge Content Browser: active project content root is unavailable", wi::backlog::LogLevel::Error);
+										wi::backlog::post("BitForge Content Browser: could not import file: " + error.message(), wi::backlog::LogLevel::Error);
 										return;
 									}
-									const auto active_folder = std::filesystem::canonical(active_root / project_content_folder, error);
-									if (error)
-									{
-										wi::backlog::post("BitForge Content Browser: active project content folder is unavailable", wi::backlog::LogLevel::Error);
-										return;
-									}
-									const auto selected_folder = std::filesystem::canonical(current, error);
-									if (error || !IsPathWithin(active_folder, active_root) || active_folder != selected_folder)
-								{
-									wi::backlog::post("BitForge Content Browser: import folder changed before the file dialog completed", wi::backlog::LogLevel::Error);
-									return;
-								}
-								const auto source = std::filesystem::canonical(file_name, error);
-								if (error || !std::filesystem::is_regular_file(source, error) || error)
-								{
-									wi::backlog::post("BitForge Content Browser: selected import is not a regular file", wi::backlog::LogLevel::Error);
-									return;
-								}
-								const auto destination = current / source.filename();
-								if (std::filesystem::exists(destination, error) || error)
-								{
-									wi::backlog::post("BitForge Content Browser: import destination already exists or cannot be checked", wi::backlog::LogLevel::Error);
-									return;
-								}
-								std::filesystem::copy_file(source, destination, std::filesystem::copy_options::none, error);
-								if (error)
-								{
-									wi::backlog::post("BitForge Content Browser: could not import file: " + error.message(), wi::backlog::LogLevel::Error);
-									return;
-								}
-								SetSelection(SELECTION_PROJECT_CONTENT);
-								});
+									SetSelection(SELECTION_PROJECT_CONTENT);
+									});
+							});
 						});
-					});
-					AddWidget(&importButton, wi::gui::Window::AttachmentOptions::NONE);
+						AddWidget(&importButton, wi::gui::Window::AttachmentOptions::NONE);
+					}
 				}
 			}
 			break;
@@ -921,9 +938,9 @@ void ContentBrowserWindow::AddFolder(const std::filesystem::path& path)
 	const auto canonical_path = std::filesystem::canonical(path, error);
 	if (error || !std::filesystem::is_directory(canonical_path, error) || error)
 		return;
-	for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+	for (std::size_t i = 0; i < editor->graphWorkspace.ProjectBrowserRootCount(); ++i)
 	{
-		const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+		const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectBrowserRootPath(i), error);
 		if (error)
 			continue;
 		if (!IsPathWithin(canonical_path, root))
@@ -946,12 +963,12 @@ ContentBrowserWindow::ContentSnapshot ContentBrowserWindow::SnapshotProjectConte
 	std::vector<std::filesystem::path> directories;
 	if (project_content_root == SIZE_MAX)
 	{
-		for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
-			directories.push_back(editor->graphWorkspace.ProjectContentRootPath(i));
+		for (std::size_t i = 0; i < editor->graphWorkspace.ProjectBrowserRootCount(); ++i)
+			directories.push_back(editor->graphWorkspace.ProjectBrowserRootPath(i));
 	}
 	else
 	{
-		directories.push_back((editor->graphWorkspace.ProjectContentRootPath(project_content_root) /
+		directories.push_back((editor->graphWorkspace.ProjectBrowserRootPath(project_content_root) /
 			project_content_folder).lexically_normal());
 	}
 	for (const auto& directory : directories)
@@ -1054,9 +1071,9 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 				return;
 			}
 			bool project_owned = false;
-			for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+			for (std::size_t i = 0; i < editor->graphWorkspace.ProjectBrowserRootCount(); ++i)
 			{
-				const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+				const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectBrowserRootPath(i), error);
 				if (!error && IsPathWithin(path, root))
 				{
 					project_owned = true;
@@ -1067,7 +1084,7 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			reveal_file_selecting = false;
 			if (!project_owned)
 			{
-				wi::backlog::post("BitForge Content Browser: reveal is limited to project content", wi::backlog::LogLevel::Error);
+				wi::backlog::post("BitForge Content Browser: reveal is limited to configured project roots", wi::backlog::LogLevel::Error);
 				return;
 			}
 			wi::helper::OpenUrl((std::filesystem::is_directory(path) ? path : path.parent_path()).string());
@@ -1123,17 +1140,12 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			const auto file = std::filesystem::canonical(fileName, error);
 			if (!error)
 			{
-				for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+				if (editor->graphWorkspace.ProjectBrowserRootForPath(file) != SIZE_MAX)
 				{
-					const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
-					if (!error && IsPathWithin(file, root))
-					{
-						rename_file_target = file;
-						renameFileField.SetValue(wi::helper::GetFileNameFromPath(fileName));
-						rename_file_selecting = false;
-						return;
-					}
-					error.clear();
+					rename_file_target = file;
+					renameFileField.SetValue(wi::helper::GetFileNameFromPath(fileName));
+					rename_file_selecting = false;
+					return;
 				}
 			}
 			rename_file_selecting = false;
@@ -1144,27 +1156,28 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			if (is_folder)
 			{
 				const auto folder = std::filesystem::path(fileName);
-				for (std::size_t i = 0; i < editor->graphWorkspace.ProjectContentRootCount(); ++i)
+				const auto root_index = editor->graphWorkspace.ProjectBrowserRootForPath(folder);
+				if (root_index != SIZE_MAX)
 				{
 					std::error_code error;
-					const auto root = std::filesystem::canonical(editor->graphWorkspace.ProjectContentRootPath(i), error);
+					const auto root = std::filesystem::canonical(
+						editor->graphWorkspace.ProjectBrowserRootPath(root_index), error);
+					project_content_root = root_index;
+					project_content_folder = std::filesystem::relative(folder, root, error);
 					if (error)
-						continue;
-					if (IsPathWithin(folder, root))
 					{
-						project_content_root = i;
-						project_content_folder = std::filesystem::relative(folder, root, error);
-						if (error)
-						{
-							project_content_root = SIZE_MAX;
-							project_content_folder.clear();
-							return;
-						}
-						if (project_content_folder == ".")
-							project_content_folder.clear();
-						SetSelection(SELECTION_PROJECT_CONTENT);
-						break;
+						project_content_root = SIZE_MAX;
+						project_content_folder.clear();
+						return;
 					}
+					if (project_content_folder == ".")
+						project_content_folder.clear();
+					SetSelection(SELECTION_PROJECT_CONTENT);
+				}
+				else
+				{
+					wi::backlog::post("BitForge Content Browser: selected folder is outside configured project roots: " + folder.string(),
+						wi::backlog::LogLevel::Error);
 				}
 				return;
 			}
