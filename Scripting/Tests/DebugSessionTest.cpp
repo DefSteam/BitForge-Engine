@@ -1981,6 +1981,7 @@ namespace
 		inspect_attachment.asset = source.id;
 		inspect_attachment.update = 720;
 		Require(inspect_attachment.InitializeObject(391, inspect_target), "initialize inspectable object reference");
+		Require(inspect_attachment.InitializeStrongObject(392, inspect_target), "initialize inspectable strong actor field");
 		ScriptWorld inspect_world(inspect_scene, registry);
 		Require(inspect_world.Start(session.Lifecycle()), "start object inspection world");
 		session.SetBreakpoint({source.id, 720}, 7203, true);
@@ -1993,6 +1994,15 @@ namespace
 			object->native_type == "bitforge.gameplay.ActorComponent" && object->properties.size() == 1 &&
 			object_value->text && object_value->text->find("Object inspection target") != std::string::npos,
 			"paused object references inspect the target actor and reflected properties");
+		const auto strong_value = session.InspectWatch(
+			DebugActorWatch{DebugActorWatch::Kind::ScriptField, 392}, &inspect_world);
+		const auto strong_object = strong_value && strong_value->type == ValueType::StrongObject ?
+			session.InspectObject(inspect_world, strong_value->type, strong_value->value) : std::nullopt;
+		Require(strong_object && strong_object->entity == inspect_target &&
+			strong_value->text && strong_value->text->find("Object inspection target") != std::string::npos,
+			"paused strong actor field watches retain and inspect their target");
+		Require(inspect_attachment.WriteStrongObject(392, wi::ecs::INVALID_ENTITY),
+			"clear the persisted strong field before invalidating its actor");
 		inspect_scene.Entity_Remove(inspect_target);
 		Require(!session.InspectObject(inspect_world, object_value->value),
 			"object inspection rejects a target removed from the scene");
