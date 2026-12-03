@@ -66,6 +66,9 @@ namespace bitforge::scripting
 		void Wait() const;
 		std::size_t Size() const noexcept;
 		std::optional<RunResult> Result(std::size_t index) const noexcept;
+		bool ReadStringResult(std::size_t index, std::string& value) const noexcept;
+		bool ReadStructResult(std::size_t index, ValueType type, StructAccess structs,
+			StringAccess strings, Scalar& value) const noexcept;
 
 	private:
 		struct State;

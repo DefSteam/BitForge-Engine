@@ -351,8 +351,28 @@ namespace
 				"parallel loop isolates string and struct storage for each index");
 		}
 		auto struct_result_parallel = ScriptParallelLoop::Start(program, {5200, 5201}, 4, {}, error);
-		Require(!struct_result_parallel && error == "script parallel loop body must return a scalar or enum value",
-			"parallel loops reject aggregate results whose per-iteration storage would expire");
+		Require(struct_result_parallel.has_value(), error.empty() ? "failed to start struct-result parallel loop" : error);
+		struct_result_parallel->Wait();
+		StringStorage parallel_result_strings;
+		StructStorage parallel_result_structs;
+		for (std::size_t index = 0; index < struct_result_parallel->Size(); ++index)
+		{
+			Scalar parallel_item = 0;
+			Require(struct_result_parallel->ReadStructResult(index, StructType(5290),
+				parallel_result_structs.Access(), parallel_result_strings.Access(), parallel_item),
+				"copy a parallel struct result into caller-owned storage");
+			std::span<const StructField> fields;
+			Require(parallel_result_structs.Access().Read(StructType(5290), parallel_item, fields) &&
+				fields.size() == 3 && fields[0].value == static_cast<Scalar>(index),
+				"parallel struct results preserve each iteration's scalar fields");
+			std::string_view label;
+			Require(parallel_result_strings.Access().Read(fields[1].value, label) && label == "Café",
+				"parallel struct result copying retains nested string data");
+		}
+		Scalar invalid_parallel_item = 0;
+		Require(!struct_result_parallel->ReadStructResult(0, StructType(5292),
+			parallel_result_structs.Access(), parallel_result_strings.Access(), invalid_parallel_item),
+			"parallel result copying rejects a mismatched declared struct type");
 		StringStorage strings;
 		Scalar label = 0;
 		Require(strings.Access().Intern("Café", label), "intern a struct task string field");

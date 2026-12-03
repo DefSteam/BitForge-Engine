@@ -999,3 +999,9 @@ At this first-source checkpoint, the next step was to lower a sample function in
 - `ScriptParallelLoop` creates a separate `StringStorage` and `StructStorage` in each dispatched invocation and passes them through that invocation's `NativeHost`. Worker-safe call graphs can now build and pass value structs and use string operations without sharing mutable host storage between indices.
 - The loop still requires one `i32`/`u32` index and scalar/enum result, rejects aggregate results whose iteration storage would expire, and rejects weak/strong object values and native bindings. A 64-index regression runs the struct/string sample graph concurrently and checks results remain in input index order.
 - This is C++ runtime support for isolated calls. It does not add graph-authored parallel branches, shared writes/reductions, synchronization, or per-iteration object ownership.
+
+## Parallel loop value and string results
+
+- `ScriptParallelLoop` now retains each iteration's string and struct storage until the loop state is destroyed. Scalar, enum, string, and bounded value-struct results are supported; string and struct results are copied to caller-owned storage through indexed read APIs after completion. Strong/weak object values and engine bindings remain rejected.
+- Extended the struct fixture test to run the existing `Make item` graph for four indices, copy every returned struct and nested string, and verify the value and reject a mismatched struct type. The focused `BitForgeScriptTaskTest` passed in Development, Release, ASan/UBSan Debug (`ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1`), and TSAN Debug (`TSAN_OPTIONS=halt_on_error=1`). `git diff --check` passed.
+- This makes aggregate output safe for the C++ parallel-loop adapter. It does not add graph-authored parallel branches, shared writes/reductions, synchronization primitives, latent events, or async/await; those design requirements remain open.

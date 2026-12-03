@@ -473,6 +473,7 @@ namespace bitforge::scripting
 		std::shared_ptr<const VerifiedBytecode> program;
 		FunctionId body;
 		ValueType index_type = ValueType::I32;
+		ValueType result_type = ValueType::Void;
 		Limits limits;
 		wi::jobsystem::context job;
 		std::atomic_bool cancelled = false;
@@ -480,6 +481,8 @@ namespace bitforge::scripting
 		std::atomic_bool completed = false;
 		std::atomic_uint32_t finished = 0;
 		std::vector<RunResult> results;
+		std::vector<std::unique_ptr<StringStorage>> strings;
+		std::vector<std::unique_ptr<StructStorage>> structs;
 	};
 
 	std::optional<ScriptParallelLoop> ScriptParallelLoop::Start(std::shared_ptr<const VerifiedBytecode> program,
@@ -504,10 +507,9 @@ namespace bitforge::scripting
 			error = "script parallel loop body requires one i32 or u32 index parameter";
 			return std::nullopt;
 		}
-		if (signature.result == ValueType::Void || signature.result == ValueType::String ||
-			IsObjectType(signature.result) || IsStructType(signature.result))
+		if (signature.result == ValueType::Void || IsObjectType(signature.result))
 		{
-			error = "script parallel loop body must return a scalar or enum value";
+			error = "script parallel loop body must return a scalar, enum, string, or value struct";
 			return std::nullopt;
 		}
 		if (signature.parameters.front() == ValueType::I32 &&
@@ -531,9 +533,17 @@ namespace bitforge::scripting
 		loop->program = std::move(program);
 		loop->body = body;
 		loop->index_type = signature.parameters.front();
+		loop->result_type = signature.result;
 		loop->limits = limits;
 		loop->limits.cancellation = &loop->cancelled;
 		loop->results.resize(count);
+		loop->strings.reserve(count);
+		loop->structs.reserve(count);
+		for (std::uint32_t index = 0; index < count; ++index)
+		{
+			loop->strings.push_back(std::make_unique<StringStorage>());
+			loop->structs.push_back(std::make_unique<StructStorage>());
+		}
 		if (count == 0)
 		{
 			loop->completed.store(true, std::memory_order_release);
@@ -547,11 +557,9 @@ namespace bitforge::scripting
 				static_cast<Scalar>(args.jobIndex);
 			try
 			{
-				StringStorage strings;
-				StructStorage structs;
 				NativeHost host;
-				host.strings = strings.Access();
-				host.structs = structs.Access();
+				host.strings = state->strings[args.jobIndex]->Access();
+				host.structs = state->structs[args.jobIndex]->Access();
 				state->results[args.jobIndex] = Execute(*state->program, state->body,
 					std::span<const Scalar>{&index, 1}, host, state->limits);
 			}
@@ -598,6 +606,44 @@ namespace bitforge::scripting
 		if (!Ready() || index >= state->results.size())
 			return std::nullopt;
 		return state->results[index];
+	}
+
+	bool ScriptParallelLoop::ReadStringResult(std::size_t index, std::string& value) const noexcept
+	{
+		if (!Ready() || index >= state->results.size() || state->results[index].fault != Fault::None ||
+			state->result_type != ValueType::String)
+			return false;
+		std::string_view text;
+		if (!state->strings[index]->Access().Read(state->results[index].value, text))
+			return false;
+		try
+		{
+			value.assign(text);
+			return true;
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool ScriptParallelLoop::ReadStructResult(std::size_t index, ValueType type, StructAccess structs,
+		StringAccess strings, Scalar& value) const noexcept
+	{
+		if (!Ready() || index >= state->results.size() || state->results[index].fault != Fault::None ||
+			type != state->result_type || !IsStructType(type) || !structs.create)
+			return false;
+		const auto function = state->program->Functions().find(state->body);
+		if (function == state->program->Functions().end())
+			return false;
+		std::size_t budget = MaxExpandedStructFields;
+		Scalar copied = 0;
+		if (!CopyTaskResultValue(type, state->results[index].value, function->second.struct_layouts,
+			function->second.enum_cases, state->structs[index]->Access(), structs,
+			state->strings[index]->Access(), strings, {}, nullptr, {}, copied, 1, &budget))
+			return false;
+		value = copied;
+		return true;
 	}
 
 	ScriptTaskGroup::~ScriptTaskGroup()
