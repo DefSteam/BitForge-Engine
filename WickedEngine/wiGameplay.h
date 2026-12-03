@@ -24,6 +24,7 @@ namespace wi::gameplay
 	using TypeId = uint64_t;
 	using MemberId = uint64_t;
 	using ModuleId = uint64_t;
+	inline constexpr std::size_t MAX_NATIVE_FUNCTION_PARAMETERS = 32;
 
 	// IDs are derived from stable, explicitly named identifiers. Registration
 	// rejects collisions within each registry instead of silently replacing data.
@@ -220,6 +221,13 @@ namespace wi::gameplay
 		// Component-oriented bindings can share a base implementation safely
 		// after TypeRegistry adjusts the pointer through the declared base chain.
 		bool (*invoke_component)(void* component) noexcept = nullptr;
+		// Initial typed native calls support bounded scalar arguments. Values use
+		// PropertyType payload encoding and callbacks remain scene-thread-bound.
+		std::vector<PropertyType> parameters;
+		bool (*invoke_with_args)(wi::scene::Scene& scene, wi::ecs::Entity entity,
+			std::span<const uint64_t> arguments) noexcept = nullptr;
+		bool (*invoke_component_with_args)(void* component,
+			std::span<const uint64_t> arguments) noexcept = nullptr;
 	};
 
 	struct LifecycleCallbacks
@@ -348,6 +356,8 @@ namespace wi::gameplay
 		bool Invoke(ObjectHandle handle, MemberId function);
 		// A binding resolves against its registered receiver type before dispatch.
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);
+		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
+			std::span<const uint64_t> arguments);
 		bool IsOwnerThread() const noexcept { return std::this_thread::get_id() == owner_thread; }
 
 		void Start();

@@ -11,6 +11,8 @@ graph 6187382519971469250 event "Apply campaign points"
     meta "type" "5501781180575623304"
     pin 6187382519971469254 exec-in "in" "" ""
     endpin
+    pin 6187382519971469300 data-in "arg0" "u32" "7"
+    endpin
     pin 6187382519971469255 exec-out "then" "" ""
     endpin
   endnode
@@ -30,6 +32,8 @@ graph 6187382519971469260 function "Apply points from a function"
     meta "member" "16782165815403036732"
     meta "type" "5501781180575623304"
     pin 6187382519971469264 exec-in "in" "" ""
+    endpin
+    pin 6187382519971469301 data-in "arg0" "u32" "7"
     endpin
     pin 6187382519971469265 exec-out "then" "" ""
     endpin

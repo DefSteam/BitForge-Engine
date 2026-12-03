@@ -406,7 +406,20 @@ namespace bitforge::scripting
 					}
 				}
 			}
-			return arguments.empty() && binding.runtime.Invoke(binding.actor, id.type, id.member);
+			const auto* function = binding.registry.FindFunction(id.type, id.member);
+			if (function == nullptr || arguments.size() != function->parameters.size() ||
+				arguments.size() > wi::gameplay::MAX_NATIVE_FUNCTION_PARAMETERS)
+				return false;
+			std::array<std::uint64_t, wi::gameplay::MAX_NATIVE_FUNCTION_PARAMETERS> native_arguments{};
+			for (std::size_t i = 0; i < arguments.size(); ++i)
+			{
+				const auto type = ScriptPropertyValueType(function->parameters[i]);
+				if (!type || !ValidScalar(*type, arguments[i]))
+					return false;
+				native_arguments[i] = ToStoredScriptValue(*type, arguments[i]);
+			}
+			return binding.runtime.Invoke(binding.actor, id.type, id.member,
+				std::span<const std::uint64_t>{native_arguments.data(), arguments.size()});
 		}, strings, structs, objects, strong_objects};
 	}
 

@@ -68,9 +68,22 @@ namespace bitforge::scripting
 				owner = owner->base_type != 0 ? registry.FindType(owner->base_type) : nullptr)
 			{
 				for (const auto& member : owner->functions)
-					if (seen_functions.insert(member.id).second &&
-						!result.emplace(BindingId{id, member.id}, Signature{}).second)
+				{
+					if (!seen_functions.insert(member.id).second)
+						continue;
+					std::vector<ValueType> parameters;
+					parameters.reserve(member.parameters.size());
+					for (const auto parameter : member.parameters)
+					{
+						const auto value_type = ScriptPropertyValueType(parameter);
+						if (!value_type)
+							return {};
+						parameters.push_back(*value_type);
+					}
+					if (!result.emplace(BindingId{id, member.id},
+						Signature{std::move(parameters), ValueType::Void}).second)
 						return {};
+				}
 				for (const auto& property : owner->properties)
 				{
 					if (!seen_properties.insert(property.id).second)

@@ -772,8 +772,16 @@ namespace wi::gameplay
 
 	bool TypeRegistry::RegisterFunction(TypeId type, FunctionDescriptor descriptor)
 	{
-		if (frozen || descriptor.id == 0 || descriptor.name.empty() ||
-			((descriptor.invoke == nullptr) == (descriptor.invoke_component == nullptr)))
+		const unsigned callbacks = static_cast<unsigned>(descriptor.invoke != nullptr) +
+			static_cast<unsigned>(descriptor.invoke_component != nullptr) +
+			static_cast<unsigned>(descriptor.invoke_with_args != nullptr) +
+			static_cast<unsigned>(descriptor.invoke_component_with_args != nullptr);
+		const bool typed = descriptor.invoke_with_args != nullptr || descriptor.invoke_component_with_args != nullptr;
+		if (frozen || descriptor.id == 0 || descriptor.name.empty() || callbacks != 1 ||
+			(!typed && !descriptor.parameters.empty()) || descriptor.parameters.size() > MAX_NATIVE_FUNCTION_PARAMETERS ||
+			std::ranges::any_of(descriptor.parameters, [](PropertyType value) {
+				return static_cast<uint8_t>(value) > static_cast<uint8_t>(PropertyType::U64);
+			}))
 			return false;
 
 		auto it = types.find(type);
@@ -795,7 +803,8 @@ namespace wi::gameplay
 			}
 			if ((inherited_by_id != nullptr || inherited_by_name != nullptr) &&
 				(inherited_by_id == nullptr || inherited_by_name == nullptr ||
-					inherited_by_id->id != descriptor.id || inherited_by_id->name != descriptor.name))
+					inherited_by_id->id != descriptor.id || inherited_by_id->name != descriptor.name ||
+					inherited_by_id->parameters != descriptor.parameters))
 				return false;
 		}
 
@@ -1508,6 +1517,12 @@ namespace wi::gameplay
 
 	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function)
 	{
+		return Invoke(handle, expected_type, function, {});
+	}
+
+	bool ObjectRuntime::Invoke(ObjectHandle handle, TypeId expected_type, MemberId function,
+		std::span<const uint64_t> arguments)
+	{
 		const wi::ecs::Entity entity = Resolve(handle);
 		if (entity == wi::ecs::INVALID_ENTITY)
 			return false;
@@ -1516,10 +1531,19 @@ namespace wi::gameplay
 			return false;
 		const FunctionDescriptor* descriptor = registry->FindFunction(actor->type_id, function);
 		const TypeDescriptor* owner = registry->FindFunctionOwner(actor->type_id, function);
-		if (descriptor == nullptr || owner == nullptr)
+		if (descriptor == nullptr || owner == nullptr || arguments.size() != descriptor->parameters.size())
 			return false;
+		for (std::size_t i = 0; i < arguments.size(); ++i)
+			if (!ValidPropertyPayload(descriptor->parameters[i], arguments[i]))
+				return false;
 		void* component = registry->GetComponentAs(*scene, entity, actor->type_id, owner->id);
 		if (component == nullptr)
+			return false;
+		if (descriptor->invoke_component_with_args != nullptr)
+			return descriptor->invoke_component_with_args(component, arguments);
+		if (descriptor->invoke_with_args != nullptr)
+			return descriptor->invoke_with_args(*scene, entity, arguments);
+		if (!arguments.empty())
 			return false;
 		if (descriptor->invoke_component != nullptr)
 			return descriptor->invoke_component(component);

@@ -1,6 +1,7 @@
 #include "wiGameplay.h"
 #include "wiScene.h"
 
+#include <array>
 #include <bit>
 #include <iostream>
 #include <limits>
@@ -14,6 +15,7 @@ namespace
 	constexpr wi::gameplay::MemberId INHERITED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeBase.value");
 	constexpr wi::gameplay::MemberId DERIVED_VALUE_PROPERTY = wi::gameplay::StableId("bitforge.tests.NativeDerived.value");
 	constexpr wi::gameplay::MemberId INHERITED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.Call");
+	constexpr wi::gameplay::MemberId INHERITED_TYPED_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.AddPoints");
 	constexpr wi::gameplay::MemberId INHERITED_BASE_ONLY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.BaseOnlyCall");
 	constexpr wi::gameplay::MemberId INHERITED_LEGACY_CALL = wi::gameplay::StableId("bitforge.tests.NativeBase.LegacyCall");
 	constexpr wi::gameplay::ModuleId TRANSACTIONAL_TEST_MODULE = wi::gameplay::StableId("bitforge.tests.TransactionalModule");
@@ -25,6 +27,7 @@ namespace
 		float value = 2.0f;
 		int inherited_calls = 0;
 		int overridden_calls = 0;
+		uint32_t points = 0;
 	};
 	struct NativeDerivedComponent
 	{
@@ -160,6 +163,30 @@ namespace
 		return true;
 	}
 
+	bool AddNativeBasePoints(void* component, std::span<const uint64_t> arguments) noexcept
+	{
+		if (arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max())
+			return false;
+		auto& points = static_cast<NativeBaseComponent*>(component)->points;
+		const auto amount = static_cast<uint32_t>(arguments.front());
+		if (points > std::numeric_limits<uint32_t>::max() - amount)
+			return false;
+		points += amount;
+		return true;
+	}
+
+	bool AddNativeDerivedPoints(void* component, std::span<const uint64_t> arguments) noexcept
+	{
+		if (arguments.size() != 1 || arguments.front() > std::numeric_limits<uint32_t>::max() / 2u)
+			return false;
+		const auto amount = static_cast<uint32_t>(arguments.front()) * 2u;
+		auto& points = static_cast<NativeDerivedComponent*>(component)->base.points;
+		if (points > std::numeric_limits<uint32_t>::max() - amount)
+			return false;
+		points += amount;
+		return true;
+	}
+
 	void PushNativeLifecycleEvent(int event) noexcept
 	{
 		if (native_lifecycle_event_count < 6)
@@ -226,6 +253,11 @@ int main()
 	inherited_call.id = INHERITED_CALL;
 	inherited_call.name = "Call";
 	inherited_call.invoke_component = CallNativeBase;
+	FunctionDescriptor inherited_typed_call;
+	inherited_typed_call.id = INHERITED_TYPED_CALL;
+	inherited_typed_call.name = "AddPoints";
+	inherited_typed_call.parameters = {PropertyType::U32};
+	inherited_typed_call.invoke_component_with_args = AddNativeBasePoints;
 	FunctionDescriptor base_only_call;
 	base_only_call.id = INHERITED_BASE_ONLY_CALL;
 	base_only_call.name = "BaseOnlyCall";
@@ -235,6 +267,7 @@ int main()
 	legacy_base_call.name = "LegacyCall";
 	legacy_base_call.invoke = CallNativeBaseLegacy;
 	if (!Check(inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_call) &&
+			inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, inherited_typed_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, base_only_call) &&
 		inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, legacy_base_call),
 		"native base function registration failed"))
@@ -271,13 +304,27 @@ int main()
 	invalid_override_name.invoke_component = OverrideNativeCall;
 	FunctionDescriptor override_call = inherited_call;
 	override_call.invoke_component = OverrideNativeCall;
+	FunctionDescriptor invalid_typed_override = inherited_typed_call;
+	invalid_typed_override.parameters = {PropertyType::I32};
+	invalid_typed_override.invoke_component_with_args = AddNativeDerivedPoints;
+	FunctionDescriptor override_typed_call = inherited_typed_call;
+	override_typed_call.invoke_component_with_args = AddNativeDerivedPoints;
+	FunctionDescriptor too_many_parameters = inherited_typed_call;
+	too_many_parameters.parameters.resize(MAX_NATIVE_FUNCTION_PARAMETERS + 1, PropertyType::U32);
+	FunctionDescriptor invalid_parameter_type = inherited_typed_call;
+	invalid_parameter_type.parameters = {static_cast<PropertyType>(UINT8_MAX)};
 	if (!Check(!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override) &&
-		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name),
+		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_override_name) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, invalid_typed_override) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, too_many_parameters) &&
+		!inheritance_registry.RegisterFunction(INHERITANCE_BASE_TYPE, invalid_parameter_type),
 		"native override changed its stable identity") ||
 		!Check(inheritance_registry.RegisterProperty(INHERITANCE_DERIVED_TYPE, derived_value),
 			"native derived property registration failed") ||
 		!Check(inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, override_call),
 			"native function override registration failed") ||
+		!Check(inheritance_registry.RegisterFunction(INHERITANCE_DERIVED_TYPE, override_typed_call),
+			"native typed function override registration failed") ||
 		!Check(inheritance_registry.IsA(INHERITANCE_DERIVED_TYPE, INHERITANCE_BASE_TYPE) &&
 			!inheritance_registry.IsA(INHERITANCE_BASE_TYPE, INHERITANCE_DERIVED_TYPE),
 			"native type ancestry check was incorrect"))
@@ -323,6 +370,14 @@ int main()
 			native_derived_component.base.inherited_calls == 0 &&
 			native_derived_component.base.overridden_calls == 1,
 			"native inherited function override did not dispatch through the derived type") ||
+		!Check(!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_TYPED_CALL) &&
+			!inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_TYPED_CALL,
+				std::array<uint64_t, 1>{uint64_t(UINT32_MAX) + 1}) &&
+			native_derived_component.base.points == 0,
+			"typed native calls must reject missing and out-of-range arguments") ||
+		!Check(inheritance_runtime.Invoke(derived_actor, INHERITANCE_BASE_TYPE, INHERITED_TYPED_CALL,
+				std::array<uint64_t, 1>{5}) && native_derived_component.base.points == 10,
+			"typed native calls must dispatch through the derived component adapter") ||
 		!Check(inheritance_runtime.Invoke(derived_actor, INHERITED_BASE_ONLY_CALL) &&
 			native_derived_component.base.inherited_calls == 1,
 			"native inherited base-only function did not receive an adjusted component pointer") ||
