@@ -6,6 +6,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -167,7 +168,8 @@ namespace wi::gameplay
 
 	// A runtime-scoped adapter over wi::scene::Scene. Scene owns entities and
 	// components; this class owns only its handle slots and lifecycle state.
-	// It must be used on the scene's main/update thread and must not outlive Scene.
+	// It must be used on the thread that creates it and must not outlive Scene.
+	// Calls from another thread fail closed; scene mutation stays on the owner thread.
 	class ObjectRuntime
 	{
 	public:
@@ -190,6 +192,7 @@ namespace wi::gameplay
 		bool Invoke(ObjectHandle handle, MemberId function);
 		// A binding resolves against its registered receiver type before dispatch.
 		bool Invoke(ObjectHandle handle, TypeId expected_type, MemberId function);
+		bool IsOwnerThread() const noexcept { return std::this_thread::get_id() == owner_thread; }
 
 		void Start();
 		void Update(float dt);
@@ -207,6 +210,7 @@ namespace wi::gameplay
 
 		wi::scene::Scene* scene = nullptr;
 		const TypeRegistry* registry = nullptr;
+		std::thread::id owner_thread;
 		uint64_t runtime_id = 0;
 		std::vector<Slot> slots;
 		std::vector<uint32_t> free_slots;

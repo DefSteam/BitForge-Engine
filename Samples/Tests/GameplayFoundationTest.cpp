@@ -3,6 +3,7 @@
 
 #include <iostream>
 #include <limits>
+#include <thread>
 
 namespace
 {
@@ -72,6 +73,25 @@ int main()
 	const ObjectHandle actor = runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Test Actor");
 	if (!Check(actor.IsValid(), "actor creation failed") ||
 		!Check(runtime.Resolve(actor) != wi::ecs::INVALID_ENTITY, "new handle did not resolve"))
+		return 1;
+
+	bool off_thread_rejected = false;
+	std::thread worker([&] {
+		float worker_value = 0;
+		off_thread_rejected = !runtime.IsOwnerThread() &&
+			runtime.CreateActor(ACTOR_COMPONENT_TYPE, "Worker Actor") == ObjectHandle{} &&
+			runtime.Resolve(actor) == wi::ecs::INVALID_ENTITY &&
+			!runtime.ReadFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, worker_value) &&
+			!runtime.WriteFloat(actor, ACTOR_MOVE_SPEED_PROPERTY, 8.0f) &&
+			!runtime.Invoke(actor, ACTOR_BOOST_SPEED_FUNCTION) &&
+			!runtime.DestroyActor(actor);
+		runtime.Start();
+		runtime.Update(1.0f);
+		runtime.Stop();
+	});
+	worker.join();
+	if (!Check(off_thread_rejected, "scene runtime accepted off-thread object operations") ||
+		!Check(scene.gameplay_actors.GetCount() == 1, "off-thread actor creation mutated the scene"))
 		return 1;
 
 	float speed = 0;

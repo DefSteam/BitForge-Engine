@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cmath>
 #include <limits>
 #include <utility>
@@ -503,7 +504,7 @@ namespace wi::gameplay
 	}
 
 	ObjectRuntime::ObjectRuntime(wi::scene::Scene& scene_in, const TypeRegistry& registry_in)
-		: scene(&scene_in), registry(&registry_in)
+		: scene(&scene_in), registry(&registry_in), owner_thread(std::this_thread::get_id())
 	{
 		static std::atomic<uint64_t> next_runtime_id{ 1 };
 		if (registry_in.IsFrozen())
@@ -516,12 +517,13 @@ namespace wi::gameplay
 
 	ObjectRuntime::~ObjectRuntime()
 	{
+		assert(IsOwnerThread());
 		Stop();
 	}
 
 	bool ObjectRuntime::Matches(ObjectHandle handle) const
 	{
-		return handle.IsValid() && handle.runtime == runtime_id && handle.index < slots.size()
+		return IsOwnerThread() && handle.IsValid() && handle.runtime == runtime_id && handle.index < slots.size()
 			&& slots[handle.index].active && slots[handle.index].generation == handle.generation;
 	}
 
@@ -539,7 +541,7 @@ namespace wi::gameplay
 
 	ObjectHandle ObjectRuntime::CreateActor(TypeId type, const std::string& name)
 	{
-		if (scene == nullptr || registry == nullptr || runtime_id == 0)
+		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || runtime_id == 0)
 			return {};
 		if (registry->FindType(type) == nullptr)
 			return {};
@@ -554,7 +556,7 @@ namespace wi::gameplay
 
 	ObjectHandle ObjectRuntime::TrackActor(wi::ecs::Entity entity)
 	{
-		if (scene == nullptr || registry == nullptr || runtime_id == 0)
+		if (!IsOwnerThread() || scene == nullptr || registry == nullptr || runtime_id == 0)
 			return {};
 
 		const auto previous = tracked_entities.find(entity);
@@ -704,7 +706,7 @@ namespace wi::gameplay
 
 	void ObjectRuntime::Start()
 	{
-		if (started || scene == nullptr || registry == nullptr || runtime_id == 0)
+		if (!IsOwnerThread() || started || scene == nullptr || registry == nullptr || runtime_id == 0)
 			return;
 		started = true;
 		const size_t count = slots.size();
@@ -728,7 +730,7 @@ namespace wi::gameplay
 
 	void ObjectRuntime::Update(float dt)
 	{
-		if (!started || scene == nullptr || registry == nullptr)
+		if (!IsOwnerThread() || !started || scene == nullptr || registry == nullptr)
 			return;
 		const size_t count = slots.size();
 		for (size_t i = 0; i < count; ++i)
@@ -751,7 +753,7 @@ namespace wi::gameplay
 
 	void ObjectRuntime::Stop()
 	{
-		if (!started || scene == nullptr || registry == nullptr)
+		if (!IsOwnerThread() || !started || scene == nullptr || registry == nullptr)
 			return;
 		started = false;
 		for (uint32_t i = 0; i < slots.size(); ++i)

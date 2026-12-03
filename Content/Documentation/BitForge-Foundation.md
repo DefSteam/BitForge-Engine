@@ -59,12 +59,12 @@ Gameplay foundation ownership remains deliberately narrow:
 - `wi::scene::Scene` owns entities and `ActorComponent` values. The component is registered in the existing scene `ComponentLibrary` as `bitforge::scene::Scene::gameplay_actors`, version 1, and uses the existing scene archive path.
 - `wi::gameplay::ObjectRuntime` owns only runtime-scoped handle slots and lifecycle bookkeeping. It holds non-owning pointers to its `Scene` and frozen `TypeRegistry`, so it must not outlive either.
 - `ObjectHandle` contains a slot index, generation, and runtime ID. Destroying an actor, observing scene removal, or reusing a slot invalidates stale handles. A handle from another runtime cannot resolve.
-- `ObjectRuntime` and its lifecycle entry points are main/update-thread-only. Do not call them concurrently with scene mutation or from worker jobs. Registry mutation is startup-only; after `Freeze()`, descriptor lookup is read-only.
+- `ObjectRuntime` captures its creator thread as the scene owner. Handle resolution, actor creation/destruction, reflected access, invocation and lifecycle entry points reject calls from other threads; its destructor must also run on the owner thread. Registry mutation is startup-only; after `Freeze()`, descriptor lookup is read-only.
 - Lifecycle callbacks run synchronously. Queue runtime creation, removal and lifecycle requests for dispatch after the current callback. Remove actors through `DestroyActor()` before discarding their ECS data when a stop callback is required. External removal invalidates lookup as soon as the actor component is absent.
 - The registry uses explicit stable FNV-1a IDs and rejects duplicate type/property/function IDs or names. Register the type first, then add properties and functions through the validating registration methods. Current reflective access supports float properties and native function callbacks.
 - Runtime handles and lifecycle state are not serialized. Persist stable scene entity/component data, then recreate runtime handles after loading.
 
-The focused test in `Samples/Tests/GameplayFoundationTest.cpp` covers explicit registration/freeze behavior, property reads/writes, native invocation, lifecycle callbacks, stale and cross-runtime handles, external scene removal, and component serialization.
+The focused test in `Samples/Tests/GameplayFoundationTest.cpp` covers explicit registration/freeze behavior, property reads/writes, native invocation, lifecycle callbacks, stale and cross-runtime handles, external scene removal, off-thread operation rejection, and component serialization. Development, Release, ASan/UBSan Debug, and a separate TSAN Debug configuration each passed `GameplayFoundationTest` 1/1 after adding the thread guard.
 
 ## Jobs, threads, and future script boundaries
 
