@@ -1,13 +1,17 @@
 #pragma once
 
 #include "wiECS.h"
+#include "wiAllocator.h"
 
+#include <atomic>
+#include <cstddef>
 #include <functional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace wi::scene
@@ -42,6 +46,57 @@ namespace wi::gameplay
 		constexpr bool IsValid() const { return index != ~0u && generation != 0 && runtime != 0; }
 		constexpr explicit operator bool() const { return IsValid(); }
 		constexpr bool operator==(const ObjectHandle&) const = default;
+	};
+
+	class StrongObjectRef;
+	class WeakObjectRef;
+	class ObjectRuntime;
+
+	namespace detail
+	{
+		struct ManagedObjectState
+		{
+		private:
+			friend class ::wi::gameplay::StrongObjectRef;
+			friend class ::wi::gameplay::WeakObjectRef;
+			friend class ::wi::gameplay::ObjectRuntime;
+			ObjectHandle handle{};
+			std::atomic_bool alive = true;
+		};
+	}
+
+	// Strong references retain a runtime-managed actor until the owner-thread
+	// collector observes that the last strong reference was released. ECS still
+	// owns the actor's components and storage.
+	class StrongObjectRef
+	{
+	public:
+		StrongObjectRef() = default;
+		bool IsValid() const noexcept;
+		ObjectHandle Handle() const noexcept;
+		void Reset() noexcept { state.reset(); }
+
+	private:
+		friend class ObjectRuntime;
+		explicit StrongObjectRef(wi::allocator::shared_ptr<detail::ManagedObjectState> state)
+			: state(std::move(state)) {}
+		wi::allocator::shared_ptr<detail::ManagedObjectState> state;
+	};
+
+	// Weak references never keep a managed actor alive. Promotion is validated
+	// against the owning ObjectRuntime and is restricted to its owner thread.
+	class WeakObjectRef
+	{
+	public:
+		WeakObjectRef() = default;
+		bool IsValid() const noexcept;
+		void Reset() noexcept { state.reset(); }
+
+	private:
+		friend class ObjectRuntime;
+		explicit WeakObjectRef(const wi::allocator::shared_ptr<detail::ManagedObjectState>& state)
+			: state(state) {}
+		mutable wi::allocator::weak_ptr<detail::ManagedObjectState> state;
 	};
 
 	// Stored by Scene's existing ComponentLibrary and serialized by the normal
@@ -180,6 +235,13 @@ namespace wi::gameplay
 		ObjectRuntime& operator=(const ObjectRuntime&) = delete;
 
 		ObjectHandle CreateActor(TypeId type, const std::string& name);
+		// Creates an actor owned by strong managed references. Once all strong
+		// references are released, CollectManagedActors() removes it on this thread.
+		StrongObjectRef CreateManagedActor(TypeId type, const std::string& name);
+		StrongObjectRef Retain(ObjectHandle handle) const;
+		WeakObjectRef Weaken(const StrongObjectRef& reference) const;
+		StrongObjectRef Lock(const WeakObjectRef& reference) const;
+		std::size_t CollectManagedActors();
 		// Register an actor already present in the scene, such as after loading
 		// its components from an archive. Tracking does not transfer ownership.
 		ObjectHandle TrackActor(wi::ecs::Entity entity);
@@ -206,6 +268,8 @@ namespace wi::gameplay
 			uint32_t generation = 1;
 			bool active = false;
 			bool started = false;
+			bool managed = false;
+			mutable wi::allocator::weak_ptr<detail::ManagedObjectState> managed_state;
 		};
 
 		wi::scene::Scene* scene = nullptr;

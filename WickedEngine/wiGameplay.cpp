@@ -519,6 +519,28 @@ namespace wi::gameplay
 	{
 		assert(IsOwnerThread());
 		Stop();
+		for (uint32_t i = 0; i < slots.size(); ++i)
+		{
+			const Slot& slot = slots[i];
+			if (slot.active && slot.managed)
+				DestroyActor({i, slot.generation, runtime_id});
+		}
+	}
+
+	bool StrongObjectRef::IsValid() const noexcept
+	{
+		return state.IsValid() && state->alive.load(std::memory_order_acquire) && state->handle.IsValid();
+	}
+
+	ObjectHandle StrongObjectRef::Handle() const noexcept
+	{
+		return IsValid() ? state->handle : ObjectHandle{};
+	}
+
+	bool WeakObjectRef::IsValid() const noexcept
+	{
+		auto retained = state.lock();
+		return retained.IsValid() && retained->alive.load(std::memory_order_acquire) && retained->handle.IsValid();
 	}
 
 	bool ObjectRuntime::Matches(ObjectHandle handle) const
@@ -597,6 +619,8 @@ namespace wi::gameplay
 		slot.type = type;
 		slot.active = true;
 		slot.started = false;
+		slot.managed = false;
+		slot.managed_state.reset();
 		const ObjectHandle handle{ index, slot.generation, runtime_id };
 
 		if (started)
@@ -608,14 +632,107 @@ namespace wi::gameplay
 		return handle;
 	}
 
+	StrongObjectRef ObjectRuntime::CreateManagedActor(TypeId type, const std::string& name)
+	{
+		const ObjectHandle handle = CreateActor(type, name);
+		if (!handle)
+			return {};
+
+		auto state = wi::allocator::make_shared<detail::ManagedObjectState>();
+		state->handle = handle;
+		if (!Matches(handle))
+		{
+			DestroyActor(handle);
+			return {};
+		}
+		Slot& slot = slots[handle.index];
+		slot.managed = true;
+		slot.managed_state = state;
+		return StrongObjectRef{std::move(state)};
+	}
+
+	StrongObjectRef ObjectRuntime::Retain(ObjectHandle handle) const
+	{
+		if (!Matches(handle) || Resolve(handle) == wi::ecs::INVALID_ENTITY)
+			return {};
+		const Slot& slot = slots[handle.index];
+		if (!slot.managed)
+			return {};
+		auto state = slot.managed_state.lock();
+		if (!state.IsValid() || !state->alive.load(std::memory_order_acquire) || state->handle != handle)
+			return {};
+		return StrongObjectRef{std::move(state)};
+	}
+
+	WeakObjectRef ObjectRuntime::Weaken(const StrongObjectRef& reference) const
+	{
+		const ObjectHandle handle = reference.Handle();
+		if (!handle || !Matches(handle) || Resolve(handle) == wi::ecs::INVALID_ENTITY)
+			return {};
+		const Slot& slot = slots[handle.index];
+		if (!slot.managed)
+			return {};
+		auto state = slot.managed_state.lock();
+		if (!state.IsValid() || state.get() != reference.state.get())
+			return {};
+		return WeakObjectRef{state};
+	}
+
+	StrongObjectRef ObjectRuntime::Lock(const WeakObjectRef& reference) const
+	{
+		if (!IsOwnerThread())
+			return {};
+		auto state = reference.state.lock();
+		if (!state.IsValid() || !state->alive.load(std::memory_order_acquire))
+			return {};
+		const ObjectHandle handle = state->handle;
+		if (!Matches(handle) || Resolve(handle) == wi::ecs::INVALID_ENTITY)
+			return {};
+		const Slot& slot = slots[handle.index];
+		if (!slot.managed)
+			return {};
+		auto current = slot.managed_state.lock();
+		if (!current.IsValid() || current.get() != state.get())
+			return {};
+		return StrongObjectRef{std::move(state)};
+	}
+
+	std::size_t ObjectRuntime::CollectManagedActors()
+	{
+		if (!IsOwnerThread())
+			return 0;
+		std::size_t destroyed = 0;
+		const auto count = slots.size();
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			Slot& slot = slots[i];
+			if (!slot.active || !slot.managed)
+				continue;
+			const ObjectHandle handle{i, slot.generation, runtime_id};
+			if (Resolve(handle) == wi::ecs::INVALID_ENTITY)
+			{
+				Invalidate(i);
+				continue;
+			}
+			if (slot.managed_state.expired() && DestroyActor(handle))
+				++destroyed;
+		}
+		return destroyed;
+	}
+
 	void ObjectRuntime::Invalidate(uint32_t index)
 	{
 		Slot& slot = slots[index];
+		auto state = slot.managed_state.lock();
+		if (state.IsValid())
+			state->alive.store(false, std::memory_order_release);
+		slot.managed_state.reset();
 		tracked_entities.erase(slot.entity);
 		slot.entity = wi::ecs::INVALID_ENTITY;
 		slot.type = 0;
 		slot.active = false;
 		slot.started = false;
+		slot.managed = false;
 		++slot.generation;
 		if (slot.generation == 0)
 			++slot.generation;
@@ -732,6 +849,7 @@ namespace wi::gameplay
 	{
 		if (!IsOwnerThread() || !started || scene == nullptr || registry == nullptr)
 			return;
+		CollectManagedActors();
 		const size_t count = slots.size();
 		for (size_t i = 0; i < count; ++i)
 		{

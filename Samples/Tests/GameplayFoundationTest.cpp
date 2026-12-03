@@ -136,6 +136,43 @@ int main()
 		!Check(!runtime.DestroyActor(externally_removed), "destroy accepted an entity already removed by Scene"))
 		return 1;
 
+	StrongObjectRef managed = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Managed Actor");
+	const ObjectHandle managed_handle = managed.Handle();
+	WeakObjectRef weak = runtime.Weaken(managed);
+	StrongObjectRef retained = runtime.Lock(weak);
+	StrongObjectRef retained_by_handle = runtime.Retain(managed_handle);
+	if (!Check(managed.IsValid() && weak.IsValid() && retained.IsValid() && retained_by_handle.IsValid(),
+		"managed actor strong and weak references could not be acquired") ||
+		!Check(!runtime.Retain(actor).IsValid(), "a tracked scene actor was incorrectly treated as runtime-owned") ||
+		!Check(runtime.Resolve(managed_handle) != wi::ecs::INVALID_ENTITY, "managed actor did not resolve"))
+		return 1;
+
+	bool off_thread_promotion_rejected = false;
+	std::thread weak_worker([&] { off_thread_promotion_rejected = !runtime.Lock(weak).IsValid(); });
+	weak_worker.join();
+	if (!Check(off_thread_promotion_rejected, "weak reference promotion was allowed off the scene thread"))
+		return 1;
+
+	std::thread release_worker([reference = std::move(retained)]() mutable { reference.Reset(); });
+	release_worker.join();
+	managed.Reset();
+	if (!Check(runtime.CollectManagedActors() == 0 && runtime.Resolve(managed_handle) != wi::ecs::INVALID_ENTITY,
+		"an outstanding strong reference did not retain its managed actor"))
+		return 1;
+	retained_by_handle.Reset();
+	if (!Check(runtime.CollectManagedActors() == 1 && runtime.Resolve(managed_handle) == wi::ecs::INVALID_ENTITY,
+		"owner-thread collection did not destroy an unreferenced managed actor") ||
+		!Check(!weak.IsValid() && !runtime.Lock(weak).IsValid(), "collected weak reference remained promotable"))
+		return 1;
+	StrongObjectRef externally_removed_managed = runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "Externally Removed Managed Actor");
+	WeakObjectRef externally_removed_weak = runtime.Weaken(externally_removed_managed);
+	const wi::ecs::Entity externally_removed_managed_entity = runtime.Resolve(externally_removed_managed.Handle());
+	scene.Entity_Remove(externally_removed_managed_entity);
+	runtime.CollectManagedActors();
+	if (!Check(!externally_removed_managed.IsValid() && !externally_removed_weak.IsValid(),
+		"external scene removal did not invalidate managed actor references"))
+		return 1;
+
 	wi::Archive archive;
 	wi::ecs::EntitySerializer write_serializer;
 	archive.SetReadModeAndResetPos(false);
@@ -150,6 +187,21 @@ int main()
 		return 1;
 
 	runtime.Stop();
+	StrongObjectRef surviving_world_reference;
+	WeakObjectRef invalidated_world_reference;
+	{
+		ObjectRuntime temporary_runtime(scene, registry);
+		surviving_world_reference = temporary_runtime.CreateManagedActor(ACTOR_COMPONENT_TYPE, "World-Owned Actor");
+		invalidated_world_reference = temporary_runtime.Weaken(surviving_world_reference);
+		if (!Check(surviving_world_reference.IsValid() && invalidated_world_reference.IsValid(),
+			"world teardown test could not create managed references"))
+			return 1;
+	}
+	if (!Check(!surviving_world_reference.IsValid() && !invalidated_world_reference.IsValid(),
+		"world teardown did not invalidate managed references") ||
+		!Check(scene.gameplay_actors.GetCount() == 1, "world teardown retained its managed ECS actor"))
+		return 1;
+
 	std::cout << "Gameplay foundation test passed\n";
 	return 0;
 }
