@@ -1719,6 +1719,23 @@ namespace
 		};
 		check(2, 5, 3373);
 		check(0, -17, 3376);
+		struct PatchedCall { bool fails = false; } patched;
+		const ScriptDispatch dispatch{&patched, [](void* context, FunctionId callee, const Scalar* arguments,
+			std::size_t count, SourceLocation) noexcept {
+			auto& state = *static_cast<PatchedCall*>(context);
+			if (callee != FunctionId{3300, 3381} || count != 1)
+				return RunResult{Fault::Runtime};
+			return state.fails ? RunResult{Fault::Arithmetic} : RunResult{Fault::None, 10 / arguments[0]};
+		}};
+		for (const bool fails : {false, true})
+		{
+			patched.fails = fails;
+			const std::array arguments{Scalar{2}};
+			const auto routed = Execute(*verified, {3300, 3361}, arguments, {}, {}, dispatch);
+			Require(routed.fault == Fault::None && routed.value == (fails ? -17 : 5) &&
+				routed.location.node == (fails ? 3376 : 3373),
+				"try_call routes Debug native-dispatch success and faults through the matching branch");
+		}
 		const std::array arguments{Scalar{2}};
 		const auto limited = Execute(*verified, {3300, 3361}, arguments, {}, {.frames = 1});
 		Require(limited.fault == Fault::None && limited.value == -17 && limited.location.node == 3376,
