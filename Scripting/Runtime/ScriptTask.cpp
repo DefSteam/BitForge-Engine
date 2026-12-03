@@ -1,4 +1,5 @@
 #include "ScriptTask.h"
+#include "ScriptWorld.h"
 
 #include "wiJobSystem.h"
 
@@ -408,5 +409,39 @@ namespace bitforge::scripting
 	bool ScriptTaskGroup::ReadStringResult(std::size_t index, std::string& value) const noexcept
 	{
 		return index < tasks.size() && tasks[index].ReadStringResult(value);
+	}
+
+	ScriptWorldTaskScope::ScriptWorldTaskScope(ScriptWorld& owner)
+		: world(&owner)
+	{
+		handler_id = world->AddStopHandler(this, Stop);
+		if (handler_id == 0)
+			world = nullptr;
+	}
+
+	ScriptWorldTaskScope::~ScriptWorldTaskScope()
+	{
+		if (world && handler_id != 0)
+			world->RemoveStopHandler(handler_id);
+		tasks.Cancel();
+		tasks.Wait();
+	}
+
+	bool ScriptWorldTaskScope::Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+		std::vector<Scalar> arguments, Limits limits, std::string& error,
+		std::shared_ptr<const StrongObjectTaskRoots> strong_roots,
+		std::shared_ptr<const StringTaskRoots> string_roots)
+	{
+		return Valid() && tasks.Spawn(std::move(program), entry, std::move(arguments), limits, error,
+			std::move(strong_roots), std::move(string_roots));
+	}
+
+	void ScriptWorldTaskScope::Stop(void* context) noexcept
+	{
+		auto& scope = *static_cast<ScriptWorldTaskScope*>(context);
+		scope.handler_id = 0;
+		scope.world = nullptr;
+		scope.tasks.Cancel();
+		scope.tasks.Wait();
 	}
 }

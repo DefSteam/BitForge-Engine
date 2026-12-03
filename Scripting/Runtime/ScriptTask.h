@@ -5,12 +5,15 @@
 #include "StringStorage.h"
 
 #include <memory>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace bitforge::scripting
 {
+	class ScriptWorld;
+
 	// A detached bytecode invocation on the engine's shared job system. Values are
 	// scalar values plus string arguments copied from an immutable snapshot and
 	// strong-object tokens covered by an owner-thread root snapshot. Worker code
@@ -81,5 +84,33 @@ namespace bitforge::scripting
 
 	private:
 		std::vector<ScriptTask> tasks;
+	};
+
+	// Owns a structured task group whose children are cancelled and joined when
+	// their play world stops. Create, use, and destroy it on the world owner thread,
+	// and create it only after ScriptWorld::Start().
+	class ScriptWorldTaskScope
+	{
+	public:
+		explicit ScriptWorldTaskScope(ScriptWorld& world);
+		~ScriptWorldTaskScope();
+		ScriptWorldTaskScope(const ScriptWorldTaskScope&) = delete;
+		ScriptWorldTaskScope& operator=(const ScriptWorldTaskScope&) = delete;
+
+		bool Valid() const noexcept { return world != nullptr && handler_id != 0; }
+		bool Spawn(std::shared_ptr<const VerifiedBytecode> program, FunctionId entry,
+			std::vector<Scalar> arguments, Limits limits, std::string& error,
+			std::shared_ptr<const StrongObjectTaskRoots> strong_roots = {},
+			std::shared_ptr<const StringTaskRoots> string_roots = {});
+		bool Ready() const noexcept { return tasks.Ready(); }
+		void Wait() const { tasks.Wait(); }
+		std::size_t Size() const noexcept { return tasks.Size(); }
+		std::optional<RunResult> Result(std::size_t index) const noexcept { return tasks.Result(index); }
+
+	private:
+		static void Stop(void* context) noexcept;
+		ScriptWorld* world = nullptr;
+		std::uint64_t handler_id = 0;
+		ScriptTaskGroup tasks;
 	};
 }

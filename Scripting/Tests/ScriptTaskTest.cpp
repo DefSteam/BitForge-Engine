@@ -1,4 +1,5 @@
 #include "ScriptTask.h"
+#include "ScriptWorld.h"
 #include "wiScene.h"
 
 #include "wiJobSystem.h"
@@ -8,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -388,6 +390,27 @@ namespace
 			Require(dropped->Running(), "drop test task entered bytecode execution");
 		}
 	}
+
+	void CheckWorldBoundTasks(const std::shared_ptr<const VerifiedBytecode>& program)
+	{
+		wi::gameplay::TypeRegistry registry;
+		Require(registry.Freeze(), "freeze empty world task registry");
+		wi::scene::Scene scene;
+		ScriptWorld world(scene, registry);
+		Require(world.Start({}), "start empty task play world");
+		ScriptWorldTaskScope tasks(world);
+		Require(tasks.Valid(), "attach a task scope to the running play world");
+		Limits limits;
+		limits.instructions = std::numeric_limits<std::size_t>::max();
+		std::string error;
+		Require(tasks.Spawn(program, {200, 201}, {1'000'000'000}, limits, error), error);
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		world.Stop();
+		const auto result = tasks.Result(0);
+		Require(!world.Running() && tasks.Ready() && result && result->fault == Fault::Cancelled,
+			"world stop cancels and joins its task scope before returning");
+		Require(!tasks.Valid(), "world stop invalidates the task scope registration");
+	}
 }
 
 int main(int argc, char** argv)
@@ -405,6 +428,7 @@ int main(int argc, char** argv)
 		CheckBindingBoundary();
 		CheckParallelLoopValidation(program);
 		CheckCancellation(source);
+		CheckWorldBoundTasks(program);
 	}
 	catch (const std::exception& error)
 	{
