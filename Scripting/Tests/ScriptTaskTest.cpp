@@ -311,8 +311,34 @@ namespace
 		const auto program = std::make_shared<const VerifiedBytecode>(std::move(*verified));
 		std::string error;
 		auto struct_result = ScriptTask::Start(program, {5200, 5201}, {42}, {}, error);
-		Require(!struct_result && error == "detached task entry points cannot return value structs yet",
-			"struct task entry results fail explicitly until an owning result interface exists");
+		Require(struct_result.has_value(), error.empty() ? "failed to start a struct-result task" : error);
+		ScriptTaskGroup struct_result_group;
+		Require(struct_result_group.Spawn(program, {5200, 5201}, {73}, {}, error), error);
+		struct_result->Wait();
+		struct_result_group.Wait();
+		const auto item_result = struct_result->Result();
+		const auto grouped_item_result = struct_result_group.Result(0);
+		Require(item_result && item_result->fault == Fault::None && grouped_item_result &&
+			grouped_item_result->fault == Fault::None, "struct-result tasks complete successfully");
+		StringStorage item_result_strings;
+		StructStorage item_result_structs;
+		Scalar copied_item = 0;
+		Require(struct_result->ReadStructResult(StructType(5290), item_result_structs.Access(),
+			item_result_strings.Access(), nullptr, {}, copied_item), "copy a flat struct result into caller-owned storage");
+		std::span<const StructField> item_result_fields;
+		Require(item_result_structs.Access().Read(StructType(5290), copied_item, item_result_fields) &&
+			item_result_fields.size() == 3 && item_result_fields[0].value == 42,
+			"read the copied struct's scalar and nominal fields");
+		std::string_view copied_item_label;
+		Require(item_result_strings.Access().Read(item_result_fields[1].value, copied_item_label) &&
+			copied_item_label == "Café" && item_result_fields[2].value == EncodeU64(UINT64_MAX),
+			"struct result copying transfers strings and declared enum values");
+		StringStorage grouped_item_strings;
+		StructStorage grouped_item_structs;
+		Scalar grouped_item = 0;
+		Require(struct_result_group.ReadStructResult(0, StructType(5290), grouped_item_structs.Access(),
+			grouped_item_strings.Access(), nullptr, {}, grouped_item),
+			"task groups expose copied struct results by child index");
 		auto struct_parallel = ScriptParallelLoop::Start(program, {5200, 5301}, 4, {}, error);
 		Require(!struct_parallel && error == "parallel loop graphs currently accept scalar values only",
 			"parallel loops reject call graphs that require per-iteration struct storage");
@@ -436,7 +462,7 @@ namespace
 		Scalar object_link = 0;
 		Require(object_link_storage.Access(invocation_roots.Access()).Create(
 			StructType(5294), object_link_fields, object_link), "create a struct with an owned object field");
-		auto object_task = ScriptTask::Start(program, {5200, 5590}, {object_link}, {}, error,
+		auto object_task = ScriptTask::Start(program, {5200, 5600}, {object_link, strong}, {}, error,
 			strong_roots, {}, object_link_storage.Access(invocation_roots.Access()));
 		Require(object_task.has_value(), error.empty() ? "failed to start the nested strong-object task" : error);
 		invocation_roots.Reset();
@@ -446,16 +472,27 @@ namespace
 			"task snapshot owns strong references nested inside copied structs");
 		object_task->Wait();
 		const auto object_result = object_task->Result();
-		Require(object_result && object_result->fault == Fault::None && object_result->value == strong,
-			"worker can safely read and return a nested strong-object token");
-		Scalar resolved = 0;
-		Require(strong_roots->ToObject(objects, object_result->value, resolved) &&
-			objects.ResolveObjectValue(DecodeU64(resolved)) == handle,
-			"owner thread resolves the strong token while the task retains its snapshot");
+		Require(object_result && object_result->fault == Fault::None,
+			"worker can return a value struct containing a nested strong-object token");
+		StrongObjectStorage result_roots(objects);
+		StructStorage result_structs;
+		StringStorage result_strings;
+		Scalar result_link = 0;
+		Require(object_task->ReadStructResult(StructType(5294), result_structs.Access(result_roots.Access()),
+			result_strings.Access(), &objects, result_roots.Access(), result_link),
+			"owner thread promotes the nested task token into caller-owned strong storage");
+		std::span<const StructField> result_link_fields;
+		Require(result_structs.Access(result_roots.Access()).Read(StructType(5294), result_link, result_link_fields) &&
+			result_link_fields.size() == 1 && result_roots.Access().Valid(result_link_fields[0].value),
+			"copied struct result validates its destination strong token");
 		object_task.reset();
 		strong_roots.reset();
+		Require(objects.CollectManagedActors() == 0 && objects.Resolve(handle) != wi::ecs::INVALID_ENTITY,
+			"caller-owned struct result keeps the actor alive after task roots are released");
+		result_structs.Reset();
+		result_roots.Reset();
 		Require(objects.CollectManagedActors() == 1 && objects.Resolve(handle) == wi::ecs::INVALID_ENTITY,
-			"nested task roots release their actor after the task completes and is discarded");
+			"copied struct result roots release their actor after caller storage is cleared");
 	}
 
 	void CheckBindingBoundary()

@@ -38,6 +38,10 @@ namespace bitforge::scripting
 		void Wait() const;
 		std::optional<RunResult> Result() const noexcept;
 		bool ReadStringResult(std::string& value) const noexcept;
+		// Copies a completed struct result into caller-owned domains. Strong fields
+		// require a live owner-thread runtime and destination strong-object storage.
+		bool ReadStructResult(ValueType type, StructAccess structs, StringAccess strings,
+			wi::gameplay::ObjectRuntime* runtime, StrongObjectAccess strong_objects, Scalar& value) const noexcept;
 
 	private:
 		friend class ScriptTaskGroup;
@@ -93,6 +97,8 @@ namespace bitforge::scripting
 		std::size_t Size() const noexcept { return OnOwnerThread() ? tasks.size() : 0; }
 		std::optional<RunResult> Result(std::size_t index) const noexcept;
 		bool ReadStringResult(std::size_t index, std::string& value) const noexcept;
+		bool ReadStructResult(std::size_t index, ValueType type, StructAccess structs, StringAccess strings,
+			wi::gameplay::ObjectRuntime* runtime, StrongObjectAccess strong_objects, Scalar& value) const noexcept;
 
 	private:
 		bool OnOwnerThread() const noexcept { return owner_thread == std::this_thread::get_id(); }
@@ -124,6 +130,12 @@ namespace bitforge::scripting
 		std::optional<RunResult> Result(std::size_t index) const noexcept
 		{
 			return OnOwnerThread() ? tasks.Result(index) : std::nullopt;
+		}
+		bool ReadStructResult(std::size_t index, ValueType type, StructAccess structs, StringAccess strings,
+			wi::gameplay::ObjectRuntime* runtime, StrongObjectAccess strong_objects, Scalar& value) const noexcept
+		{
+			return OnOwnerThread() && tasks.ReadStructResult(index, type, structs, strings, runtime,
+				strong_objects, value);
 		}
 
 	private:

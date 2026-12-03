@@ -186,6 +186,68 @@ namespace bitforge::scripting
 			copied = value;
 			return true;
 		}
+
+		bool CopyTaskResultValue(ValueType type, Scalar value, const StructLayouts& layouts, const EnumCases& enum_cases,
+			StructAccess source, StructAccess destination, StringAccess source_strings, StringAccess destination_strings,
+			const std::shared_ptr<const StrongObjectTaskRoots>& task_roots, wi::gameplay::ObjectRuntime* runtime,
+			StrongObjectAccess destination_strong_objects, Scalar& copied, std::size_t depth = 1,
+			std::size_t* budget = nullptr)
+		{
+			std::size_t local_budget = MaxExpandedStructFields;
+			if (budget == nullptr)
+				budget = &local_budget;
+			if (IsStructType(type))
+			{
+				if (depth > MaxStructDepth)
+					return false;
+				std::span<const StructField> fields;
+				const auto layout = layouts.find(type);
+				if (!source.Read(type, value, fields) || layout == layouts.end() ||
+					fields.size() > *budget || layout->second.size() != fields.size() ||
+					!std::equal(fields.begin(), fields.end(), layout->second.begin(), [](const auto& field, const auto& declared) {
+						return field.id == declared.id && field.type == declared.type;
+					}))
+					return false;
+				*budget -= fields.size();
+				std::array<StructField, MaxStructFields> copy{};
+				std::ranges::copy(fields, copy.begin());
+				for (auto& field : std::span(copy).first(fields.size()))
+					if (!CopyTaskResultValue(field.type, field.value, layouts, enum_cases, source, destination,
+						source_strings, destination_strings, task_roots, runtime, destination_strong_objects,
+						field.value, depth + 1, budget))
+						return false;
+				return destination.Create(type, std::span(copy).first(fields.size()), copied);
+			}
+			if (type == ValueType::String)
+			{
+				std::string_view text;
+				return source_strings.Read(value, text) && destination_strings.Intern(text, copied);
+			}
+			if (type == ValueType::StrongObject)
+			{
+				if (value == 0)
+				{
+					copied = 0;
+					return true;
+				}
+				Scalar object = 0;
+				return runtime != nullptr && task_roots && task_roots->ToObject(*runtime, value, object) &&
+					destination_strong_objects.Create(object, copied);
+			}
+			if (type == ValueType::Object || type == ValueType::Void)
+				return false;
+			if (IsEnumType(type))
+			{
+				const auto cases = enum_cases.find(type);
+				if (cases == enum_cases.end() ||
+					!std::binary_search(cases->second.begin(), cases->second.end(), DecodeU64(value)))
+					return false;
+			}
+			else if (!ValidScalar(type, value))
+				return false;
+			copied = value;
+			return true;
+		}
 	}
 
 	std::optional<ScriptTask> ScriptTask::Start(std::shared_ptr<const VerifiedBytecode> program,
@@ -211,12 +273,6 @@ namespace bitforge::scripting
 			error = "script task argument count does not match its entry";
 			return std::nullopt;
 		}
-		if (IsStructType(root->second.signature.result))
-		{
-			error = "detached task entry points cannot return value structs yet";
-			return std::nullopt;
-		}
-
 		bool uses_structs = false;
 		bool uses_strong_objects = false;
 		bool uses_strings = false;
@@ -377,6 +433,25 @@ namespace bitforge::scripting
 		{
 			return false;
 		}
+	}
+
+	bool ScriptTask::ReadStructResult(ValueType type, StructAccess structs, StringAccess strings,
+		wi::gameplay::ObjectRuntime* runtime, StrongObjectAccess strong_objects, Scalar& value) const noexcept
+	{
+		if (!Ready() || state->result.fault != Fault::None || type != state->result_type || !IsStructType(type))
+			return false;
+		const auto function = state->program->Functions().find(state->entry);
+		if (function == state->program->Functions().end() || !structs.create)
+			return false;
+		std::size_t budget = MaxExpandedStructFields;
+		Scalar copied = 0;
+		const auto source_structs = state->structs.Access(state->strong_roots ? state->strong_roots->Access() : StrongObjectAccess{});
+		if (!CopyTaskResultValue(type, state->result.value, function->second.struct_layouts,
+			function->second.enum_cases, source_structs, structs, state->strings.Access(), strings,
+			state->strong_roots, runtime, strong_objects, copied, 1, &budget))
+			return false;
+		value = copied;
+		return true;
 	}
 
 	void ScriptTask::ReleaseStrongRoots() noexcept
@@ -591,6 +666,14 @@ namespace bitforge::scripting
 	bool ScriptTaskGroup::ReadStringResult(std::size_t index, std::string& value) const noexcept
 	{
 		return OnOwnerThread() && index < tasks.size() && tasks[index].ReadStringResult(value);
+	}
+
+	bool ScriptTaskGroup::ReadStructResult(std::size_t index, ValueType type, StructAccess structs,
+		StringAccess strings, wi::gameplay::ObjectRuntime* runtime, StrongObjectAccess strong_objects,
+		Scalar& value) const noexcept
+	{
+		return OnOwnerThread() && index < tasks.size() &&
+			tasks[index].ReadStructResult(type, structs, strings, runtime, strong_objects, value);
 	}
 
 	ScriptWorldTaskScope::ScriptWorldTaskScope(ScriptWorld& owner)
