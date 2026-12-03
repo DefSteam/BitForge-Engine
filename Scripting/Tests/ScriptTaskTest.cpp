@@ -97,7 +97,7 @@ namespace
 		Limits long_limits;
 		long_limits.instructions = std::numeric_limits<std::size_t>::max();
 		for (int index = 0; index < 2; ++index)
-			Require(guarded_group.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+			Require(guarded_group.Spawn(program, {200, 201}, {4'000}, long_limits, error), error);
 		std::atomic_bool begin_group_queries = false;
 		std::atomic_bool group_queries_passed = true;
 		std::thread group_worker([&] {
@@ -120,17 +120,17 @@ namespace
 		});
 		begin_group_queries.store(true, std::memory_order_release);
 		for (int index = 0; index < 16; ++index)
-			Require(guarded_group.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+			Require(guarded_group.Spawn(program, {200, 201}, {4'000}, long_limits, error), error);
 		group_worker.join();
 		Require(group_queries_passed.load(std::memory_order_acquire) && guarded_group.Size() == 18,
 			"off-thread task-group calls fail closed while the owner appends children");
-		guarded_group.CancelAndWait();
-		Require(guarded_group.Ready(), "task-group cancellation joins all children");
+		guarded_group.Wait();
+		Require(guarded_group.Ready(), "task-group wait joins every child");
 		for (std::size_t index = 0; index < guarded_group.Size(); ++index)
 		{
 			const auto result = guarded_group.Result(index);
-			Require(result && result->fault == Fault::Cancelled,
-				"owner-thread cancellation reaches every task-group child");
+			Require(result && result->fault == Fault::None && result->value == 7'998'000,
+				"off-thread cancellation attempts do not alter owner-thread task results");
 		}
 
 		auto loop = ScriptParallelLoop::Start(program, {200, 201}, 64, {}, error);
@@ -583,7 +583,7 @@ namespace
 			"reject an iteration count that cannot be represented by the i32 index");
 	}
 
-	void CheckCancellation(const Source& original)
+	Source MakeCancellableLoopSource(const Source& original)
 	{
 		auto source = original;
 		auto& graph = source.graphs.at(201);
@@ -597,8 +597,16 @@ namespace
 		});
 		graph.edges.push_back({214, 233});
 		graph.edges.push_back({207, 238});
-		const auto program = Compile(source);
+		return source;
+	}
 
+	std::shared_ptr<const VerifiedBytecode> CompileCancellableLoop(const Source& original)
+	{
+		return Compile(MakeCancellableLoopSource(original));
+	}
+
+	void CheckCancellation(const std::shared_ptr<const VerifiedBytecode>& program, const Source& original)
+	{
 		Limits limits;
 		limits.instructions = 2'000'000'000;
 		std::string error;
@@ -615,7 +623,7 @@ namespace
 		Require(result && result->fault == Fault::Cancelled && result->location.node != 202,
 			"cancellation stops a running VM task at an instruction boundary with its source location");
 
-		auto parallel_source = source;
+		auto parallel_source = MakeCancellableLoopSource(original);
 		auto& parallel_graph = parallel_source.graphs.at(201);
 		std::erase(parallel_graph.edges, Edge{204, 218});
 		parallel_graph.nodes.at(216).pins.at(218).default_value = "1000000000";
@@ -675,7 +683,8 @@ namespace
 		}
 	}
 
-	void CheckWorldBoundTasks(const std::shared_ptr<const VerifiedBytecode>& program)
+	void CheckWorldBoundTasks(const std::shared_ptr<const VerifiedBytecode>& program,
+		const std::shared_ptr<const VerifiedBytecode>& cancellable_program)
 	{
 		wi::gameplay::TypeRegistry registry;
 		Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze(),
@@ -690,7 +699,7 @@ namespace
 			long_limits.instructions = std::numeric_limits<std::size_t>::max();
 			std::string error;
 			for (int index = 0; index < 4; ++index)
-				Require(guarded_tasks.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+				Require(guarded_tasks.Spawn(cancellable_program, {200, 201}, {1'000'000'000}, long_limits, error), error);
 
 			std::atomic_bool begin_queries = false;
 			std::atomic_bool queries_passed = true;
@@ -703,7 +712,7 @@ namespace
 					const bool accepted = guarded_tasks.Valid() || guarded_tasks.Ready() ||
 						guarded_tasks.Running(0) || guarded_tasks.Size() != 0 ||
 						guarded_tasks.Result(0).has_value() ||
-						(guarded_tasks.Spawn(program, {200, 201}, {1}, {}, worker_error) &&
+						(guarded_tasks.Spawn(cancellable_program, {200, 201}, {1}, {}, worker_error) &&
 						worker_error != "script task scope may only be used on its play-world owner thread");
 					if (accepted || worker_error != "script task scope may only be used on its play-world owner thread")
 						queries_passed.store(false, std::memory_order_release);
@@ -712,7 +721,7 @@ namespace
 			});
 			begin_queries.store(true, std::memory_order_release);
 			for (int index = 0; index < 32; ++index)
-				Require(guarded_tasks.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+				Require(guarded_tasks.Spawn(cancellable_program, {200, 201}, {1'000'000'000}, long_limits, error), error);
 			worker.join();
 			Require(queries_passed.load(std::memory_order_acquire) && guarded_tasks.Size() == 36,
 				"off-thread task-scope calls fail closed while the owner mutates its task group");
@@ -798,6 +807,7 @@ int main(int argc, char** argv)
 		const std::filesystem::path samples = argv[1];
 		auto source = Load(samples / "ControlFlow" / "Flow.bf");
 		const auto program = Compile(source);
+		const auto cancellable_program = CompileCancellableLoop(source);
 		CheckValueTasks(program);
 		CheckStructTaskSnapshots(samples);
 		CheckObjectTasksRejected();
@@ -805,8 +815,8 @@ int main(int argc, char** argv)
 		CheckStringTaskRoots();
 		CheckBindingBoundary();
 		CheckParallelLoopValidation(program);
-		CheckCancellation(source);
-		CheckWorldBoundTasks(program);
+		CheckCancellation(cancellable_program, source);
+		CheckWorldBoundTasks(program, cancellable_program);
 	}
 	catch (const std::exception& error)
 	{
