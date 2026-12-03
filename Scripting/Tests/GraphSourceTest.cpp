@@ -4,6 +4,7 @@
 #include "Project.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -202,6 +203,33 @@ namespace
 		Require(!LoadProjectAssets(file, indexed_content, referenced_graphs, reference_problem, diagnostic) &&
 			referenced_graphs.size() == 2 && diagnostic.message.find("inside a configured content-root") != std::string::npos,
 			"project source indexing rejects references outside content-roots transactionally");
+
+		const auto move_root = std::filesystem::temp_directory_path() /
+			("bitforge-project-move-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(move_root / "ContentAssets" / "New");
+		{
+			std::ofstream asset(move_root / "ContentAssets" / "asset.txt", std::ios::binary);
+			asset << "stable asset content";
+			std::ofstream project_file(move_root / "Move.bfproj", std::ios::binary);
+			project_file << "bitforge-project 2\nname \"Move test\"\nsource-root \".\"\n"
+				"content-root \"ContentAssets\"\nasset 777 \"ContentAssets/asset.txt\"\n";
+		}
+		const auto move_project = move_root / "Move.bfproj";
+		Require(MoveProjectAsset(move_project, 777, "ContentAssets/New/renamed.txt", reference_problem, diagnostic) &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt") &&
+			!std::filesystem::exists(move_root / "ContentAssets" / "asset.txt"),
+			"project asset move updates the file");
+		{
+			std::ifstream moved_project(move_project, std::ios::binary);
+			Project moved;
+			Require(ReadProject(moved_project, moved, diagnostic) && moved.assets.size() == 1 &&
+				moved.assets[0].id == 777 && moved.assets[0].path == "ContentAssets/New/renamed.txt",
+				"project asset move preserves stable ID and updates project-relative path");
+		}
+		Require(!MoveProjectAsset(move_project, 777, "../outside.txt", reference_problem, diagnostic) &&
+			std::filesystem::exists(move_root / "ContentAssets" / "New" / "renamed.txt"),
+			"project asset move rejects paths outside the project content root");
+		std::filesystem::remove_all(move_root);
 
 		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"
 			"native-module \"invalid-name\" \"Module.cpp\"\n");

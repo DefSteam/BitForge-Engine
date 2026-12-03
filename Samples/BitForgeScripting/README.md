@@ -22,9 +22,12 @@ Build/Scripting/bitforge search Samples/BitForgeScripting/NativeDemo.bfproj "sca
 Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 500 graph 540
 Build/Scripting/bitforge references Samples/BitForgeScripting/NativeDemo.bfproj 300 member 350
 Build/Scripting/bitforge create /tmp/NewBitForgeProject "My Game"
+Build/Scripting/bitforge move-asset Project.bfproj 777001 Content/Models/renamed.mesh
 ```
 
 `search` matches asset, graph, member and pin names and node operations. ASCII letters match without case. `references` finds local and cross-asset calls to a graph and accesses to a class member. Both accept a single `.bf` or a `.bfproj`, read saved source without compiling it, and exit successfully with no output when nothing matches. Output is tab-separated with one hit per line. Columns are kind, asset ID, graph ID, node ID, pin ID, member ID, label, and source path. Unused IDs are zero. In labels and paths, backslash, tab, carriage return, and newline use the escapes `\\`, `\t`, `\r`, and `\n`.
+
+`move-asset` moves a referenced project content file and updates its project-relative path while preserving its stable ID. It rejects absolute/traversal paths and destinations outside the file's configured content root. The destination parent directory must already exist.
 
 The project discovers `.bf` source beneath each configured source root. Validation checks semantic compilation, source identities and (when supplied) layout references. `test` compiles the project, verifies its bytecode and executes the selected scalar function with a scalar result expectation and optional arguments. The command accepts decimal `f64` and full-range decimal `i64`, `u64`, and `u32` inputs and outputs. The original `f32` CLI format uses signed decimal bit payloads. The CLI provides the standard registered actor host for native calls. `compile` writes the project-wide generated C++ translation unit and header; it does not link a game executable. `create` writes a starter project with a working function that returns 42.
 

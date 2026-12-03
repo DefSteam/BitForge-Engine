@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <ostream>
 #include <set>
+#include <chrono>
 
 namespace bitforge::scripting
 {
@@ -161,6 +162,122 @@ namespace bitforge::scripting
 			write_path("output", project.output);
 		for (const auto& [key, value] : project.build_settings)
 			output << "build-setting " << std::quoted(key) << ' ' << std::quoted(value) << '\n';
+	}
+
+	bool MoveProjectAsset(const std::filesystem::path& project_file, Id asset_id,
+		const std::filesystem::path& destination, std::filesystem::path& problem_file, Diagnostic& diagnostic)
+	{
+		problem_file = project_file;
+		diagnostic = {};
+		const auto fail = [&](const std::filesystem::path& path, std::string message)
+		{
+			problem_file = path;
+			diagnostic = {0, std::move(message)};
+			return false;
+		};
+		if (asset_id == 0 || destination.empty() || destination.is_absolute() ||
+			destination.has_root_name() || std::ranges::any_of(destination,
+				[](const auto& part) { return part == ".."; }))
+			return fail(destination, "asset destination must be a project-relative path without '..'");
+
+		std::error_code error;
+		const auto project = std::filesystem::canonical(project_file, error);
+		if (error)
+			return fail(project_file, "could not resolve project file: " + error.message());
+		std::ifstream input(project, std::ios::binary);
+		Project configuration;
+		if (!input || !ReadProject(input, configuration, diagnostic))
+		{
+			problem_file = project;
+			return false;
+		}
+		const auto reference = std::ranges::find(configuration.assets, asset_id, &ProjectAssetReference::id);
+		if (reference == configuration.assets.end())
+			return fail(project, "project does not reference asset ID " + std::to_string(asset_id));
+
+		const auto source_requested = project.parent_path() / reference->path;
+		const auto source = std::filesystem::canonical(source_requested, error);
+		if (error || !std::filesystem::is_regular_file(source, error) || error)
+			return fail(source_requested, "referenced asset is not a regular file");
+		std::vector<std::filesystem::path> content_roots;
+		for (const auto& relative_root : configuration.content_roots)
+		{
+			const auto root = std::filesystem::canonical(project.parent_path() / relative_root, error);
+			if (error || !std::filesystem::is_directory(root, error) || error)
+				return fail(project.parent_path() / relative_root, "could not resolve configured content root");
+			content_roots.push_back(root);
+		}
+		const auto root = std::ranges::find_if(content_roots,
+			[&](const auto& candidate) { return IsWithin(source, candidate); });
+		if (root == content_roots.end())
+			return fail(source, "referenced asset is outside configured content roots");
+
+		const auto destination_requested = project.parent_path() / destination;
+		const auto destination_parent = std::filesystem::canonical(destination_requested.parent_path(), error);
+		if (error || !std::filesystem::is_directory(destination_parent, error) || error)
+			return fail(destination_requested.parent_path(), "asset destination parent must already exist");
+		const auto destination_file = destination_parent / destination_requested.filename();
+		if (!IsWithin(destination_file, *root))
+			return fail(destination_file, "asset destination must remain inside the same configured content root");
+		if (std::filesystem::exists(destination_file, error) || error)
+			return fail(destination_file, "asset destination already exists or cannot be checked");
+		if (destination_file == source)
+			return fail(destination_file, "asset is already at the requested path");
+
+		const auto temp = project.string() + ".bitforge-tmp-" +
+			std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+		const auto backup = project.string() + ".bitforge-backup";
+		if (std::filesystem::exists(temp, error) || error || std::filesystem::exists(backup, error) || error)
+			return fail(project, "temporary project update path is unavailable");
+		std::filesystem::rename(source, destination_file, error);
+		if (error)
+			return fail(source, "could not move asset: " + error.message());
+		const auto rollback_asset = [&]() { std::error_code ignored; std::filesystem::rename(destination_file, source, ignored); };
+		reference->path = std::filesystem::relative(destination_file, project.parent_path(), error);
+		if (error)
+		{
+			rollback_asset();
+			return fail(destination_file, "could not record the moved asset path: " + error.message());
+		}
+		{
+			std::ofstream output(temp, std::ios::binary | std::ios::trunc);
+			if (!output)
+			{
+				rollback_asset();
+				return fail(project, "could not create temporary project update");
+			}
+			WriteProject(output, configuration);
+			output.flush();
+			if (!output)
+			{
+				output.close();
+				std::filesystem::remove(temp, error);
+				rollback_asset();
+				return fail(project, "could not write temporary project update");
+			}
+		}
+		std::filesystem::rename(project, backup, error);
+		if (error)
+		{
+			const auto update_error = error.message();
+			std::filesystem::remove(temp, error);
+			rollback_asset();
+			return fail(project, "could not stage project update: " + update_error);
+		}
+		std::filesystem::rename(temp, project, error);
+		if (error)
+		{
+			const auto update_error = error.message();
+			std::error_code ignored;
+			std::filesystem::rename(backup, project, ignored);
+			std::filesystem::remove(temp, ignored);
+			rollback_asset();
+			return fail(project, "could not publish project update: " + update_error);
+		}
+		std::filesystem::remove(backup, error);
+		problem_file.clear();
+		diagnostic = {};
+		return true;
 	}
 
 	std::vector<std::string_view> RequiredProjectModules(const Project& project)

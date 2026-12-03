@@ -50,4 +50,8 @@ namespace bitforge::scripting
 	// for each manual compile so externally edited files don't yield stale assets.
 	bool LoadProjectAssets(const std::filesystem::path& file, const Project& project,
 		std::map<Id, SourceAsset>& assets, std::filesystem::path& problem_file, Diagnostic& diagnostic);
+	// Move a referenced content file and atomically update its project-relative path,
+	// preserving the stable ID. Destinations must remain under a configured content root.
+	bool MoveProjectAsset(const std::filesystem::path& project_file, Id asset_id,
+		const std::filesystem::path& destination, std::filesystem::path& problem_file, Diagnostic& diagnostic);
 }

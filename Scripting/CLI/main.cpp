@@ -34,6 +34,15 @@ using namespace bitforge::scripting;
 
 namespace
 {
+	std::filesystem::path PathFromUtf8(std::string_view text)
+	{
+		std::u8string encoded;
+		encoded.reserve(text.size());
+		for (const auto ch : text)
+			encoded.push_back(static_cast<char8_t>(static_cast<unsigned char>(ch)));
+		return std::filesystem::path(encoded);
+	}
+
 	int Report(const std::filesystem::path& path, Diagnostic diagnostic)
 	{
 		if (!path.empty())
@@ -760,6 +769,7 @@ namespace
 	void Usage()
 	{
 		std::cerr << "Usage: bitforge create <new-directory> [name]\n"
+			"       bitforge move-asset <project.bfproj> <asset-id> <new-project-relative-path>\n"
 			"       bitforge validate <asset.bf> [layout.bflayout]\n"
 			"       bitforge validate <project.bfproj>\n"
 			"       bitforge compile <asset.bf|project.bfproj> <output-directory>\n"
@@ -789,6 +799,23 @@ int main(int argc, char** argv)
 				return 2;
 			}
 			return CreateCommand(argv[2], argc == 4 ? argv[3] : "");
+		}
+		if (command == "move-asset")
+		{
+			if (argc != 5)
+			{
+				Usage();
+				return 2;
+			}
+			Id asset_id = 0;
+			if (!ParseId(argv[3], asset_id) || asset_id == 0)
+				return Report(argv[2], {0, "asset ID must be a nonzero integer"});
+			std::filesystem::path problem;
+			Diagnostic diagnostic;
+			if (!MoveProjectAsset(argv[2], asset_id, PathFromUtf8(argv[4]), problem, diagnostic))
+				return Report(problem, std::move(diagnostic));
+			std::cout << "Moved project asset " << asset_id << " to " << argv[4] << '\n';
+			return 0;
 		}
 		if (command == "test")
 		{
