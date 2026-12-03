@@ -396,30 +396,57 @@ namespace
 		wi::gameplay::TypeRegistry registry;
 		Require(wi::gameplay::RegisterExampleActorType(registry) && registry.Freeze(),
 			"register the world task actor type");
+		{
+			wi::scene::Scene guarded_scene;
+			ScriptWorld guarded_world(guarded_scene, registry);
+			Require(guarded_world.Start({}), "start task-scope affinity world");
+			ScriptWorldTaskScope guarded_tasks(guarded_world);
+			Require(guarded_tasks.Valid(), "create owner-thread task scope");
+			Limits long_limits;
+			long_limits.instructions = std::numeric_limits<std::size_t>::max();
+			std::string error;
+			for (int index = 0; index < 4; ++index)
+				Require(guarded_tasks.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+
+			std::atomic_bool begin_queries = false;
+			std::atomic_bool queries_passed = true;
+			std::thread worker([&] {
+				while (!begin_queries.load(std::memory_order_acquire))
+					std::this_thread::yield();
+				for (int iteration = 0; iteration < 10000; ++iteration)
+				{
+					std::string worker_error;
+					const bool accepted = guarded_tasks.Valid() || guarded_tasks.Ready() ||
+						guarded_tasks.Running(0) || guarded_tasks.Size() != 0 ||
+						guarded_tasks.Result(0).has_value() ||
+						(guarded_tasks.Spawn(program, {200, 201}, {1}, {}, worker_error) &&
+						worker_error != "script task scope may only be used on its play-world owner thread");
+					if (accepted || worker_error != "script task scope may only be used on its play-world owner thread")
+						queries_passed.store(false, std::memory_order_release);
+					guarded_tasks.Wait();
+				}
+			});
+			begin_queries.store(true, std::memory_order_release);
+			for (int index = 0; index < 32; ++index)
+				Require(guarded_tasks.Spawn(program, {200, 201}, {1'000'000'000}, long_limits, error), error);
+			worker.join();
+			Require(queries_passed.load(std::memory_order_acquire) && guarded_tasks.Size() == 36,
+				"off-thread task-scope calls fail closed while the owner mutates its task group");
+			guarded_world.Stop();
+			Require(guarded_tasks.Ready(), "world stop joins the affinity stress group's tasks");
+			for (std::size_t index = 0; index < guarded_tasks.Size(); ++index)
+			{
+				const auto result = guarded_tasks.Result(index);
+				Require(result && result->fault == Fault::Cancelled,
+					"world stop cancels every task in the affinity stress group");
+			}
+		}
+
 		wi::scene::Scene scene;
 		ScriptWorld world(scene, registry);
 		Require(world.Start({}), "start empty task play world");
 		ScriptWorldTaskScope tasks(world);
 		Require(tasks.Valid(), "attach a task scope to the running play world");
-		bool worker_valid = true;
-		bool worker_ready = true;
-		bool worker_running = true;
-		bool worker_has_result = true;
-		std::size_t worker_size = 1;
-		std::string worker_error;
-		std::thread worker([&] {
-			worker_valid = tasks.Valid();
-			worker_ready = tasks.Ready();
-			worker_running = tasks.Running(0);
-			worker_size = tasks.Size();
-			worker_has_result = tasks.Result(0).has_value();
-			tasks.Wait();
-			worker_valid = worker_valid || tasks.Spawn(program, {200, 201}, {1}, {}, worker_error);
-		});
-		worker.join();
-		Require(!worker_valid && !worker_ready && !worker_running && !worker_has_result && worker_size == 0 &&
-			worker_error == "script task scope may only be used on its play-world owner thread",
-			"reject task-scope access and spawning from a worker thread without touching group state");
 		Limits limits;
 		limits.instructions = std::numeric_limits<std::size_t>::max();
 		std::string error;
