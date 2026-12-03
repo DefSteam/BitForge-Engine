@@ -67,7 +67,7 @@ namespace bitforge::editor
 		constexpr std::size_t search_limit = 100;
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
-			"multiply", "divide", "equal", "less", "native", "member_get", "member_set",
+			"multiply", "divide", "equal", "less", "native", "property_get", "property_set", "member_get", "member_set",
 			"convert to i32", "convert to u32", "convert to f32", "convert to f64", "convert to i64", "convert to u64",
 			"try convert", "bit_and", "bit_or", "bit_xor", "bit_not", "shift_left", "shift_right",
 			"not_equal", "less_equal", "greater", "greater_equal", "bool_and", "bool_or", "bool_xor", "bool_not",
@@ -208,7 +208,7 @@ namespace bitforge::editor
 		veyra::UIContext ui;
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list,
-			native_function_list;
+			native_member_list;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
 		std::array<veyra::WidgetHandle, 6> function_controls;
@@ -276,12 +276,13 @@ namespace bitforge::editor
 		};
 		std::vector<StructNodeOption> struct_node_options;
 		std::vector<Id> assets_in_ui, graphs_in_ui, members_in_ui;
-		struct NativeFunctionOption
+		struct NativeMemberOption
 		{
+			enum class Kind { Function, Property } kind = Kind::Function;
 			wi::gameplay::TypeId type = 0;
 			wi::gameplay::MemberId member = 0;
 		};
-		std::vector<NativeFunctionOption> native_function_options;
+		std::vector<NativeMemberOption> native_member_options;
 		std::map<Id,std::string> debug_instance_values;
 		Id selected_member = 0;
 		Id graph = 0;
@@ -493,7 +494,7 @@ namespace bitforge::editor
 				std::vector<std::string>(scalar_types.begin(),scalar_types.end())),172,187,72,29,true);
 			Button("Add node",Action::AddNode,10,222,112,true);
 			Button("Delete node",Action::DeleteNode,128,222,116,true);
-			native_function_list = Place(ui.create_dropdown(controls,{"Registered native function"}),
+			native_member_list = Place(ui.create_dropdown(controls,{"Registered native member"}),
 				10,255,rail-20,29,true);
 			inspector = Place(ui.create_text_box(controls,"Select a pin"),10,287,rail-20,26,true);
 			default_field = Place(ui.create_editable_text(controls,""),10,317,rail-20,29,true);
@@ -732,16 +733,17 @@ namespace bitforge::editor
 			(void)ui.set_options(node_list, std::move(node_names), selected_node);
 		}
 
-		void RefreshNativeFunctions()
+		void RefreshNativeMembers()
 		{
 			if (!built)
 				return;
-			std::optional<std::pair<wi::gameplay::TypeId, wi::gameplay::MemberId>> previous;
-			if (const auto selected = ui.selected_index(native_function_list);
-				selected && selected.value() < native_function_options.size())
+			std::optional<std::tuple<NativeMemberOption::Kind, wi::gameplay::TypeId,
+				wi::gameplay::MemberId>> previous;
+			if (const auto selected = ui.selected_index(native_member_list);
+				selected && selected.value() < native_member_options.size())
 			{
-				const auto& option = native_function_options[selected.value()];
-				previous = std::pair{option.type, option.member};
+				const auto& option = native_member_options[selected.value()];
+				previous = std::tuple{option.kind, option.type, option.member};
 			}
 
 			std::set<wi::gameplay::TypeId> receiver_types{wi::gameplay::ACTOR_COMPONENT_TYPE};
@@ -762,7 +764,7 @@ namespace bitforge::editor
 					}
 			}
 
-			native_function_options.clear();
+			native_member_options.clear();
 			std::vector<std::string> labels;
 			std::size_t selected_index = 0;
 			for (const auto type : receiver_types)
@@ -770,13 +772,13 @@ namespace bitforge::editor
 				const auto* receiver = registry.FindType(type);
 				if (!receiver)
 					continue;
-				std::set<wi::gameplay::MemberId> seen;
+			std::set<wi::gameplay::MemberId> seen_functions, seen_properties;
 				for (auto owner = receiver; owner != nullptr;
 					owner = owner->base_type != 0 ? registry.FindType(owner->base_type) : nullptr)
 				{
 					for (const auto& function : owner->functions)
 					{
-						if (!seen.insert(function.id).second)
+						if (!seen_functions.insert(function.id).second)
 							continue;
 						std::string label = function.name + "(";
 						bool supported = true;
@@ -799,18 +801,33 @@ namespace bitforge::editor
 						label += ") -> ";
 						label += *result_type == ValueType::Void ? "void" : TypeName(*result_type);
 						label += " · " + receiver->name + " [" + std::to_string(function.id) + "]";
-						const auto option_index = native_function_options.size();
-						native_function_options.push_back({type, function.id});
+						const auto option_index = native_member_options.size();
+						native_member_options.push_back({NativeMemberOption::Kind::Function, type, function.id});
 						labels.push_back(std::move(label));
-						if (previous == std::pair{type, function.id})
+						if (previous == std::tuple{NativeMemberOption::Kind::Function, type, function.id})
+							selected_index = option_index;
+					}
+					for (const auto& property : owner->properties)
+					{
+						if (!seen_properties.insert(property.id).second)
+							continue;
+						const auto value_type = ScriptPropertyValueType(property.type);
+						if (!value_type)
+							continue;
+						std::string label = "Property " + property.name + ": " + TypeName(*value_type);
+						label += " · " + receiver->name + " [" + std::to_string(property.id) + "]";
+						const auto option_index = native_member_options.size();
+						native_member_options.push_back({NativeMemberOption::Kind::Property, type, property.id});
+						labels.push_back(std::move(label));
+						if (previous == std::tuple{NativeMemberOption::Kind::Property, type, property.id})
 							selected_index = option_index;
 					}
 				}
 			}
 			if (labels.empty())
-				labels.emplace_back("No registered native functions");
-			(void)ui.set_options(native_function_list, std::move(labels), selected_index);
-			(void)ui.set_enabled(native_function_list, !native_function_options.empty());
+				labels.emplace_back("No registered native members");
+			(void)ui.set_options(native_member_list, std::move(labels), selected_index);
+			(void)ui.set_enabled(native_member_list, !native_member_options.empty());
 		}
 
 		void RefreshMembers()
@@ -818,7 +835,7 @@ namespace bitforge::editor
 			if (!built)
 				return;
 			RefreshPinTypes();
-			RefreshNativeFunctions();
+			RefreshNativeMembers();
 			members_in_ui.clear();
 			members_in_ui.push_back(0);
 			std::vector<std::string> labels{"New variable"};
@@ -2454,46 +2471,24 @@ namespace bitforge::editor
 						(type == "object" || type == "strong_object") ? "null" : "0");
 				node.metadata["local"] = std::to_string(local->first);
 			}
-			else if (op == "native")
+			else if (op == "native" || op == "property_get" || op == "property_set")
 			{
-				const auto native_choice = ui.selected_index(native_function_list);
-				if (!native_choice || native_choice.value() >= native_function_options.size())
+				const auto native_choice = ui.selected_index(native_member_list);
+				if (!native_choice || native_choice.value() >= native_member_options.size())
 				{
-					Status("Select a registered native function first.");
+					Status("Select a registered native function or property first.");
 					return;
 				}
-				const auto& option = native_function_options[native_choice.value()];
-				const auto* function = registry.FindFunction(option.type, option.member);
-				if (!function)
+				const auto& option = native_member_options[native_choice.value()];
+				const bool function_option = option.kind == NativeMemberOption::Kind::Function;
+				if ((op == "native") != function_option)
 				{
-					Status("The selected native function is no longer registered.");
-					RefreshNativeFunctions();
+					Status(op == "native" ? "Choose a registered function for a native call." :
+						"Choose a registered property for property access.");
 					return;
 				}
-				for (std::size_t i = 0; i < function->parameters.size(); ++i)
-				{
-					const auto value_type = ScriptPropertyValueType(function->parameters[i]);
-					if (!value_type)
-					{
-						Status("The selected native function has an unsupported argument type.");
-						return;
-					}
-					const std::string pin_type = TypeName(*value_type);
-					const std::string pin_name = "arg" + std::to_string(i);
-					const std::string default_value = *value_type == ValueType::Bool ? "false" :
-						*value_type == ValueType::String ? "" : IsObjectType(*value_type) ? "null" : "0";
-					add(DataIn, pin_name.c_str(), pin_type.c_str(), default_value.c_str());
-				}
-				if (function->has_result)
-				{
-					const auto value_type = ScriptPropertyValueType(function->result_type);
-					if (!value_type || *value_type == ValueType::Void)
-					{
-						Status("The selected native function has an unsupported result type.");
-						return;
-					}
-					const std::string result_type = TypeName(*value_type);
-					const auto local = std::ranges::find_if(current->nodes, [&](const auto& entry) {
+				const auto find_result_local = [&](std::string_view result_type) {
+					return std::ranges::find_if(current->nodes, [&](const auto& entry) {
 						if (entry.second.operation != "local")
 							return false;
 						return std::ranges::any_of(entry.second.pins, [&](const auto& pin) {
@@ -2501,12 +2496,79 @@ namespace bitforge::editor
 								pin.second.type == result_type;
 						});
 					});
+				};
+				if (op == "native")
+				{
+					const auto* function = registry.FindFunction(option.type, option.member);
+					if (!function)
+					{
+						Status("The selected native function is no longer registered.");
+						RefreshNativeMembers();
+						return;
+					}
+					for (std::size_t i = 0; i < function->parameters.size(); ++i)
+					{
+						const auto value_type = ScriptPropertyValueType(function->parameters[i]);
+						if (!value_type)
+						{
+							Status("The selected native function has an unsupported argument type.");
+							return;
+						}
+						const std::string pin_type = TypeName(*value_type);
+						const std::string pin_name = "arg" + std::to_string(i);
+						const std::string default_value = *value_type == ValueType::Bool ? "false" :
+							*value_type == ValueType::String ? "" : IsObjectType(*value_type) ? "null" : "0";
+						add(DataIn, pin_name.c_str(), pin_type.c_str(), default_value.c_str());
+					}
+					if (function->has_result)
+					{
+						const auto value_type = ScriptPropertyValueType(function->result_type);
+						if (!value_type || *value_type == ValueType::Void)
+						{
+							Status("The selected native function has an unsupported result type.");
+							return;
+						}
+						const std::string result_type = TypeName(*value_type);
+					const auto local = find_result_local(result_type);
 					if (local == current->nodes.end())
 					{
 						Status("Add a local of type " + result_type + " before adding this native call.");
 						return;
 					}
-					node.metadata["result"] = std::to_string(local->first);
+						node.metadata["result"] = std::to_string(local->first);
+				}
+			}
+				else
+				{
+					const auto* property = registry.FindProperty(option.type, option.member);
+					if (!property)
+					{
+						Status("The selected native property is no longer registered.");
+						RefreshNativeMembers();
+						return;
+					}
+					const auto value_type = ScriptPropertyValueType(property->type);
+					if (!value_type || *value_type == ValueType::Void)
+					{
+						Status("The selected native property has an unsupported value type.");
+						return;
+					}
+					const std::string pin_type = TypeName(*value_type);
+					if (op == "property_get")
+					{
+						const auto local = find_result_local(pin_type);
+						if (local == current->nodes.end())
+						{
+							Status("Add a local of type " + pin_type + " before reading this property.");
+							return;
+						}
+						node.metadata["result"] = std::to_string(local->first);
+					}
+					else
+					{
+						const std::string default_value = *value_type == ValueType::Bool ? "false" : "0";
+						add(DataIn, "arg0", pin_type.c_str(), default_value.c_str());
+					}
 				}
 				exec();
 				node.metadata["type"] = std::to_string(option.type);

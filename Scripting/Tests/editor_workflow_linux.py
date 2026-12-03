@@ -443,6 +443,34 @@ with log.open("w") as output:
             see("Native patch active")
             cli = args.editor.parent.parent / "Scripting" / "bitforge"
             subprocess.run([str(cli), "test", str(entry), "918273645001", "918273645002", "0"], check=True)
+            click(1100,320) # Choose the inherited ActorComponent.health property.
+            for _ in range(9):
+                keyboard("Down")
+            keyboard("Return")
+            click(1100,251)
+            for _ in range(12):
+                keyboard("Down")
+            keyboard("Return")
+            click(1100,288) # Add property_get.
+            click(510,26)
+            see("Graph saved")
+            saved = graph.read_text()
+            property_get = re.search(r'  node \d+ "property_get"\n(.*?)  endnode', saved, re.S)
+            assert property_get and 'meta "member" "11911054959452119741"' in property_get[1]
+            assert 'meta "type" "5501781180575623304"' in property_get[1]
+            assert 'meta "result" "918273645005"' in property_get[1]
+            click(1100,251)
+            for _ in range(13):
+                keyboard("Down")
+            keyboard("Return")
+            click(1100,288) # Add property_set with a typed value pin.
+            click(510,26)
+            wait_for(lambda: text().count("Graph saved") >= 3)
+            saved = graph.read_text()
+            property_set = re.search(r'  node \d+ "property_set"\n(.*?)  endnode', saved, re.S)
+            assert property_set and 'meta "member" "11911054959452119741"' in property_set[1]
+            assert 'meta "type" "5501781180575623304"' in property_set[1]
+            assert 'data-in "arg0" "i32" "0"' in property_set[1]
             capture("native-overload-authoring.png")
         elif args.mode=="dev":
             click(585,26)
