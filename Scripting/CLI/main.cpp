@@ -366,10 +366,7 @@ namespace
 			return Report(problem, std::move(diagnostic));
 
 		auto sources = SourcePointers(assets);
-		std::vector<std::string_view> native_modules;
-		native_modules.reserve(project.native_modules.size());
-		for (const auto& module : project.native_modules)
-			native_modules.push_back(module.name);
+		const auto native_modules = RequiredProjectModules(project);
 		wi::gameplay::TypeRegistry registry;
 		BindingSignatures bindings;
 		ProgramIR program;
@@ -896,10 +893,7 @@ int main(int argc, char** argv)
 			if (command == "compile" || command == "validate" || command == "ir" || emit_cpp)
 			{
 				auto sources = SourcePointers(assets);
-				std::vector<std::string_view> native_modules;
-				native_modules.reserve(project.native_modules.size());
-				for (const auto& module : project.native_modules)
-					native_modules.push_back(module.name);
+				const auto native_modules = RequiredProjectModules(project);
 				return CompileCommand(path, sources, native_modules, command, destination);
 			}
 			return Report(path, {0, "unsupported command for project"});

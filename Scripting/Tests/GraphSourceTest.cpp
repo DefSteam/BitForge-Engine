@@ -152,7 +152,8 @@ namespace
 		packaged.toolchain = "toolchains/Linux.cmake";
 		packaged.target = "Linux";
 		packaged.output = "Artifacts/Development";
-		packaged.modules.emplace_back("engine.gameplay");
+		packaged.modules.emplace_back("bitforge.gameplay.ActorComponentModule");
+		packaged.modules.emplace_back("SampleGameplay");
 		packaged.native_modules.push_back({"SampleGameplay", "Native/Gameplay.cpp"});
 		packaged.build_settings.emplace("optimization", "speed");
 		std::ostringstream package_output;
@@ -170,6 +171,15 @@ namespace
 			package_round_trip.native_modules[0].source == packaged.native_modules[0].source &&
 			package_round_trip.build_settings == packaged.build_settings,
 			"project package configuration fields round-trip");
+		const auto required_modules = RequiredProjectModules(package_round_trip);
+		Require(required_modules.size() == 2 &&
+			required_modules[0] == "bitforge.gameplay.ActorComponentModule" &&
+			required_modules[1] == "SampleGameplay",
+			"explicit project modules select required registrations");
+		package_round_trip.modules.clear();
+		const auto legacy_required_modules = RequiredProjectModules(package_round_trip);
+		Require(legacy_required_modules.size() == 1 && legacy_required_modules[0] == "SampleGameplay",
+			"projects without module records require all declared native modules");
 
 		std::istringstream invalid_module("bitforge-project 1\nname \"Invalid\"\nsource-root \"Source\"\n"
 			"native-module \"invalid-name\" \"Module.cpp\"\n");

@@ -139,6 +139,24 @@ namespace bitforge::scripting
 			output << "build-setting " << std::quoted(key) << ' ' << std::quoted(value) << '\n';
 	}
 
+	std::vector<std::string_view> RequiredProjectModules(const Project& project)
+	{
+		std::vector<std::string_view> result;
+		if (!project.modules.empty())
+		{
+			result.reserve(project.modules.size());
+			for (const auto& module : project.modules)
+				result.push_back(module);
+		}
+		else
+		{
+			result.reserve(project.native_modules.size());
+			for (const auto& module : project.native_modules)
+				result.push_back(module.name);
+		}
+		return result;
+	}
+
 	bool LoadProjectAssets(const std::filesystem::path& file, const Project& project,
 		std::map<Id, SourceAsset>& assets, std::filesystem::path& problem_file, Diagnostic& diagnostic)
 	{

@@ -17,6 +17,8 @@ int main()
 	if (!registry.HasModule(StableId("SampleGameplay"), "SampleGameplay") ||
 		registry.FindType(native_actor_type) == nullptr)
 		return 2;
+	if (registry.HasModule(StableId("OptionalGameplay"), "OptionalGameplay"))
+		return 17;
 
 	wi::scene::Scene scene;
 	scene.Entity_CreateTransform("Non-actor query target");

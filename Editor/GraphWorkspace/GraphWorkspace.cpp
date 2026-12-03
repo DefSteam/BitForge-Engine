@@ -3315,9 +3315,7 @@ namespace bitforge::editor
 			std::vector<std::string_view> native_modules;
 			if (!project_file.empty())
 			{
-				native_modules.reserve(files.Configuration().native_modules.size());
-				for (const auto& module : files.Configuration().native_modules)
-					native_modules.push_back(module.name);
+				native_modules = RequiredProjectModules(files.Configuration());
 				if (!HasProjectNativeModules(registry, native_modules))
 				{
 					Report({{}, "This project uses native modules that are not linked into this BitForge Editor build. Configure CMake with this .bfproj and reopen it."});

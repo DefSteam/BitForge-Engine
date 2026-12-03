@@ -33,18 +33,32 @@ add_executable(bitforge CLI/main.cpp)
 target_link_libraries(bitforge PRIVATE BitForgeScriptCppBackend BitForgeScriptValues WickedEngine)
 bitforge_enable_exceptions(bitforge)
 
-# Project native modules are statically linked into every host that needs their
-# registrations. This keeps callback code and the engine ABI in one executable
-# lifetime and avoids a second runtime module loader.
+# Required project native modules are statically linked into each host. This
+# keeps callback code and the engine ABI in one executable lifetime and avoids
+# a second runtime module loader.
 set(bitforge_project_module_sources)
 set(bitforge_project_module_names)
+set(bitforge_project_declared_module_names)
+set(bitforge_project_requested_module_names)
 set(bitforge_project_module_declarations "")
 set(bitforge_project_module_entries "")
+set(bitforge_project_default_module_entries "")
 set(bitforge_native_project_root "")
 set(bitforge_project_native_optimization "default")
 set(bitforge_project_native_lto "off")
 if(BITFORGE_PROJECT_FILE)
     get_filename_component(bitforge_native_project_root "${BITFORGE_PROJECT_FILE}" DIRECTORY)
+    file(STRINGS "${BITFORGE_PROJECT_FILE}" bitforge_project_module_records REGEX "^module ")
+    foreach(record IN LISTS bitforge_project_module_records)
+        if(NOT record MATCHES "^module \"([^\"]+)\"$")
+            message(FATAL_ERROR "Malformed module record in ${BITFORGE_PROJECT_FILE}: ${record}")
+        endif()
+        set(module_name "${CMAKE_MATCH_1}")
+        if(module_name IN_LIST bitforge_project_requested_module_names)
+            message(FATAL_ERROR "BitForge project repeats module '${module_name}'")
+        endif()
+        list(APPEND bitforge_project_requested_module_names "${module_name}")
+    endforeach()
     file(STRINGS "${BITFORGE_PROJECT_FILE}" bitforge_project_native_settings REGEX "^build-setting ")
     set(bitforge_project_setting_keys)
     foreach(record IN LISTS bitforge_project_native_settings)
@@ -78,9 +92,10 @@ if(BITFORGE_PROJECT_FILE)
         endif()
         set(module_name "${CMAKE_MATCH_1}")
         set(module_path "${CMAKE_MATCH_2}")
-        if(module_name IN_LIST bitforge_project_module_names)
+        if(module_name IN_LIST bitforge_project_declared_module_names)
             message(FATAL_ERROR "BitForge project repeats native module '${module_name}'")
         endif()
+        list(APPEND bitforge_project_declared_module_names "${module_name}")
         if(module_path MATCHES ";")
             message(FATAL_ERROR "Semicolons are not supported in BitForge native-module paths")
         endif()
@@ -88,27 +103,57 @@ if(BITFORGE_PROJECT_FILE)
         if(NOT EXISTS "${module_source}")
             message(FATAL_ERROR "BitForge native module source does not exist: ${module_source}")
         endif()
-        list(APPEND bitforge_project_module_names "${module_name}")
-        list(APPEND bitforge_project_module_sources "${module_source}")
-        string(APPEND bitforge_project_module_declarations
-            "bool RegisterBitForgeNativeModule_${module_name}(wi::gameplay::TypeRegistry& registry) noexcept;\n")
-        string(APPEND bitforge_project_module_entries
-            "\t{\"${module_name}\", wi::gameplay::StableId(\"${module_name}\"), &RegisterBitForgeNativeModule_${module_name}},\n")
+        if(NOT bitforge_project_requested_module_names OR module_name IN_LIST bitforge_project_requested_module_names)
+            list(APPEND bitforge_project_module_names "${module_name}")
+            list(APPEND bitforge_project_module_sources "${module_source}")
+            string(APPEND bitforge_project_module_declarations
+                "bool RegisterBitForgeNativeModule_${module_name}(wi::gameplay::TypeRegistry& registry) noexcept;\n")
+            string(APPEND bitforge_project_module_entries
+                "\t{\"${module_name}\", wi::gameplay::StableId(\"${module_name}\"), &RegisterBitForgeNativeModule_${module_name}},\n")
+        endif()
+    endforeach()
+endif()
+foreach(required_module IN LISTS bitforge_project_requested_module_names)
+    if(NOT required_module IN_LIST bitforge_project_declared_module_names AND
+        NOT required_module STREQUAL "bitforge.gameplay.ActorComponentModule")
+        message(FATAL_ERROR "BitForge project module '${required_module}' has no linked native-module source or built-in registration")
+    endif()
+endforeach()
+list(LENGTH bitforge_project_requested_module_names bitforge_project_requested_module_count)
+if(bitforge_project_requested_module_count EQUAL 0)
+    set(bitforge_project_default_module_entries "${bitforge_project_module_entries}")
+else()
+    foreach(required_module IN LISTS bitforge_project_requested_module_names)
+        if(required_module IN_LIST bitforge_project_module_names)
+            string(APPEND bitforge_project_default_module_entries
+                "\t{\"${required_module}\", wi::gameplay::StableId(\"${required_module}\"), &RegisterBitForgeNativeModule_${required_module}},\n")
+        endif()
     endforeach()
 endif()
 list(LENGTH bitforge_project_module_names bitforge_project_module_count)
+if(bitforge_project_requested_module_count EQUAL 0)
+    set(bitforge_project_default_module_count "${bitforge_project_module_count}")
+else()
+    set(bitforge_project_default_module_count 0)
+    foreach(module_name IN LISTS bitforge_project_module_names)
+        if(module_name IN_LIST bitforge_project_requested_module_names)
+            math(EXPR bitforge_project_default_module_count "${bitforge_project_default_module_count} + 1")
+        endif()
+    endforeach()
+endif()
 set(bitforge_project_module_registry "${CMAKE_CURRENT_BINARY_DIR}/BitForgeProjectNativeModules.cpp")
 file(WRITE "${bitforge_project_module_registry}"
     "#include \"NativeModule.h\"\n#include <array>\n#include <string>\n\n"
     "${bitforge_project_module_declarations}\n"
     "namespace {\nstruct ModuleEntry { std::string_view name; wi::gameplay::ModuleId id; bool (*register_types)(wi::gameplay::TypeRegistry&) noexcept; };\n"
     "constexpr std::array<ModuleEntry, ${bitforge_project_module_count}> modules{{\n${bitforge_project_module_entries}}};\n}\n\n"
+    "namespace {\nconstexpr std::array<ModuleEntry, ${bitforge_project_default_module_count}> default_modules{{\n${bitforge_project_default_module_entries}}};\n}\n\n"
     "namespace bitforge::scripting {\n"
     "bool RegisterProjectNativeModules(wi::gameplay::TypeRegistry& registry, std::span<const std::string_view> requested) noexcept {\n"
-    "\tfor (const auto name : requested) { bool found = false; for (const auto& module : modules) { if (module.name != name) continue; if (!registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false; found = true; break; } if (!found) return false; }\n"
+    "\tfor (const auto name : requested) { if (registry.HasModule(wi::gameplay::StableId(name), name)) continue; bool found = false; for (const auto& module : modules) { if (module.name != name) continue; if (!registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false; found = true; break; } if (!found) return false; }\n"
     "\treturn true;\n}\n"
     "bool RegisterAllProjectNativeModules(wi::gameplay::TypeRegistry& registry) noexcept {\n"
-    "\tfor (const auto& module : modules) if (!registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false;\n"
+    "\tfor (const auto& module : default_modules) if (!registry.HasModule(module.id, module.name) && !registry.RegisterModule({module.id, std::string(module.name), module.register_types})) return false;\n"
     "\treturn true;\n}\n}\n")
 
 add_library(BitForgeNativeModules STATIC EXCLUDE_FROM_ALL
@@ -235,7 +280,6 @@ if(BITFORGE_PROJECT_FILE)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" game-source bitforge_project_game_sources)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" source-root bitforge_project_source_roots)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" content-root bitforge_project_content_roots)
-    bitforge_project_records("${BITFORGE_PROJECT_FILE}" module bitforge_project_modules)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" target bitforge_project_targets)
     bitforge_project_records("${BITFORGE_PROJECT_FILE}" output bitforge_project_outputs)
     list(LENGTH bitforge_project_names bitforge_project_name_count)
@@ -253,9 +297,6 @@ if(BITFORGE_PROJECT_FILE)
     endif()
     if(NOT bitforge_project_source_roots)
         message(FATAL_ERROR "A packaged BitForge project requires at least one source-root")
-    endif()
-    if(bitforge_project_modules)
-        message(FATAL_ERROR "Legacy project module records are not mapped by this monolithic package target; use native-module source records for C++ registrations")
     endif()
     list(LENGTH bitforge_project_targets bitforge_project_target_count)
     if(bitforge_project_target_count GREATER 1)

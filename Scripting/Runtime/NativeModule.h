@@ -7,9 +7,10 @@
 
 namespace bitforge::scripting
 {
-	// Project module sources are statically linked into the configured CLI,
-	// editor, and game targets. Their registration callback code therefore shares
-	// the host engine ABI and remains loaded for the host's lifetime.
+	// Selected project module sources are statically linked into the configured CLI,
+	// editor, and game targets. Project `module` records select required registry
+	// names; without them, every declared native-module source is required.
+	// Callback code shares the host engine ABI and remains loaded for its lifetime.
 	bool RegisterProjectNativeModules(wi::gameplay::TypeRegistry& registry,
 		std::span<const std::string_view> requested) noexcept;
 	bool RegisterAllProjectNativeModules(wi::gameplay::TypeRegistry& registry) noexcept;
@@ -25,7 +26,8 @@ namespace bitforge::scripting
 }
 
 // Each `native-module "Name" "path.cpp"` project record names one source
-// file implementing this symbol. The generated project module table invokes
-// it explicitly during registry startup.
+// file implementing this symbol. A matching `module "Name"` record makes the
+// registration required for that project. The generated table invokes it at
+// registry startup.
 #define BITFORGE_NATIVE_MODULE(name) \
 	bool RegisterBitForgeNativeModule_##name(::wi::gameplay::TypeRegistry& registry) noexcept

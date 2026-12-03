@@ -35,6 +35,10 @@ namespace bitforge::scripting
 	bool ReadProject(std::istream& input, Project& project, Diagnostic& diagnostic);
 	void WriteProject(std::ostream& output, const Project& project);
 
+	// Explicit module records select required registrations. Older projects without
+	// them continue to request every declared native-module source.
+	std::vector<std::string_view> RequiredProjectModules(const Project& project);
+
 	// Index the project's authoring source by stable asset ID. Re-read from disk
 	// for each manual compile so externally edited files don't yield stale assets.
 	bool LoadProjectAssets(const std::filesystem::path& file, const Project& project,
