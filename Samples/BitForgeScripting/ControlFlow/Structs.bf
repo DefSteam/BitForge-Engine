@@ -510,3 +510,19 @@ graph 5600 function "Replace strong object in struct"
   edge 5604 5607
   edge 5608 5611
 endgraph
+graph 5701 function "Parallel label"
+  node 5702 "entry"
+    pin 5703 exec-out "then" "" ""
+    endpin
+    pin 5704 data-out "index" "i32" ""
+      meta "index" "0"
+    endpin
+  endnode
+  node 5705 "return"
+    pin 5706 exec-in "in" "" ""
+    endpin
+    pin 5707 data-in "value" "string" "Café"
+    endpin
+  endnode
+  edge 5703 5706
+endgraph

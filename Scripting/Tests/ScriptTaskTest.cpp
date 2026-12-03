@@ -369,6 +369,18 @@ namespace
 			Require(parallel_result_strings.Access().Read(fields[1].value, label) && label == "Café",
 				"parallel struct result copying retains nested string data");
 		}
+		auto string_parallel = ScriptParallelLoop::Start(program, {5200, 5701}, 8, {}, error);
+		Require(string_parallel.has_value(), error.empty() ? "failed to start string-result parallel loop" : error);
+		string_parallel->Wait();
+		for (std::size_t index = 0; index < string_parallel->Size(); ++index)
+		{
+			std::string label;
+			Require(string_parallel->ReadStringResult(index, label) && label == "Café",
+				"parallel string results copy from per-index storage");
+		}
+		std::string wrong_string;
+		Require(!string_parallel->ReadStringResult(string_parallel->Size(), wrong_string),
+			"parallel string result reads reject an out-of-range index");
 		Scalar invalid_parallel_item = 0;
 		Require(!struct_result_parallel->ReadStructResult(0, StructType(5292),
 			parallel_result_structs.Access(), parallel_result_strings.Access(), invalid_parallel_item),
