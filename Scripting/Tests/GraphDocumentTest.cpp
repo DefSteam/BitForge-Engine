@@ -308,6 +308,31 @@ namespace
 		Require(Compile(inputs, {}, program, error) &&
 			program.functions.at({100, 101}).signature == Signature{{ValueType::U32}, ValueType::U32},
 			"authored graph uses the new signature and callee");
+
+		auto recoverable_source = sample->Current().logic;
+		recoverable_source.graphs.at(101).nodes.at(104).pins.at(106).type = "u32";
+		auto recoverable_draft = GraphDocument::Create(std::move(recoverable_source), diagnostic);
+		Require(recoverable_draft.has_value(), "create a recoverable-call caller document");
+		const auto recoverable_parameter = recoverable_draft->AddParameter(101, "seed", "u32", "30", diagnostic);
+		Require(recoverable_parameter.has_value(), "add the recoverable caller argument");
+		const auto recoverable_call = recoverable_draft->AddCall(101, callee_asset, 1301,
+			{100, 200}, {300, 400}, diagnostic, true);
+		Require(recoverable_call.has_value(), "create a recoverable call and result local");
+		const auto recoverable_snapshot = recoverable_draft->Snapshot();
+		const auto& recoverable_node = recoverable_snapshot->logic.graphs.at(101).nodes.at(*recoverable_call);
+		const auto has_pin = [&](std::string_view name, PinKind kind) {
+			return std::ranges::any_of(recoverable_node.pins, [&](const auto& entry) {
+				return entry.second.name == name && entry.second.kind == kind;
+			});
+		};
+		Require(recoverable_node.operation == "try_call" && has_pin("success", PinKind::ExecOut) &&
+			has_pin("failure", PinKind::ExecOut) && !has_pin("then", PinKind::ExecOut) &&
+			ReadNodeReference(recoverable_node, "result") != 0,
+			"recoverable call exposes success/failure execution pins and a typed result local");
+		Source macro_asset = callee_asset;
+		macro_asset.graphs.at(1301).kind = GraphKind::Macro;
+		Require(!recoverable_draft->AddCall(101, macro_asset, 1301, {500, 200}, {}, diagnostic, true),
+			"recoverable call rejects macro targets");
 	}
 
 	void CheckMacroAuthoring(const std::filesystem::path& path)
