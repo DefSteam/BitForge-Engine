@@ -207,6 +207,7 @@ namespace bitforge::editor
 
 	struct GraphWorkspace::State
 	{
+		enum class RailPanel : std::uint8_t { Project, Graph, Details, Play };
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, DeleteGraph, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
@@ -218,6 +219,9 @@ namespace bitforge::editor
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list,
 			native_member_list;
+		std::array<veyra::WidgetHandle, 4> rail_tabs{};
+		std::array<std::vector<veyra::WidgetHandle>, 4> rail_contents;
+		RailPanel rail_panel = RailPanel::Project;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
 		std::array<veyra::WidgetHandle, 7> function_controls;
@@ -370,9 +374,25 @@ namespace bitforge::editor
 			return handle;
 		}
 
-		void Button(const char* text, Action cmd, float x,float y,float w,bool side = false)
+		veyra::WidgetHandle Button(const char* text, Action cmd, float x,float y,float w,bool side = false)
 		{
-			Place(ui.create_button(controls,text,[this,cmd] { action = cmd; }),x,y,w,32,side);
+			return Place(ui.create_button(controls,text,[this,cmd] { action = cmd; }),x,y,w,32,side);
+		}
+
+		void SelectRailPanel(RailPanel panel)
+		{
+			rail_panel = panel;
+			for (std::size_t group = 0; group < rail_contents.size(); ++group)
+				for (const auto widget : rail_contents[group])
+					(void)ui.set_visible(widget, group == static_cast<std::size_t>(panel));
+			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
+				(void)ui.set_text(rail_tabs[index], index == static_cast<std::size_t>(panel) ?
+					std::array<std::string_view, 4>{"Project ·", "Graph ·", "Details ·", "Play ·"}[index] :
+					std::array<std::string_view, 4>{"Project", "Graph", "Details", "Play"}[index]);
+			layout_width = -1;
+			if (built)
+				Status(std::string(std::array<std::string_view, 4>{"Project", "Graph", "Details", "Play"}[
+					static_cast<std::size_t>(panel)]) + " panel selected");
 		}
 
 		void Build()
@@ -401,6 +421,15 @@ namespace bitforge::editor
 				wi::helper::StringConvert(std::string(utf8),text);
 				wi::helper::SetClipboardText(text);
 			});
+			const std::array<std::string_view, 4> panel_names{"Project", "Graph", "Details", "Play"};
+			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
+			{
+				auto tab = ui.create_button(controls, panel_names[index], [this, index] {
+					SelectRailPanel(static_cast<RailPanel>(index));
+				});
+				Require(bool(tab));
+				rail_tabs[index] = tab.value();
+			}
 			path_field = Place(ui.create_editable_text(controls,unbuilt_path),12,9,292,32);
 			Button("Open",Action::Open,312,9,63);
 			Button("New actor",Action::New,381,9,92);
@@ -488,42 +517,67 @@ namespace bitforge::editor
 			for (const auto control : macro_pin_type_controls)
 				(void)ui.set_visible(control,false);
 			asset_list = Place(ui.create_dropdown(controls,{"Asset"}),10,12,rail-20,29,true);
-			Button("Open asset",Action::OpenAsset,10,47,rail-20,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Project)].push_back(asset_list);
+			rail_contents[static_cast<std::size_t>(RailPanel::Project)].push_back(
+				Button("Open asset",Action::OpenAsset,10,47,rail-20,true));
 			graph_list = Place(ui.create_dropdown(controls,{"Graph"},0,[this] { ChooseGraph(); }),
 				10,99,160,29,true);
-			Button("Delete",Action::DeleteGraph,174,99,70,true);
-			Button("Add event",Action::AddGraph,10,134,112,true);
-			Button("Add function",Action::AddFunction,128,134,116,true);
-			Place(ui.create_button(controls,"Parameters and calls",[this] { action = Action::ToggleFunctions; }),
-				10,165,142,20,true);
-			Place(ui.create_button(controls,"Add macro",[this] { action = Action::AddMacro; }),
-				158,165,86,20,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(graph_list);
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Button("Delete",Action::DeleteGraph,174,99,70,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Button("Add event",Action::AddGraph,10,134,112,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Button("Add function",Action::AddFunction,128,134,116,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Place(ui.create_button(controls,"Parameters and calls",[this] { action = Action::ToggleFunctions; }),
+					10,165,142,20,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Place(ui.create_button(controls,"Add macro",[this] { action = Action::AddMacro; }),
+					158,165,86,20,true));
 			std::vector<std::string> node_names(palette.begin(),palette.end());
 			node_list = Place(ui.create_dropdown(controls,std::move(node_names)),10,187,156,29,true);
 			scalar_type_list = Place(ui.create_dropdown(controls,
 				std::vector<std::string>(scalar_types.begin(),scalar_types.end())),172,187,72,29,true);
-			Button("Add node",Action::AddNode,10,222,112,true);
-			Button("Delete node",Action::DeleteNode,128,222,116,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(node_list);
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(scalar_type_list);
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Button("Add node",Action::AddNode,10,222,112,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Graph)].push_back(
+				Button("Delete node",Action::DeleteNode,128,222,116,true));
 			native_member_list = Place(ui.create_dropdown(controls,{"Registered native member"}),
 				10,255,rail-20,29,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(native_member_list);
 			inspector = Place(ui.create_text_box(controls,"Select a pin"),10,287,rail-20,26,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(inspector);
 			default_field = Place(ui.create_editable_text(controls,""),10,317,rail-20,29,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(default_field);
 			default_button = Place(ui.create_button(controls,"Apply default",[this] { action = Action::ApplyDefault; }),
 				10,349,rail-20,32,true);
-			Button("Undo",Action::Undo,10,389,112,true);
-			Button("Redo",Action::Redo,128,389,116,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(default_button);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(
+				Button("Undo",Action::Undo,10,389,112,true));
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(
+				Button("Redo",Action::Redo,128,389,116,true));
 			role_list = Place(ui.create_dropdown(controls,{"Start", "Update", "Stop"}),
 				10,431,rail-20,29,true);
-			Button("Place script actor",Action::Attach,10,467,rail-20,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Play)].push_back(role_list);
+			rail_contents[static_cast<std::size_t>(RailPanel::Play)].push_back(
+				Button("Place script actor",Action::Attach,10,467,rail-20,true));
 			play_stats = Place(ui.create_text_box(controls,""),10,506,rail-20,30,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Play)].push_back(play_stats);
 			member_list = Place(ui.create_dropdown(controls,{"New variable"},0,[this] { SelectMember(); }),
 				10,543,rail-20,29,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(member_list);
 			member_spec = Place(ui.create_editable_text(controls,
 				"variable:i32=0, base:<class name/ID>, native:<registered type name/ID>"),
 				10,577,rail-20,29,true);
-			Button("Apply variable / base type",Action::ApplyVariable,10,611,rail-20,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(member_spec);
+			rail_contents[static_cast<std::size_t>(RailPanel::Details)].push_back(
+				Button("Apply variable / base type",Action::ApplyVariable,10,611,rail-20,true));
 			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
 			built = true;
+			SelectRailPanel(rail_panel);
 			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
@@ -1676,6 +1730,7 @@ namespace bitforge::editor
 			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
+			SelectRailPanel(document ? RailPanel::Graph : RailPanel::Project);
 			Status(document ? "Opened " + logic.filename().string() : "Project is empty. Create an actor asset.");
 			return true;
 		}
@@ -1711,6 +1766,7 @@ namespace bitforge::editor
 			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
+			SelectRailPanel(RailPanel::Graph);
 			Status("Opened " + document->Current().logic.name);
 			return true;
 		}
@@ -3857,6 +3913,15 @@ namespace bitforge::editor
 				{KEYBOARD_BUTTON_RIGHT,Key::Right},{KEYBOARD_BUTTON_HOME,Key::Home},{KEYBOARD_BUTTON_END,Key::End},
 				{KEYBOARD_BUTTON_UP,Key::Up},{KEYBOARD_BUTTON_DOWN,Key::Down},
 			};
+			if (Down(KEYBOARD_BUTTON_ALT))
+			{
+				for (std::size_t index = 0; index < rail_tabs.size(); ++index)
+					if (Press(static_cast<BUTTON>('1' + index)))
+					{
+						SelectRailPanel(static_cast<RailPanel>(index));
+						return;
+					}
+			}
 			if (Down(KEYBOARD_BUTTON_LCONTROL) || Down(KEYBOARD_BUTTON_RCONTROL))
 			{
 				const std::pair<char,Key> shortcuts[]{{'A',Key::SelectAll},{'C',Key::Copy},{'X',Key::Cut},{'V',Key::Paste}};
@@ -3983,10 +4048,14 @@ namespace bitforge::editor
 			top_height = primary_height + (merge_open ? 2*search_height :
 				(show_extra_row ? search_height : 0) + (macro_pin_type_open ? search_height : 0));
 			const float sidebar_scale = panel / rail;
-			const float sidebar_height_scale = show_extra_row || merge_open ?
-				std::clamp((height-footer-top_height)/sidebar_content_height,0.0f,1.0f) : 1.0f;
+			const float sidebar_height_scale = std::clamp(
+				(height-footer-top_height-38)/sidebar_content_height,0.0f,1.0f);
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
+			const float tab_width = std::max(0.0f,(panel-20)/float(rail_tabs.size()));
+			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
+				(void)ui.set_slot(rail_tabs[index],Position(width-panel+10+tab_width*index,
+					height-footer-30,std::max(0.0f,tab_width-2),26));
 			for (const auto& item : layout)
 			{
 				float x = item.x, y = item.y, w = item.w, h = item.h;

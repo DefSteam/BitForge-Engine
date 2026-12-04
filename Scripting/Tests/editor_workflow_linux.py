@@ -127,11 +127,13 @@ def close_window(window):
     assert send_event(display,window,0,0,c.byref(event)), "send graceful SDL window close"
     flush(display)
 
-def keyboard(letter, control=False, shift=False):
+def keyboard(letter, control=False, shift=False, alt=False):
     def code(name):
         return key_code(display, key_symbol(name.encode("ascii")))
     if control:
         key(display,code("Control_L"),1,0)
+    if alt:
+        key(display,code("Alt_L"),1,0)
     if shift:
         key(display,code("Shift_L"),1,0)
     key(display, code(letter), 1, 0)
@@ -142,6 +144,8 @@ def keyboard(letter, control=False, shift=False):
         key(display,code("Shift_L"),0,0)
     if control:
         key(display,code("Control_L"),0,0)
+    if alt:
+        key(display,code("Alt_L"),0,0)
     flush(display)
     time.sleep(.20 if long_input_events else .12)
 
@@ -425,6 +429,14 @@ with log.open("w") as output:
         # SDL's HiDPI scale is uniform; the window can keep extra vertical
         # space when its logical aspect ratio differs from the UI layout.
         scale_y=scale_x
+        logical_height=window_height.value/scale_x
+        sidebar_height_scale=max(0.0,min(1.0,(logical_height-36-50-38)/648))
+        def click_rail(x,y):
+            # The workspace compresses right-rail content vertically to fit
+            # short windows. Keep workflow coordinates in the original 1280x
+            # layout and apply the same transform as GraphWorkspace.
+            transformed_y=round(50+(y-50)*sidebar_height_scale)
+            click(x,transformed_y)
         def text():
             return log.read_text(errors="replace")
         def see(s):
@@ -792,15 +804,15 @@ with log.open("w") as output:
                 click(369,69)
                 wait_for(lambda: text().count("Parameter added") >= index)
             click(1218,69)
-            click(1222,249)
+            click_rail(1222,249)
             for _ in range(2):
                 keyboard("Down")
             keyboard("Return")
-            click(1090,251)
+            click_rail(1090,251)
             for _ in range(26):
                 keyboard("Down")
             keyboard("Return")
-            click(1090,288)
+            click_rail(1090,288)
             see("Choose an integer type for the bitwise node")
             click(1222,249)
             for _ in range(5):
@@ -880,11 +892,11 @@ with log.open("w") as output:
                 wait_for(lambda: text().count("Parameter added") >= index)
             click(1218,69)
             for index in (37, 38):
-                click(1090,251)
+                click_rail(1090,251)
                 for _ in range(index):
                     keyboard("Down")
                 keyboard("Return")
-                click(1090,288)
+                click_rail(1090,288)
             capture("string-operation-nodes.png")
             for number, (start, finish) in enumerate((
                 ((245,172),(508,158)), ((245,192),(508,178)),
@@ -1135,6 +1147,8 @@ with log.open("w") as output:
                     "struct-field": "Opened Persistent item",
                     "nested-field": "Opened Persistent inventory slot",
                 }[args.mode])
+            keyboard("3", alt=True) # Select the Details panel for class variables.
+            see("Details panel selected")
             scalar_type, value, type_steps = {
                 "unsigned": ("u32", "4294967295", 1),
                 "double": ("f64", "1.0000000000000002", 3),
@@ -1144,9 +1158,11 @@ with log.open("w") as output:
                 "struct-field": ("struct:5290", "", 10),
                 "nested-field": ("struct:5292", "", 11),
             }[args.mode]
-            click(1110,611)
+            click_rail(1110,611)
             keyboard("Up")
             keyboard("Return")
+            keyboard("2", alt=True) # Select Graph before using its palette.
+            see("Graph panel selected")
             click(1222,249)
             for _ in range(type_steps):
                 keyboard("Down")
@@ -1158,14 +1174,16 @@ with log.open("w") as output:
             click(1090,288)
             if args.mode == "unsigned":
                 click(1090,251)
-                for _ in range(16):
+                for _ in range(19):
                     keyboard("Down")
                 keyboard("Return")
                 click(1090,288)
-            click(1145,646)
+            keyboard("3", alt=True) # Return to Details to author the class field.
+            see("Details panel selected")
+            click_rail(1145,646)
             keyboard("a",True)
             type_text(f"total:{scalar_type}={value}")
-            click(1145,682)
+            click_rail(1145,682)
             see("Class variable added")
             click(510,26)
             see("Graph saved")
@@ -1178,6 +1196,7 @@ with log.open("w") as output:
             see("Native patch active")
             capture(f"{args.mode}-graph.png")
             if args.mode in ("struct-field", "nested-field"):
+                keyboard("4", alt=True) # Select the Play panel for actor attachment.
                 click(1100,538)
                 see("Event assigned to scene actor")
                 click(657,26)
@@ -1222,20 +1241,22 @@ with log.open("w") as output:
             click(908,17)
             wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode=="members":
-            click(1110,611) # open the class-variable selector
+            keyboard("3", alt=True) # Select the Details panel.
+            see("Details panel selected")
+            click_rail(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field
             keyboard("Return")
-            click(1145,682)
+            click_rail(1145,682)
             see("Class variable added")
-            click(1145,646)
+            click_rail(1145,646)
             keyboard("a",True)
             type_text("bonus:f32=2.75")
-            click(1145,682)
+            click_rail(1145,682)
             see("Class variable updated")
-            click(1145,646)
+            click_rail(1145,646)
             keyboard("a",True)
             type_text("native:bitforge.gameplay.ActorComponent")
-            click(1145,682)
+            click_rail(1145,682)
             see("Native base updated")
             click(510,26)
             see("Graph saved")
