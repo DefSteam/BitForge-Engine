@@ -2992,31 +2992,92 @@ void EditorComponent::Start()
 }
 void EditorComponent::PreUpdate()
 {
-	if (!graphWorkspace.Active())
-		RenderPath2D::PreUpdate();
+	RenderPath2D::PreUpdate();
 
 	if (!graphWorkspace.Active() || graphWorkspace.UpdatesScene())
 		renderPath->PreUpdate();
 }
 void EditorComponent::FixedUpdate()
 {
-	if (!graphWorkspace.Active())
-		RenderPath2D::FixedUpdate();
+	RenderPath2D::FixedUpdate();
 
 	if (!graphWorkspace.Active() || graphWorkspace.UpdatesScene())
 		renderPath->FixedUpdate();
 }
+
+void EditorComponent::UpdateMainMenuKeyboard()
+{
+	if (graphWorkspace.IsTyping())
+		return;
+	std::array<wi::gui::ComboBox*, 5> menus = { &fileMenu, &editMenu, &windowMenu, &toolsMenu, &helpMenu };
+	auto active = std::find_if(menus.begin(), menus.end(), [](const auto* menu) {
+		return menu->GetState() == wi::gui::WIDGETSTATE::ACTIVE;
+	});
+	const bool overflow_active = toolbarOverflowMenu.GetState() == wi::gui::WIDGETSTATE::ACTIVE;
+	if (active != menus.end() || overflow_active || !GetGUI().IsTyping())
+	{
+		if (wi::input::Press(wi::input::KEYBOARD_BUTTON_F10))
+		{
+			if (active != menus.end())
+				(*active)->Deactivate();
+			else if (overflow_active)
+				toolbarOverflowMenu.Deactivate();
+			else
+				fileMenu.Activate();
+		}
+		else if (active != menus.end() &&
+			(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
+		{
+			const int direction = wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT) ? 1 : -1;
+			const auto index = std::size_t(active - menus.begin());
+			(*active)->Deactivate();
+			menus[(index + menus.size() + direction) % menus.size()]->Activate();
+		}
+		else if (overflow_active &&
+			(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
+		{
+			toolbarOverflowMenu.Deactivate();
+		}
+		else if (wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT))
+		{
+			wi::gui::ComboBox* requested = nullptr;
+			if (wi::input::Press(wi::input::BUTTON('F'))) requested = &fileMenu;
+			else if (wi::input::Press(wi::input::BUTTON('E'))) requested = &editMenu;
+			else if (wi::input::Press(wi::input::BUTTON('W'))) requested = &windowMenu;
+			else if (wi::input::Press(wi::input::BUTTON('T'))) requested = &toolsMenu;
+			else if (wi::input::Press(wi::input::BUTTON('H'))) requested = &helpMenu;
+			else if (toolbarOverflowMenu.IsVisible() && wi::input::Press(wi::input::BUTTON('M'))) requested = &toolbarOverflowMenu;
+			if (requested != nullptr)
+			{
+				if (active != menus.end() && *active != requested)
+					(*active)->Deactivate();
+				if (overflow_active && requested != &toolbarOverflowMenu)
+					toolbarOverflowMenu.Deactivate();
+				requested->Activate();
+			}
+		}
+	}
+}
+
 void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
 
-	if (!graphWorkspace.Active() && wi::input::Press(wi::input::KEYBOARD_BUTTON_F8))
-		graphWorkspace.Open();
+	if (wi::input::Press(wi::input::KEYBOARD_BUTTON_F8) &&
+		!GetGUI().IsTyping() && !graphWorkspace.IsTyping())
+	{
+		if (graphWorkspace.Active())
+			graphWorkspace.Deactivate();
+		else
+			graphWorkspace.Open();
+	}
 	if (graphWorkspace.Active())
 	{
-		graphWorkspace.Update(main->canvas, GetCurrentScene(), renderPath->scene, dt, this,
+		const bitforge::editor::GraphWorkspace::Bounds graph_bounds{
+			main_viewport_rect.x, main_viewport_rect.y, main_viewport_rect.width, main_viewport_rect.height};
+		graphWorkspace.Update(main->canvas, graph_bounds, GetCurrentScene(), renderPath->scene, dt, this,
 			[](void* editor, const bitforge::editor::GraphWorkspace::Placement& placement) noexcept {
 				return static_cast<EditorComponent*>(editor)->PlaceScriptActor(placement);
 			},
@@ -3042,59 +3103,16 @@ void EditorComponent::Update(float dt)
 			});
 		if (graphWorkspace.UpdatesScene())
 			renderPath->Update(dt);
+		UpdateMainMenuKeyboard();
+		UpdateMainDockTabInteraction();
+		UpdateMainDockPanelInteraction();
+		RenderPath2D::Update(dt);
+		UpdateDynamicWidgets();
+		ResizeViewport3D();
 		wi::profiler::EndRange(profrange);
 		return;
 	}
-	{
-		std::array<wi::gui::ComboBox*, 5> menus = { &fileMenu, &editMenu, &windowMenu, &toolsMenu, &helpMenu };
-		auto active = std::find_if(menus.begin(), menus.end(), [](const auto* menu) {
-			return menu->GetState() == wi::gui::WIDGETSTATE::ACTIVE;
-		});
-		const bool overflow_active = toolbarOverflowMenu.GetState() == wi::gui::WIDGETSTATE::ACTIVE;
-		if (active != menus.end() || overflow_active || !GetGUI().IsTyping())
-		{
-			if (wi::input::Press(wi::input::KEYBOARD_BUTTON_F10))
-			{
-				if (active != menus.end())
-					(*active)->Deactivate();
-				else if (overflow_active)
-					toolbarOverflowMenu.Deactivate();
-				else
-					fileMenu.Activate();
-			}
-			else if (active != menus.end() &&
-				(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
-			{
-				const int direction = wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT) ? 1 : -1;
-				const auto index = std::size_t(active - menus.begin());
-				(*active)->Deactivate();
-				menus[(index + menus.size() + direction) % menus.size()]->Activate();
-			}
-			else if (overflow_active &&
-				(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
-			{
-				toolbarOverflowMenu.Deactivate();
-			}
-			else if (wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT))
-			{
-				wi::gui::ComboBox* requested = nullptr;
-				if (wi::input::Press(wi::input::BUTTON('F'))) requested = &fileMenu;
-				else if (wi::input::Press(wi::input::BUTTON('E'))) requested = &editMenu;
-				else if (wi::input::Press(wi::input::BUTTON('W'))) requested = &windowMenu;
-				else if (wi::input::Press(wi::input::BUTTON('T'))) requested = &toolsMenu;
-				else if (wi::input::Press(wi::input::BUTTON('H'))) requested = &helpMenu;
-				else if (toolbarOverflowMenu.IsVisible() && wi::input::Press(wi::input::BUTTON('M'))) requested = &toolbarOverflowMenu;
-				if (requested != nullptr)
-				{
-					if (active != menus.end() && *active != requested)
-						(*active)->Deactivate();
-					if (overflow_active && requested != &toolbarOverflowMenu)
-						toolbarOverflowMenu.Deactivate();
-					requested->Activate();
-				}
-			}
-		}
-	}
+	UpdateMainMenuKeyboard();
 
 	wi::renderer::SetDebugDrawEnabled(true);
 	if (screenshot)
@@ -6402,12 +6420,13 @@ void EditorComponent::Compose(CommandList cmd) const
 	vp.height = (float)GetPhysicalHeight();
 	GetDevice()->BindViewports(1, &vp, cmd);
 
+	RenderPath2D::Compose(cmd);
 	if (graphWorkspace.Active())
 	{
-		graphWorkspace.Draw(main->canvas, cmd);
-		return;
+		const bitforge::editor::GraphWorkspace::Bounds graph_bounds{
+			main_viewport_rect.x, main_viewport_rect.y, main_viewport_rect.width, main_viewport_rect.height};
+		graphWorkspace.Draw(main->canvas, graph_bounds, cmd);
 	}
-	RenderPath2D::Compose(cmd);
 
 	if (save_text_alpha > 0)
 	{
@@ -7849,6 +7868,13 @@ void EditorComponent::UpdateDynamicWidgets()
 {
 	float screenW = GetLogicalWidth();
 	float screenH = GetLogicalHeight();
+	const bool show_scene_viewport_controls = !graphWorkspace.Active();
+	wi::gui::Widget* scene_viewport_controls[] = {
+		&generalButton, &graphicsButton, &cameraButton, &materialsButton, &paintToolButton, &is2DModeButton,
+		&scaleButton, &rotateButton, &translateButton, &localGlobalButton, &physicsButton, &dummyButton, &navtestButton
+	};
+	for (wi::gui::Widget* widget : scene_viewport_controls)
+		widget->SetVisible(show_scene_viewport_controls);
 	const bool compact_layout = screenW < editor_compact_layout_threshold;
 	const float header_height = compact_layout ? editor_workspace_compact_header_height : editor_workspace_header_height;
 	topmenuWnd.SetSize(XMFLOAT2(screenW, header_height));
@@ -8388,6 +8414,7 @@ void EditorComponent::RefreshSceneList()
 		sceneTabOverflowMenu.AddItem(overflowText, editorscene->id);
 
 		editorscene->tabSelectButton.OnClick([this, i](wi::gui::EventArgs args) {
+			graphWorkspace.Deactivate();
 			SetCurrentScene(i);
 			});
 		editorscene->tabCloseButton.OnClick([this, i](wi::gui::EventArgs args) {

@@ -29,6 +29,7 @@ namespace bitforge::editor
 		bool Active() const noexcept;
 		bool ShowsScene() const noexcept;
 		bool UpdatesScene() const noexcept;
+		bool IsTyping() const noexcept;
 		bool Text(std::string_view utf8) noexcept;
 		bool CanExit() noexcept;
 		std::size_t ProjectAssetCount() const noexcept;
@@ -51,13 +52,18 @@ namespace bitforge::editor
 			unsigned role;
 			const std::string& name;
 		};
+		struct Bounds
+		{
+			float x = 0, y = 0, width = 0, height = 0;
+		};
 		using PlaceActor = bool (*)(void*, const Placement&) noexcept;
 		using SelectEntity = bool (*)(void*, std::uint64_t) noexcept;
 		using IsEntitySelected = bool (*)(void*, std::uint64_t) noexcept;
-		void Update(const wi::Canvas& canvas, wi::scene::Scene& authored,
+		void Deactivate() noexcept;
+		void Update(const wi::Canvas& canvas, Bounds workspace, wi::scene::Scene& authored,
 			wi::scene::Scene*& rendered, float dt, void* editor, PlaceActor place,
 			SelectEntity select_entity, IsEntitySelected is_entity_selected) noexcept;
-		void Draw(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const noexcept;
+		void Draw(const wi::Canvas& canvas, Bounds workspace, wi::graphics::CommandList cmd) const noexcept;
 
 	private:
 		struct State;

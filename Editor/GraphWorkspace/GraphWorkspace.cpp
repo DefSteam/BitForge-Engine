@@ -571,7 +571,8 @@ namespace bitforge::editor
 		DockLayout::Rect tab_drop_preview{};
 		std::optional<DockLayout> tab_proposal;
 		bool preview = false;
-		float layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
+		float layout_x = -1, layout_y = -1, layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
+		float origin_x = 0, origin_y = 0;
 		GraphCanvas::Point pointer, last;
 		std::string status = "Open a .bf or .bfproj file";
 		std::string unbuilt_path;
@@ -4504,12 +4505,13 @@ namespace bitforge::editor
 			}
 		}
 
-		bool Pointer(const wi::Canvas& view)
+		bool Pointer()
 		{
 			using namespace wi::input;
 			const auto mouse = GetPointer();
-			pointer = {mouse.x,mouse.y};
-			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			const GraphCanvas::Point screen_pointer{mouse.x,mouse.y};
+			pointer = {mouse.x-origin_x,mouse.y-origin_y};
+			const float width = layout_width, height = layout_height;
 			const float panel = std::min(rail_width, width * 0.45f);
 			const bool left = Down(MOUSE_BUTTON_LEFT);
 			if (left && !was_left)
@@ -4696,20 +4698,20 @@ namespace bitforge::editor
 			{
 				if (left)
 				{
-					canvas_click = !preview && canvas.Contains(pointer) && !ui.HasFocus();
+					canvas_click = !preview && canvas.Contains(screen_pointer) && !ui.HasFocus();
 					if (canvas_click)
 					{
-						const auto hit = canvas.Pick(pointer);
+						const auto hit = canvas.Pick(screen_pointer);
 						SetSelection(hit);
 						if (hit.pin)
 							wire = hit.pin;
 						else if (hit.node)
-							canvas.BeginDrag(hit.node,pointer);
+							canvas.BeginDrag(hit.node,screen_pointer);
 					}
 				}
 				else if (canvas_click)
 				{
-					const auto hit = canvas.Pick(pointer);
+					const auto hit = canvas.Pick(screen_pointer);
 					if (wire && hit.pin)
 						ApplyWire(wire,hit.pin);
 					else if (const auto moved = canvas.EndDrag(); moved && document)
@@ -4719,20 +4721,20 @@ namespace bitforge::editor
 							Status(diag.message);
 					}
 					wire = 0;
-					canvas.SetWire(0,pointer);
+					canvas.SetWire(0,screen_pointer);
 					canvas_click = false;
 				}
 			}
 			if (left && canvas_click)
 			{
-				if (wire) canvas.SetWire(wire,pointer);
-				else canvas.Drag(pointer);
+				if (wire) canvas.SetWire(wire,screen_pointer);
+				else canvas.Drag(screen_pointer);
 			}
 			const bool pan = Down(MOUSE_BUTTON_MIDDLE) || Down(MOUSE_BUTTON_RIGHT);
-			if (!preview && pan && was_pan && canvas.Contains(pointer))
+			if (!preview && pan && was_pan && canvas.Contains(screen_pointer))
 				canvas.Pan({pointer.x-last.x,pointer.y-last.y});
-			if (!preview && mouse.z && canvas.Contains(pointer))
-				canvas.Zoom(pointer,mouse.z);
+			if (!preview && mouse.z && canvas.Contains(screen_pointer))
+				canvas.Zoom(screen_pointer,mouse.z);
 			was_left = left;
 			was_pan = pan;
 			last = pointer;
@@ -4853,12 +4855,17 @@ namespace bitforge::editor
 				}
 		}
 
-		void RefreshGeometry(const wi::Canvas& view)
+		void RefreshGeometry(const wi::Canvas& view, GraphWorkspace::Bounds workspace)
 		{
-			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			if (workspace.width <= 0 || workspace.height <= 0)
+				workspace = {0, 0, view.GetLogicalWidth(), view.GetLogicalHeight()};
+			const float width = workspace.width, height = workspace.height;
 			const auto dpi = view.GetDPIScaling();
-			if (width == layout_width && height == layout_height && dpi == layout_dpi)
+			if (workspace.x == layout_x && workspace.y == layout_y &&
+				width == layout_width && height == layout_height && dpi == layout_dpi)
 				return;
+			origin_x = layout_x = workspace.x;
+			origin_y = layout_y = workspace.y;
 			layout_width = width;
 			layout_height = height;
 			layout_dpi = dpi;
@@ -4889,8 +4896,8 @@ namespace bitforge::editor
 					if (id == panel_ids.end()) continue;
 					const auto index = std::size_t(id-panel_ids.begin());
 					panel_bounds[index] = stack;
-					(void)ui.set_slot(rail_tabs[index],Position(stack.x+10+tab_width*position,
-						stack.y+stack.height-30,std::max(0.0f,tab_width-2),26));
+					(void)ui.set_slot(rail_tabs[index],Position(origin_x+stack.x+10+tab_width*position,
+						origin_y+stack.y+stack.height-30,std::max(0.0f,tab_width-2),26));
 				}
 			}
 			for (const auto& item : layout)
@@ -4932,7 +4939,7 @@ namespace bitforge::editor
 						w *= shrink;
 					}
 				}
-				(void)ui.set_slot(item.widget,Position(x,y,std::max(0.0f,w),h));
+				(void)ui.set_slot(item.widget,Position(origin_x+x,origin_y+y,std::max(0.0f,w),h));
 			}
 			const auto place_row = [&](const auto& widgets, const auto& fractions, float offset = 0.0f)
 			{
@@ -4941,7 +4948,8 @@ namespace bitforge::editor
 				for (std::size_t index = 0; index < widgets.size(); ++index)
 				{
 					const float column = usable * fractions[index];
-					(void)ui.set_slot(widgets[index],Position(x,primary_height+2+offset,std::max(0.0f,column-5),32));
+					(void)ui.set_slot(widgets[index],Position(origin_x+x,origin_y+primary_height+2+offset,
+						std::max(0.0f,column-5),32));
 					x += column;
 				}
 			};
@@ -4968,18 +4976,19 @@ namespace bitforge::editor
 			if (watches_open)
 				place_row(watch_controls,std::array{0.18f,0.09f,0.12f,0.13f,0.33f,0.08f,0.07f});
 #endif
-			canvas.SetBounds({0,top_height,width-panel,std::max(0.0f,height-top_height-footer)});
+			canvas.SetBounds({origin_x,origin_y+top_height,width-panel,std::max(0.0f,height-top_height-footer)});
 		}
 
-		void Tick(const wi::Canvas& view,wi::scene::Scene& authored,wi::scene::Scene*& rendered,float dt,
+		void Tick(const wi::Canvas& view,GraphWorkspace::Bounds workspace,wi::scene::Scene& authored,
+			wi::scene::Scene*& rendered,float dt,
 			void* editor,PlaceActor place,SelectEntity select_entity,IsEntitySelected is_entity_selected)
 		{
 			rendered = &authored;
 			if (!built)
 				Build();
-			RefreshGeometry(view);
+			RefreshGeometry(view,workspace);
 			ui.Update(view, dt);
-			if (!Pointer(view))
+			if (!Pointer())
 				Keys();
 			RefreshHierarchy(authored,editor,is_entity_selected,dt);
 			Apply(authored,editor,place,select_entity);
@@ -5052,27 +5061,36 @@ namespace bitforge::editor
 		void Draw(const wi::Canvas& view,wi::graphics::CommandList cmd) const
 		{
 			wi::image::SetCanvas(view);
-			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			const float width = layout_width, height = layout_height;
+			const float x = origin_x, y = origin_y;
 			const float panel = std::min(rail_width,width*0.45f);
+			auto* device = wi::graphics::GetDevice();
+			const wi::graphics::Rect clip{
+				int(view.LogicalToPhysical(x)), int(view.LogicalToPhysical(y)),
+				int(view.LogicalToPhysical(x+width)), int(view.LogicalToPhysical(y+height))};
+			device->BindScissorRects(1, &clip, cmd);
 			const auto fill = [&](float x,float y,float w,float h,wi::Color color)
 			{
 				wi::image::Draw(nullptr,wi::image::Params(x,y,w,h,color),cmd);
 			};
 			if (!preview)
-				fill(0,0,width,height,wi::Color(14,19,28,255));
-			fill(0,0,width,top_height,wi::Color(25,33,47,255));
-			fill(width-panel,top_height,panel,height-top_height,wi::Color(21,27,38,255));
-			fill(width-panel-1,top_height,2,std::max(0.0f,height-top_height-footer),
+				fill(x,y,width,height,wi::Color(14,19,28,255));
+			fill(x,y,width,top_height,wi::Color(25,33,47,255));
+			fill(x+width-panel,y+top_height,panel,height-top_height,wi::Color(21,27,38,255));
+			fill(x+width-panel-1,y+top_height,2,std::max(0.0f,height-top_height-footer),
 				resizing_rail ? wi::Color(95,161,255,255) : wi::Color(54,70,91,255));
-			fill(0,height-footer,width,footer,wi::Color(24,32,45,255));
+			fill(x,y+height-footer,width,footer,wi::Color(24,32,45,255));
 			if (!preview)
 				canvas.Draw(view,cmd);
+			device->BindScissorRects(1, &clip, cmd);
 			for (const auto& divider : rail_geometry.splits)
-				fill(divider.bounds.x,divider.bounds.y,divider.bounds.width,divider.bounds.height,wi::Color(54,70,91,255));
+				fill(x+divider.bounds.x,y+divider.bounds.y,divider.bounds.width,divider.bounds.height,wi::Color(54,70,91,255));
 			ui.Render(view,cmd);
 			if (dragging_tab && tab_proposal)
-				fill(tab_drop_preview.x,tab_drop_preview.y,tab_drop_preview.width,tab_drop_preview.height,
+				fill(x+tab_drop_preview.x,y+tab_drop_preview.y,tab_drop_preview.width,tab_drop_preview.height,
 					wi::Color(95,161,255,120));
+			const wi::graphics::Rect full{0,0,int(view.GetPhysicalWidth()),int(view.GetPhysicalHeight())};
+			device->BindScissorRects(1, &full, cmd);
 		}
 	};
 
@@ -5111,6 +5129,21 @@ namespace bitforge::editor
 
 	bool GraphWorkspace::Active() const noexcept { return state && state->active; }
 	bool GraphWorkspace::ShowsScene() const noexcept { return Active() && state->preview; }
+	bool GraphWorkspace::IsTyping() const noexcept { return Active() && state->ui.IsTyping(); }
+	void GraphWorkspace::Deactivate() noexcept
+	{
+		if (!state)
+			return;
+		try
+		{
+			state->Stop();
+			state->active = false;
+		}
+		catch (...)
+		{
+			state->active = false;
+		}
+	}
 	bool GraphWorkspace::UpdatesScene() const noexcept
 	{
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
@@ -5460,13 +5493,13 @@ namespace bitforge::editor
 
 	void GraphWorkspace::Release() noexcept { state.reset(); }
 
-	void GraphWorkspace::Update(const wi::Canvas& view,wi::scene::Scene& authored,
+	void GraphWorkspace::Update(const wi::Canvas& view,Bounds workspace,wi::scene::Scene& authored,
 		wi::scene::Scene*& rendered,float dt,void* editor,PlaceActor place,
 		SelectEntity select_entity,IsEntitySelected is_entity_selected) noexcept
 	{
 		try
 		{
-			state->Tick(view,authored,rendered,dt,editor,place,select_entity,is_entity_selected);
+			state->Tick(view,workspace,authored,rendered,dt,editor,place,select_entity,is_entity_selected);
 		}
 		catch (const std::exception& e)
 		{
@@ -5476,12 +5509,15 @@ namespace bitforge::editor
 		}
 	}
 
-	void GraphWorkspace::Draw(const wi::Canvas& view,wi::graphics::CommandList cmd) const noexcept
+	void GraphWorkspace::Draw(const wi::Canvas& view,Bounds workspace,wi::graphics::CommandList cmd) const noexcept
 	{
 		try
 		{
 			if (state->built)
+			{
+				state->RefreshGeometry(view,workspace);
 				state->Draw(view,cmd);
+			}
 		}
 		catch (const std::exception& e)
 		{

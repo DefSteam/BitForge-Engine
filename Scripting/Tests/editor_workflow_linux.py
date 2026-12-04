@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-graph-embedded", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-graph-embedded", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -166,6 +166,18 @@ def drag_cancel(a,b):
     flush(display)
     time.sleep(.18)
 
+def pan(a,b):
+    motion(display, -1, offset_x.value + round(a[0]*scale_x), offset_y.value + round(a[1]*scale_y), 0)
+    button(display, 2, 1, 0)
+    flush(display)
+    time.sleep(.15)
+    motion(display, -1, offset_x.value + round(b[0]*scale_x), offset_y.value + round(b[1]*scale_y), 0)
+    flush(display)
+    time.sleep(.2)
+    button(display, 2, 0, 0)
+    flush(display)
+    time.sleep(.25)
+
 def close_window(window):
     event=XEvent()
     event.xclient.type=33 # ClientMessage
@@ -227,11 +239,11 @@ print(work,flush=True)
 (work/"fonts").symlink_to(args.editor.parent/"fonts",target_is_directory=True)
 (work/"shaders").symlink_to(args.cache, target_is_directory=True)
 print("shared shader cache:", args.cache, flush=True)
-full_resolution_modes = ("main-shell", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow")
+full_resolution_modes = ("main-shell", "main-shell-graph-embedded", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow")
 window_base_width = 960 if args.mode in ("main-shell-compact", "main-shell-browser-restore") else 1600 if args.mode in full_resolution_modes else 1280
 window_base_height = 900 if args.mode in full_resolution_modes else 760
 config_text = f"width = {window_base_width}\nheight = {window_base_height}\nwindow_maximized = false\n"
-if args.mode == "main-shell":
+if args.mode in ("main-shell", "main-shell-graph-embedded"):
     recent_scene = args.repo / "Content" / "models" / "suzanne.wiscene"
     config_text += f"\n[recent]\n0 = {recent_scene}\n"
 if args.mode == "main-shell-browser-restore":
@@ -463,7 +475,7 @@ if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
 env["XDG_CONFIG_HOME"] = str(work / "xdg")
-if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","layout-persistence","main-shell","main-shell-compact","main-shell-browser-restore","main-shell-panel-restore","main-shell-layout-reset","main-shell-layout-recovery","main-shell-layout-migration","main-shell-docking","main-shell-center-docking","main-shell-output-log","main-shell-scene-overflow","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values","enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "struct-pins", "macro-authoring", "macro-specialization"):
+if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","layout-persistence","main-shell","main-shell-graph-embedded","main-shell-compact","main-shell-browser-restore","main-shell-panel-restore","main-shell-layout-reset","main-shell-layout-recovery","main-shell-layout-migration","main-shell-docking","main-shell-center-docking","main-shell-output-log","main-shell-scene-overflow","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values","enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -490,7 +502,7 @@ if args.mode == "browser":
     env["BITFORGE_REVEAL_CAPTURE"] = str(work / "revealed-path.txt")
 log=work/"editor.log"
 command=[str(args.editor),"vulkan","alwaysactive"]
-if args.mode not in ("main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow"):
+if args.mode not in ("main-shell", "main-shell-graph-embedded", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow"):
     command.append(str(entry))
 if os.environ.get("BITFORGE_EDITOR_GDB"):
     command=["gdb","--quiet","--batch","-ex","run","-ex","thread apply all bt","--args",*command]
@@ -595,6 +607,77 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "selecting the last overflow item did not bring its scene tab back into view"
+        elif args.mode=="main-shell-graph-embedded":
+            click(32,10) # File > most recent scene.
+            click(110,194)
+            see("[Editor] finished loading model: " + str(recent_scene))
+            move_pointer(1590,890)
+            time.sleep(.3)
+            capture("scene-shell.png")
+
+            keyboard("F8")
+            time.sleep(.5)
+            move_pointer(1590,890)
+            capture("graph-embedded.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x538+0+82",
+                 str(work / "scene-shell.png"), str(work / "graph-embedded.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "opening the graph workspace did not replace the central viewport content"
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1600x82+0+0",
+                 str(work / "scene-shell.png"), str(work / "graph-embedded.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "opening the graph workspace obscured the shared editor header"
+
+            # Open the temporary graph from the embedded native controls, then
+            # pan its canvas to verify viewport-relative pointer coordinates.
+            click(130,105)
+            keyboard("a",control=True)
+            type_text("Graph.bf")
+            click(44,145)
+            time.sleep(.5)
+            capture("graph-document-embedded.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-embedded.png"), str(work / "graph-document-embedded.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "the embedded Open control did not load the graph document"
+            pan((500,350),(560,400))
+            capture("graph-document-panned.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-document-embedded.png"), str(work / "graph-document-panned.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "the embedded graph canvas did not respond to a middle-button pan"
+
+            # The main shell remains interactive while the graph is in the viewport.
+            click(140,10) # Window menu.
+            click(140,116) # Content Browser.
+            time.sleep(.4)
+            move_pointer(1590,890)
+            capture("graph-with-content-browser.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1600x280+0+620",
+                 str(work / "graph-embedded.png"), str(work / "graph-with-content-browser.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "the shared Window menu could not open Content Browser over an active graph document"
+
+            keyboard("F8") # Return to the scene document.
+            time.sleep(.4)
+            move_pointer(1590,890)
+            capture("scene-restored.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x538+0+82",
+                 str(work / "scene-shell.png"), str(work / "scene-restored.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "F8 did not deactivate the graph document and restore the scene viewport"
         elif args.mode=="main-shell":
             click(140,10) # Window menu
             click(140,116) # Content Browser

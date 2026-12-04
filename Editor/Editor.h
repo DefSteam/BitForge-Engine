@@ -189,6 +189,7 @@ public:
 	void UpdateMainDockLayout(bool reset = false);
 	void UpdateMainDockTabInteraction();
 	void UpdateMainDockPanelInteraction();
+	void UpdateMainMenuKeyboard();
 	const bitforge::editor::DockLayout::Node* FindMainDockTabStack(std::string_view panel) const;
 	const bitforge::editor::DockLayout::Rect* FindMainDockStack(std::string_view panel) const;
 	void ActivateMainDockPanel(std::string_view panel);
