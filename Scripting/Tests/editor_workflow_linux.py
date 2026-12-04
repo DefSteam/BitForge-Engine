@@ -1263,7 +1263,7 @@ with log.open("w") as output:
             wait_for(lambda: ' variable "bonus" "f32" "2.75"' in graph.read_text())
             assert re.search(r'meta "native_base" "[1-9][0-9]*"', graph.read_text())
             click(585,26)
-            see("Compile succeeded")
+            see("Native patch active")
             capture("class-native-base.png")
         elif args.mode=="conditions":
             click(405,128)
