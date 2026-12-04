@@ -649,6 +649,18 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "selecting an entity in Scene Outliner did not update the Details panel"
+            click(1370,402) # Filter Details by component section name.
+            type_text("tRaNsFoRm")
+            time.sleep(.4)
+            move_pointer(1000,500)
+            capture("main-details-filter-transform.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "330x170+1265+425",
+                 str(work / "main-recent-scene-selected.png"),
+                 str(work / "main-details-filter-transform.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "case-insensitive Details filtering did not narrow the component sections"
         elif args.mode=="main-shell-output-log":
             keyboard("w",alt=True) # Open Window menu, then choose Output Log by its label.
             capture("main-window-menu.png")

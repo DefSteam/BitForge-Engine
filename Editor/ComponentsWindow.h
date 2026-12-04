@@ -48,6 +48,8 @@ public:
 
 	EditorComponent* editor = nullptr;
 	wi::gui::Window* details_host = nullptr;
+	wi::gui::TextInputField detailsFilterInput;
+	std::string detailsFilterText;
 	wi::gui::ComboBox newComponentCombo;
 	MaterialWindow materialWnd;
 	WeatherWindow weatherWnd;

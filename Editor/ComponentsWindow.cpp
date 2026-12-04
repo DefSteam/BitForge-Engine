@@ -775,6 +775,19 @@ void ComponentsWindow::Create(EditorComponent* _editor, wi::gui::Window* _detail
 		RefreshEntityTree();
 
 	});
+	detailsFilterInput.Create("");
+	detailsFilterInput.SetShadowRadius(0);
+	detailsFilterInput.SetDescription(ICON_SEARCH " ");
+	detailsFilterInput.SetTooltip("Filter component sections by name");
+	detailsFilterInput.SetCancelInputEnabled(false);
+	detailsFilterInput.SetLocalizationEnabled(wi::gui::LocalizationEnabled::Tooltip);
+	detailsFilterInput.OnInput([this](wi::gui::EventArgs args) {
+		detailsFilterText = args.sValue;
+		std::transform(detailsFilterText.begin(), detailsFilterText.end(), detailsFilterText.begin(),
+			[](unsigned char value) { return (char)std::tolower(value); });
+		ResizeLayout();
+	});
+	details_host->AddWidget(&detailsFilterInput);
 	details_host->AddWidget(&newComponentCombo);
 
 
@@ -911,23 +924,34 @@ void ComponentsWindow::ResizeLayout()
 		width = details_host->GetWidgetAreaSize().x;
 		height = details_host->GetWidgetAreaSize().y;
 	}
+	const bool has_selection = !editor->translator.selected.empty();
+	detailsFilterInput.SetPos(pos);
+	detailsFilterInput.SetSize(XMFLOAT2(std::max(0.0f, width - (has_selection ? 34.0f : 0.0f)), 20));
 
-	if (!editor->translator.selected.empty())
+	if (has_selection)
 	{
 		newComponentCombo.SetVisible(true);
 		newComponentCombo.SetSize(XMFLOAT2(20, 20));
 		newComponentCombo.SetPos(XMFLOAT2(pos.x + width - 30, pos.y));
-		pos.y += newComponentCombo.GetSize().y;
-		pos.y += padding * 4;
 	}
 	else
 	{
 		newComponentCombo.SetVisible(false);
 	}
+	pos.y += detailsFilterInput.GetSize().y;
+	pos.y += padding * 4;
 
 	padding = 1;
+	const auto matches_details_filter = [this](const wi::gui::Window& component) {
+		if (detailsFilterText.empty())
+			return true;
+		std::string title = component.GetText();
+		std::transform(title.begin(), title.end(), title.begin(),
+			[](unsigned char value) { return (char)std::tolower(value); });
+		return title.find(detailsFilterText) != std::string::npos;
+	};
 
-	if (scene.names.Contains(nameWnd.entity))
+	if (scene.names.Contains(nameWnd.entity) && matches_details_filter(nameWnd))
 	{
 		nameWnd.SetVisible(true);
 		nameWnd.SetPos(pos);
@@ -940,7 +964,7 @@ void ComponentsWindow::ResizeLayout()
 		nameWnd.SetVisible(false);
 	}
 
-	if (scene.hierarchy.Contains(hierarchyWnd.entity))
+	if (scene.hierarchy.Contains(hierarchyWnd.entity) && matches_details_filter(hierarchyWnd))
 	{
 		hierarchyWnd.SetVisible(true);
 		hierarchyWnd.SetPos(pos);
@@ -953,7 +977,7 @@ void ComponentsWindow::ResizeLayout()
 		hierarchyWnd.SetVisible(false);
 	}
 
-	if (scene.layers.Contains(layerWnd.entity))
+	if (scene.layers.Contains(layerWnd.entity) && matches_details_filter(layerWnd))
 	{
 		layerWnd.SetVisible(true);
 		layerWnd.SetPos(pos);
@@ -966,7 +990,7 @@ void ComponentsWindow::ResizeLayout()
 		layerWnd.SetVisible(false);
 	}
 
-	if (scene.transforms.Contains(transformWnd.entity))
+	if (scene.transforms.Contains(transformWnd.entity) && matches_details_filter(transformWnd))
 	{
 		transformWnd.SetVisible(true);
 		transformWnd.SetPos(pos);
@@ -979,7 +1003,7 @@ void ComponentsWindow::ResizeLayout()
 		transformWnd.SetVisible(false);
 	}
 
-	if (scene.inverse_kinematics.Contains(ikWnd.entity))
+	if (scene.inverse_kinematics.Contains(ikWnd.entity) && matches_details_filter(ikWnd))
 	{
 		ikWnd.SetVisible(true);
 		ikWnd.SetPos(pos);
@@ -992,7 +1016,7 @@ void ComponentsWindow::ResizeLayout()
 		ikWnd.SetVisible(false);
 	}
 
-	if (scene.springs.Contains(springWnd.entity))
+	if (scene.springs.Contains(springWnd.entity) && matches_details_filter(springWnd))
 	{
 		springWnd.SetVisible(true);
 		springWnd.SetPos(pos);
@@ -1005,7 +1029,7 @@ void ComponentsWindow::ResizeLayout()
 		springWnd.SetVisible(false);
 	}
 
-	if (scene.forces.Contains(forceFieldWnd.entity))
+	if (scene.forces.Contains(forceFieldWnd.entity) && matches_details_filter(forceFieldWnd))
 	{
 		forceFieldWnd.SetVisible(true);
 		forceFieldWnd.SetPos(pos);
@@ -1018,7 +1042,7 @@ void ComponentsWindow::ResizeLayout()
 		forceFieldWnd.SetVisible(false);
 	}
 
-	if (scene.hairs.Contains(hairWnd.entity))
+	if (scene.hairs.Contains(hairWnd.entity) && matches_details_filter(hairWnd))
 	{
 		hairWnd.SetVisible(true);
 		hairWnd.SetPos(pos);
@@ -1031,7 +1055,7 @@ void ComponentsWindow::ResizeLayout()
 		hairWnd.SetVisible(false);
 	}
 
-	if (scene.emitters.Contains(emitterWnd.entity))
+	if (scene.emitters.Contains(emitterWnd.entity) && matches_details_filter(emitterWnd))
 	{
 		emitterWnd.SetVisible(true);
 		emitterWnd.SetPos(pos);
@@ -1044,7 +1068,7 @@ void ComponentsWindow::ResizeLayout()
 		emitterWnd.SetVisible(false);
 	}
 
-	if (scene.animations.Contains(animWnd.entity))
+	if (scene.animations.Contains(animWnd.entity) && matches_details_filter(animWnd))
 	{
 		animWnd.SetVisible(true);
 		animWnd.SetPos(pos);
@@ -1057,7 +1081,7 @@ void ComponentsWindow::ResizeLayout()
 		animWnd.SetVisible(false);
 	}
 
-	if (scene.lights.Contains(lightWnd.entity))
+	if (scene.lights.Contains(lightWnd.entity) && matches_details_filter(lightWnd))
 	{
 		lightWnd.SetVisible(true);
 		lightWnd.SetPos(pos);
@@ -1070,7 +1094,7 @@ void ComponentsWindow::ResizeLayout()
 		lightWnd.SetVisible(false);
 	}
 
-	if (scene.sounds.Contains(soundWnd.entity))
+	if (scene.sounds.Contains(soundWnd.entity) && matches_details_filter(soundWnd))
 	{
 		soundWnd.SetVisible(true);
 		soundWnd.SetPos(pos);
@@ -1083,7 +1107,7 @@ void ComponentsWindow::ResizeLayout()
 		soundWnd.SetVisible(false);
 	}
 
-	if (scene.videos.Contains(videoWnd.entity))
+	if (scene.videos.Contains(videoWnd.entity) && matches_details_filter(videoWnd))
 	{
 		videoWnd.SetVisible(true);
 		videoWnd.SetPos(pos);
@@ -1096,7 +1120,7 @@ void ComponentsWindow::ResizeLayout()
 		videoWnd.SetVisible(false);
 	}
 
-	if (scene.decals.Contains(decalWnd.entity))
+	if (scene.decals.Contains(decalWnd.entity) && matches_details_filter(decalWnd))
 	{
 		decalWnd.SetVisible(true);
 		decalWnd.SetPos(pos);
@@ -1109,7 +1133,7 @@ void ComponentsWindow::ResizeLayout()
 		decalWnd.SetVisible(false);
 	}
 
-	if (scene.probes.Contains(envProbeWnd.entity))
+	if (scene.probes.Contains(envProbeWnd.entity) && matches_details_filter(envProbeWnd))
 	{
 		envProbeWnd.SetVisible(true);
 		envProbeWnd.SetPos(pos);
@@ -1135,7 +1159,7 @@ void ComponentsWindow::ResizeLayout()
 	//	cameraWnd.SetVisible(false);
 	//}
 
-	if (scene.materials.Contains(materialWnd.entity))
+	if (scene.materials.Contains(materialWnd.entity) && matches_details_filter(materialWnd))
 	{
 		materialWnd.SetVisible(true);
 		materialWnd.SetPos(pos);
@@ -1148,7 +1172,7 @@ void ComponentsWindow::ResizeLayout()
 		materialWnd.SetVisible(false);
 	}
 
-	if (scene.meshes.Contains(meshWnd.entity))
+	if (scene.meshes.Contains(meshWnd.entity) && matches_details_filter(meshWnd))
 	{
 		meshWnd.SetVisible(true);
 		meshWnd.SetPos(pos);
@@ -1161,7 +1185,7 @@ void ComponentsWindow::ResizeLayout()
 		meshWnd.SetVisible(false);
 	}
 
-	if (scene.softbodies.Contains(softWnd.entity))
+	if (scene.softbodies.Contains(softWnd.entity) && matches_details_filter(softWnd))
 	{
 		softWnd.SetVisible(true);
 		softWnd.SetPos(pos);
@@ -1174,7 +1198,7 @@ void ComponentsWindow::ResizeLayout()
 		softWnd.SetVisible(false);
 	}
 
-	if (scene.objects.Contains(objectWnd.entity))
+	if (scene.objects.Contains(objectWnd.entity) && matches_details_filter(objectWnd))
 	{
 		objectWnd.SetVisible(true);
 		objectWnd.SetPos(pos);
@@ -1187,7 +1211,7 @@ void ComponentsWindow::ResizeLayout()
 		objectWnd.SetVisible(false);
 	}
 
-	if (scene.rigidbodies.Contains(rigidWnd.entity))
+	if (scene.rigidbodies.Contains(rigidWnd.entity) && matches_details_filter(rigidWnd))
 	{
 		rigidWnd.SetVisible(true);
 		rigidWnd.SetPos(pos);
@@ -1200,7 +1224,7 @@ void ComponentsWindow::ResizeLayout()
 		rigidWnd.SetVisible(false);
 	}
 
-	if (scene.constraints.Contains(constraintWnd.entity))
+	if (scene.constraints.Contains(constraintWnd.entity) && matches_details_filter(constraintWnd))
 	{
 		constraintWnd.SetVisible(true);
 		constraintWnd.SetPos(pos);
@@ -1213,7 +1237,7 @@ void ComponentsWindow::ResizeLayout()
 		constraintWnd.SetVisible(false);
 	}
 
-	if (scene.splines.Contains(splineWnd.entity))
+	if (scene.splines.Contains(splineWnd.entity) && matches_details_filter(splineWnd))
 	{
 		splineWnd.SetVisible(true);
 		splineWnd.SetPos(pos);
@@ -1226,7 +1250,7 @@ void ComponentsWindow::ResizeLayout()
 		splineWnd.SetVisible(false);
 	}
 
-	if (scene.weathers.Contains(weatherWnd.entity))
+	if (scene.weathers.Contains(weatherWnd.entity) && matches_details_filter(weatherWnd))
 	{
 		weatherWnd.SetVisible(true);
 		weatherWnd.SetPos(pos);
@@ -1239,7 +1263,7 @@ void ComponentsWindow::ResizeLayout()
 		weatherWnd.SetVisible(false);
 	}
 
-	if (scene.colliders.Contains(colliderWnd.entity))
+	if (scene.colliders.Contains(colliderWnd.entity) && matches_details_filter(colliderWnd))
 	{
 		colliderWnd.SetVisible(true);
 		colliderWnd.SetPos(pos);
@@ -1252,7 +1276,7 @@ void ComponentsWindow::ResizeLayout()
 		colliderWnd.SetVisible(false);
 	}
 
-	if (scene.cameras.Contains(cameraComponentWnd.entity))
+	if (scene.cameras.Contains(cameraComponentWnd.entity) && matches_details_filter(cameraComponentWnd))
 	{
 		cameraComponentWnd.SetVisible(true);
 		cameraComponentWnd.SetPos(pos);
@@ -1265,7 +1289,7 @@ void ComponentsWindow::ResizeLayout()
 		cameraComponentWnd.SetVisible(false);
 	}
 
-	if (scene.scripts.Contains(scriptWnd.entity))
+	if (scene.scripts.Contains(scriptWnd.entity) && matches_details_filter(scriptWnd))
 	{
 		scriptWnd.SetVisible(true);
 		scriptWnd.SetPos(pos);
@@ -1278,7 +1302,7 @@ void ComponentsWindow::ResizeLayout()
 		scriptWnd.SetVisible(false);
 	}
 
-	if (scene.actor_scripts.Contains(actorScriptInstanceWnd.entity))
+	if (scene.actor_scripts.Contains(actorScriptInstanceWnd.entity) && matches_details_filter(actorScriptInstanceWnd))
 	{
 		actorScriptInstanceWnd.SetVisible(true);
 		actorScriptInstanceWnd.SetPos(pos);
@@ -1291,7 +1315,7 @@ void ComponentsWindow::ResizeLayout()
 		actorScriptInstanceWnd.SetVisible(false);
 	}
 
-	if (scene.armatures.Contains(armatureWnd.entity))
+	if (scene.armatures.Contains(armatureWnd.entity) && matches_details_filter(armatureWnd))
 	{
 		armatureWnd.SetVisible(true);
 		armatureWnd.SetPos(pos);
@@ -1304,7 +1328,7 @@ void ComponentsWindow::ResizeLayout()
 		armatureWnd.SetVisible(false);
 	}
 
-	if (scene.humanoids.Contains(humanoidWnd.entity))
+	if (scene.humanoids.Contains(humanoidWnd.entity) && matches_details_filter(humanoidWnd))
 	{
 		humanoidWnd.SetVisible(true);
 		humanoidWnd.SetPos(pos);
@@ -1317,7 +1341,7 @@ void ComponentsWindow::ResizeLayout()
 		humanoidWnd.SetVisible(false);
 	}
 
-	if (scene.expressions.Contains(expressionWnd.entity))
+	if (scene.expressions.Contains(expressionWnd.entity) && matches_details_filter(expressionWnd))
 	{
 		expressionWnd.SetVisible(true);
 		expressionWnd.SetPos(pos);
@@ -1330,7 +1354,7 @@ void ComponentsWindow::ResizeLayout()
 		expressionWnd.SetVisible(false);
 	}
 
-	if (scene.terrains.Contains(terrainWnd.entity))
+	if (scene.terrains.Contains(terrainWnd.entity) && matches_details_filter(terrainWnd))
 	{
 		terrainWnd.SetVisible(true);
 		terrainWnd.SetPos(pos);
@@ -1343,7 +1367,7 @@ void ComponentsWindow::ResizeLayout()
 		terrainWnd.SetVisible(false);
 	}
 
-	if (scene.sprites.Contains(spriteWnd.entity))
+	if (scene.sprites.Contains(spriteWnd.entity) && matches_details_filter(spriteWnd))
 	{
 		spriteWnd.SetVisible(true);
 		spriteWnd.SetPos(pos);
@@ -1356,7 +1380,7 @@ void ComponentsWindow::ResizeLayout()
 		spriteWnd.SetVisible(false);
 	}
 
-	if (scene.fonts.Contains(fontWnd.entity))
+	if (scene.fonts.Contains(fontWnd.entity) && matches_details_filter(fontWnd))
 	{
 		fontWnd.SetVisible(true);
 		fontWnd.SetPos(pos);
@@ -1369,7 +1393,7 @@ void ComponentsWindow::ResizeLayout()
 		fontWnd.SetVisible(false);
 	}
 
-	if (scene.voxel_grids.Contains(voxelGridWnd.entity))
+	if (scene.voxel_grids.Contains(voxelGridWnd.entity) && matches_details_filter(voxelGridWnd))
 	{
 		voxelGridWnd.SetVisible(true);
 		voxelGridWnd.SetPos(pos);
@@ -1382,7 +1406,7 @@ void ComponentsWindow::ResizeLayout()
 		voxelGridWnd.SetVisible(false);
 	}
 
-	if (scene.metadatas.Contains(metadataWnd.entity))
+	if (scene.metadatas.Contains(metadataWnd.entity) && matches_details_filter(metadataWnd))
 	{
 		metadataWnd.SetVisible(true);
 		metadataWnd.SetPos(pos);
@@ -1395,7 +1419,7 @@ void ComponentsWindow::ResizeLayout()
 		metadataWnd.SetVisible(false);
 	}
 
-	if (scene.gaussian_splats.Contains(gaussiansplatWnd.entity))
+	if (scene.gaussian_splats.Contains(gaussiansplatWnd.entity) && matches_details_filter(gaussiansplatWnd))
 	{
 		gaussiansplatWnd.SetVisible(true);
 		gaussiansplatWnd.SetPos(pos);
