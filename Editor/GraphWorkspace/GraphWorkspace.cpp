@@ -316,6 +316,8 @@ namespace bitforge::editor
 		bool was_left = false;
 		bool was_pan = false;
 		bool canvas_click = false;
+		bool resizing_rail = false;
+		float rail_width = rail, rail_width_before_resize = rail;
 		bool preview = false;
 		float layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
 		GraphCanvas::Point pointer, last;
@@ -3939,11 +3941,47 @@ namespace bitforge::editor
 			}
 		}
 
-		void Pointer(const wi::Canvas& view)
+		bool Pointer(const wi::Canvas& view)
 		{
 			using namespace wi::input;
 			const auto mouse = GetPointer();
 			pointer = {mouse.x,mouse.y};
+			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
+			const float panel = std::min(rail_width, width * 0.45f);
+			const bool left = Down(MOUSE_BUTTON_LEFT);
+			const bool on_splitter = std::abs(pointer.x - (width - panel)) <= 5 &&
+				pointer.y >= top_height && pointer.y < height - footer;
+			if (left && !was_left && on_splitter)
+			{
+				resizing_rail = true;
+				rail_width_before_resize = rail_width;
+			}
+			if (resizing_rail)
+			{
+				const bool cancelled = Press(KEYBOARD_BUTTON_ESCAPE);
+				if (cancelled)
+				{
+					rail_width = rail_width_before_resize;
+					resizing_rail = false;
+					layout_width = -1;
+					Status("Panel resize cancelled");
+				}
+				else if (left)
+				{
+					const float maximum = std::max(0.0f, width * 0.45f);
+					rail_width = std::clamp(width - pointer.x, std::min(180.0f, maximum), maximum);
+					layout_width = -1;
+				}
+				else
+				{
+					resizing_rail = false;
+					Status("Panel resized");
+				}
+				was_left = left;
+				was_pan = false;
+				last = pointer;
+				return cancelled;
+			}
 			veyra::InputEvent event;
 			event.kind = veyra::InputKind::PointerMove;
 			event.x = mouse.x * view.GetDPIScaling();
@@ -3951,7 +3989,6 @@ namespace bitforge::editor
 			// Repeated stationary pointer events clear a dropdown's keyboard selection.
 			if (pointer.x != last.x || pointer.y != last.y)
 				(void)ui.dispatch(event);
-			const bool left = Down(MOUSE_BUTTON_LEFT);
 			if (left != was_left)
 			{
 				event.kind = left ? veyra::InputKind::PointerDown : veyra::InputKind::PointerUp;
@@ -3998,6 +4035,7 @@ namespace bitforge::editor
 			was_left = left;
 			was_pan = pan;
 			last = pointer;
+			return false;
 		}
 
 		void Keys()
@@ -4159,7 +4197,7 @@ namespace bitforge::editor
 			layout_width = width;
 			layout_height = height;
 			layout_dpi = dpi;
-			const float panel = std::min(rail,width*0.45f);
+			const float panel = std::min(rail_width,width*0.45f);
 			const bool narrow = width < toolbar_end + 12;
 			const float primary_height = narrow ? 90 : toolbar;
 			bool show_extra_row = search_open || diff_open || rename_open || default_batch_open || functions_open;
@@ -4251,8 +4289,8 @@ namespace bitforge::editor
 				Build();
 			RefreshGeometry(view);
 			(void)ui.flush();
-			Pointer(view);
-			Keys();
+			if (!Pointer(view))
+				Keys();
 			RefreshHierarchy(authored,editor,is_entity_selected,dt);
 			Apply(authored,editor,place,select_entity);
 			if (staged_merge && document && &document->Current() != staged_merge->working.get())
@@ -4325,7 +4363,7 @@ namespace bitforge::editor
 		{
 			wi::image::SetCanvas(view);
 			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
-			const float panel = std::min(rail,width*0.45f);
+			const float panel = std::min(rail_width,width*0.45f);
 			const auto fill = [&](float x,float y,float w,float h,wi::Color color)
 			{
 				wi::image::Draw(nullptr,wi::image::Params(x,y,w,h,color),cmd);
@@ -4334,6 +4372,8 @@ namespace bitforge::editor
 				fill(0,0,width,height,wi::Color(14,19,28,255));
 			fill(0,0,width,top_height,wi::Color(25,33,47,255));
 			fill(width-panel,top_height,panel,height-top_height,wi::Color(21,27,38,255));
+			fill(width-panel-1,top_height,2,std::max(0.0f,height-top_height-footer),
+				resizing_rail ? wi::Color(95,161,255,255) : wi::Color(54,70,91,255));
 			fill(0,height-footer,width,footer,wi::Color(24,32,45,255));
 			if (!preview)
 				canvas.Draw(view,cmd);

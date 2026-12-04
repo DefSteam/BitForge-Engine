@@ -68,6 +68,12 @@ The Phase 3 instructions supersede the earlier foundation-only scope after commi
 - The graph workspace Scene tab lists actual authored-scene entities in sorted hierarchy order and uses the editor's selection and selection history. It validates that the entity still exists before changing selection; traversal uses an explicit stack to avoid recursive overflow. This is a single-selection list, with no filtering, expand/collapse or virtualization yet.
 - Linux Development and sanitized Debug `BitForgeEditorTarget` rebuilt. `xvfb-run -a -s '-screen 0 1440x810x24' python3 -B Scripting/Tests/editor_workflow_linux.py Build/Debug/Editor/BitForgeEditor "$PWD" /tmp/bitforge-workspace-ui.50nox8vw/shaders struct-field` passed with graceful exit. It opened a project asset, authored and compiled a field, placed an actor, selected it through Scene, and ran/stopped play. Selection undo, stale-row rejection, large scenes, DPI and real-display interaction remain unverified.
 
+## UI overhaul: graph workspace divider
+
+- The graph workspace rail can be resized by dragging its left divider. The width is constrained to retain a central canvas; Escape cancels the active drag and restores the initial width. Resizing updates the canvas and control geometry and does not edit graph or scene data.
+- Rebuilt the Linux sanitized Debug editor. The Xvfb `unsigned` workflow resized the divider, restored it, cancelled a second drag, verified the old divider position was restored by dragging it again, then authored, saved and compiled a graph and exited gracefully. The first cancellation run missed the next synthetic press because its release and press occurred without an intervening frame; adding a release delay made the rerun pass. `git diff --check` passed.
+- This is a graph workspace splitter, not tab docking or persistence. Keyboard resizing, focus-loss cancellation, pointer capture outside the window, real-display behavior, mixed DPI and native floating windows remain open.
+
 ## First source checkpoint
 
 - Kept graph records separate from layout and made all asset-local IDs nonzero unsigned 64-bit values. Edges identify pins by ID. Ordered maps and sorted edges canonicalize the currently unordered record types. Future order-sensitive data, such as function parameter order, requires explicit semantic positions.

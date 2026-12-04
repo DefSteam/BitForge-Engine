@@ -1136,6 +1136,27 @@ with log.open("w") as output:
             see("Native patch active")
             capture("parameter-default.png")
         elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field", "struct-field", "nested-field"):
+            if args.mode == "unsigned":
+                drag((1026,450),(910,450))
+                see("Panel resized")
+                drag((910,450),(1026,450))
+                wait_for(lambda: text().count("Panel resized") >= 2)
+                motion(display,-1,offset_x.value+round(1026*scale_x),offset_y.value+round(450*scale_y),0)
+                button(display,1,1,0)
+                flush(display)
+                time.sleep(.2)
+                motion(display,-1,offset_x.value+round(910*scale_x),offset_y.value+round(450*scale_y),0)
+                flush(display)
+                time.sleep(.2)
+                keyboard("Escape")
+                button(display,1,0,0)
+                flush(display)
+                time.sleep(.3)
+                see("Panel resize cancelled")
+                drag((1026,450),(910,450)) # Cancellation restored the original divider position.
+                wait_for(lambda: text().count("Panel resized") >= 3)
+                drag((910,450),(1026,450))
+                wait_for(lambda: text().count("Panel resized") >= 4)
             if args.mode in ("enum-field", "struct-field", "nested-field"):
                 keyboard("2", alt=True) # Select Project before opening a project asset.
                 see("Project panel selected")
