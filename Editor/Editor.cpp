@@ -1655,6 +1655,26 @@ void EditorComponent::Update(float dt)
 		graphWorkspace.Update(main->canvas, GetCurrentScene(), renderPath->scene, dt, this,
 			[](void* editor, const bitforge::editor::GraphWorkspace::Placement& placement) noexcept {
 				return static_cast<EditorComponent*>(editor)->PlaceScriptActor(placement);
+			},
+			[](void* editor, wi::ecs::Entity entity) noexcept {
+				auto* component = static_cast<EditorComponent*>(editor);
+				wi::unordered_set<wi::ecs::Entity> entities;
+				component->GetCurrentScene().FindAllEntities(entities);
+				if (entities.count(entity) == 0)
+					return false;
+				if (component->translator.selected.size() == 1 && component->IsSelected(entity))
+					return true;
+				auto& history = component->AdvanceHistory(true);
+				history << EditorComponent::HISTORYOP_SELECTION;
+				component->RecordSelection(history);
+				component->ClearSelected();
+				component->AddSelected(entity);
+				component->RecordSelection(history);
+				component->componentsWnd.RefreshEntityTree();
+				return component->IsSelected(entity);
+			},
+			[](void* editor, wi::ecs::Entity entity) noexcept {
+				return static_cast<EditorComponent*>(editor)->IsSelected(entity);
 			});
 		if (graphWorkspace.UpdatesScene())
 			renderPath->Update(dt);

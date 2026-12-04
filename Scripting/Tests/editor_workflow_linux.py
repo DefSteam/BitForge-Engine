@@ -1137,6 +1137,8 @@ with log.open("w") as output:
             capture("parameter-default.png")
         elif args.mode in ("unsigned", "double", "wide-integer", "string-field", "enum-field", "struct-field", "nested-field"):
             if args.mode in ("enum-field", "struct-field", "nested-field"):
+                keyboard("2", alt=True) # Select Project before opening a project asset.
+                see("Project panel selected")
                 click(1100,76)
                 for _ in range(1 if args.mode == "enum-field" else 2):
                     keyboard("Down")
@@ -1147,7 +1149,7 @@ with log.open("w") as output:
                     "struct-field": "Opened Persistent item",
                     "nested-field": "Opened Persistent inventory slot",
                 }[args.mode])
-            keyboard("3", alt=True) # Select the Details panel for class variables.
+            keyboard("4", alt=True) # Select the Details panel for class variables.
             see("Details panel selected")
             scalar_type, value, type_steps = {
                 "unsigned": ("u32", "4294967295", 1),
@@ -1161,7 +1163,7 @@ with log.open("w") as output:
             click_rail(1110,611)
             keyboard("Up")
             keyboard("Return")
-            keyboard("2", alt=True) # Select Graph before using its palette.
+            keyboard("3", alt=True) # Select Graph before using its palette.
             see("Graph panel selected")
             click(1222,249)
             for _ in range(type_steps):
@@ -1178,7 +1180,7 @@ with log.open("w") as output:
                     keyboard("Down")
                 keyboard("Return")
                 click(1090,288)
-            keyboard("3", alt=True) # Return to Details to author the class field.
+            keyboard("4", alt=True) # Return to Details to author the class field.
             see("Details panel selected")
             click_rail(1145,646)
             keyboard("a",True)
@@ -1196,9 +1198,14 @@ with log.open("w") as output:
             see("Native patch active")
             capture(f"{args.mode}-graph.png")
             if args.mode in ("struct-field", "nested-field"):
-                keyboard("4", alt=True) # Select the Play panel for actor attachment.
-                click(1100,538)
+                keyboard("5", alt=True) # Select the Play panel for actor attachment.
+                click_rail(1100,538)
                 see("Event assigned to scene actor")
+                keyboard("1", alt=True) # Select the scene hierarchy.
+                see("Scene panel selected")
+                click_rail(1100,75)
+                see("Scene entity selected")
+                keyboard("5", alt=True)
                 click(657,26)
                 see("Playing isolated scene")
                 capture("struct-field-play.png")
@@ -1209,6 +1216,8 @@ with log.open("w") as output:
                 click(908,17)
                 wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode == "struct-reload":
+            keyboard("2", alt=True) # Select Project before opening the struct asset.
+            see("Project panel selected")
             click(1100,76)
             keyboard("Down")
             keyboard("Down")
@@ -1241,7 +1250,7 @@ with log.open("w") as output:
             click(908,17)
             wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
         elif args.mode=="members":
-            keyboard("3", alt=True) # Select the Details panel.
+            keyboard("4", alt=True) # Select the Details panel.
             see("Details panel selected")
             click_rail(1110,611) # open the class-variable selector
             keyboard("Up") # choose New variable above the existing field

@@ -52,8 +52,11 @@ namespace bitforge::editor
 			const std::string& name;
 		};
 		using PlaceActor = bool (*)(void*, const Placement&) noexcept;
+		using SelectEntity = bool (*)(void*, std::uint64_t) noexcept;
+		using IsEntitySelected = bool (*)(void*, std::uint64_t) noexcept;
 		void Update(const wi::Canvas& canvas, wi::scene::Scene& authored,
-			wi::scene::Scene*& rendered, float dt, void* editor, PlaceActor place) noexcept;
+			wi::scene::Scene*& rendered, float dt, void* editor, PlaceActor place,
+			SelectEntity select_entity, IsEntitySelected is_entity_selected) noexcept;
 		void Draw(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const noexcept;
 
 	private:

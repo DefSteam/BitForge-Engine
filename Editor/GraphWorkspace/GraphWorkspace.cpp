@@ -32,6 +32,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <limits>
@@ -207,9 +208,9 @@ namespace bitforge::editor
 
 	struct GraphWorkspace::State
 	{
-		enum class RailPanel : std::uint8_t { Project, Graph, Details, Play };
+		enum class RailPanel : std::uint8_t { Scene, Project, Graph, Details, Play };
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, DeleteGraph, AddNode, DeleteNode,
-			ApplyDefault, ApplyVariable, Compile, Attach, Play, Preview, Stop, Close,
+			ApplyDefault, ApplyVariable, Compile, Attach, SelectSceneEntity, Play, Preview, Stop, Close,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, InspectObject, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
@@ -219,9 +220,17 @@ namespace bitforge::editor
 		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list,
 			native_member_list;
-		std::array<veyra::WidgetHandle, 4> rail_tabs{};
-		std::array<std::vector<veyra::WidgetHandle>, 4> rail_contents;
+		std::array<veyra::WidgetHandle, 5> rail_tabs{};
+		std::array<std::vector<veyra::WidgetHandle>, 5> rail_contents;
 		RailPanel rail_panel = RailPanel::Project;
+		veyra::WidgetHandle hierarchy_list;
+		std::vector<wi::ecs::Entity> hierarchy_entities;
+		std::vector<std::string> hierarchy_names;
+		std::vector<veyra::WidgetHandle> hierarchy_rows;
+		std::vector<bool> hierarchy_selection;
+		wi::scene::Scene* hierarchy_scene = nullptr;
+		float hierarchy_refresh_time = 0;
+		wi::ecs::Entity selected_hierarchy_entity = wi::ecs::INVALID_ENTITY;
 		std::array<veyra::WidgetHandle, 6> search_controls;
 		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
 		std::array<veyra::WidgetHandle, 7> function_controls;
@@ -387,11 +396,11 @@ namespace bitforge::editor
 					(void)ui.set_visible(widget, group == static_cast<std::size_t>(panel));
 			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
 				(void)ui.set_text(rail_tabs[index], index == static_cast<std::size_t>(panel) ?
-					std::array<std::string_view, 4>{"Project ·", "Graph ·", "Details ·", "Play ·"}[index] :
-					std::array<std::string_view, 4>{"Project", "Graph", "Details", "Play"}[index]);
+					std::array<std::string_view, 5>{"Scene ·", "Project ·", "Graph ·", "Details ·", "Play ·"}[index] :
+					std::array<std::string_view, 5>{"Scene", "Project", "Graph", "Details", "Play"}[index]);
 			layout_width = -1;
 			if (built)
-				Status(std::string(std::array<std::string_view, 4>{"Project", "Graph", "Details", "Play"}[
+				Status(std::string(std::array<std::string_view, 5>{"Scene", "Project", "Graph", "Details", "Play"}[
 					static_cast<std::size_t>(panel)]) + " panel selected");
 		}
 
@@ -421,7 +430,7 @@ namespace bitforge::editor
 				wi::helper::StringConvert(std::string(utf8),text);
 				wi::helper::SetClipboardText(text);
 			});
-			const std::array<std::string_view, 4> panel_names{"Project", "Graph", "Details", "Play"};
+			const std::array<std::string_view, 5> panel_names{"Scene", "Project", "Graph", "Details", "Play"};
 			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
 			{
 				auto tab = ui.create_button(controls, panel_names[index], [this, index] {
@@ -430,6 +439,11 @@ namespace bitforge::editor
 				Require(bool(tab));
 				rail_tabs[index] = tab.value();
 			}
+			auto hierarchy = ui.create_scroll_box(controls,veyra::ScrollDirection::Vertical);
+			Require(bool(hierarchy));
+			hierarchy_list = hierarchy.value();
+			Place(hierarchy_list,10,10,rail-20,600,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Scene)].push_back(hierarchy_list);
 			path_field = Place(ui.create_editable_text(controls,unbuilt_path),12,9,292,32);
 			Button("Open",Action::Open,312,9,63);
 			Button("New actor",Action::New,381,9,92);
@@ -581,6 +595,107 @@ namespace bitforge::editor
 			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
+		}
+
+		void RefreshHierarchy(wi::scene::Scene& scene, void* editor,
+			IsEntitySelected is_entity_selected, float dt)
+		{
+			if (!built || rail_panel != RailPanel::Scene)
+				return;
+			hierarchy_refresh_time -= std::max(0.0f, dt);
+			if (hierarchy_scene != &scene || hierarchy_refresh_time <= 0)
+			{
+				hierarchy_scene = &scene;
+				hierarchy_refresh_time = 0.25f;
+				wi::unordered_set<wi::ecs::Entity> entities;
+				scene.FindAllEntities(entities);
+				std::map<wi::ecs::Entity, std::vector<wi::ecs::Entity>> children;
+				std::vector<wi::ecs::Entity> roots;
+				for (const auto entity : entities)
+				{
+					const auto* hierarchy = scene.hierarchy.GetComponent(entity);
+					if (hierarchy && hierarchy->parentID != wi::ecs::INVALID_ENTITY &&
+						entities.find(hierarchy->parentID) != entities.end())
+						children[hierarchy->parentID].push_back(entity);
+					else
+						roots.push_back(entity);
+				}
+				auto name_of = [&](wi::ecs::Entity entity) -> std::string_view {
+					const auto* name = scene.names.GetComponent(entity);
+					return name && !name->name.empty() ? std::string_view(name->name) : std::string_view{};
+				};
+				auto sort_entities = [&](std::vector<wi::ecs::Entity>& values) {
+					std::ranges::sort(values, [&](auto left, auto right) {
+						const auto left_name = name_of(left), right_name = name_of(right);
+						return left_name != right_name ? left_name < right_name : left < right;
+					});
+				};
+				sort_entities(roots);
+				for (auto& [parent, values] : children)
+					sort_entities(values);
+				std::vector<std::pair<wi::ecs::Entity, std::size_t>> ordered;
+				wi::unordered_set<wi::ecs::Entity> visited;
+				auto visit = [&](wi::ecs::Entity root_entity) {
+					std::vector<std::pair<wi::ecs::Entity, std::size_t>> pending{{root_entity, 0}};
+					while (!pending.empty())
+					{
+						const auto [entity, depth] = pending.back();
+						pending.pop_back();
+						if (!visited.insert(entity).second)
+							continue;
+						ordered.emplace_back(entity, depth);
+						if (const auto found = children.find(entity); found != children.end())
+							for (auto child = found->second.rbegin(); child != found->second.rend(); ++child)
+								pending.emplace_back(*child, depth + 1);
+					}
+				};
+				for (const auto root_entity : roots)
+					visit(root_entity);
+				std::vector<wi::ecs::Entity> remaining(entities.begin(), entities.end());
+				sort_entities(remaining);
+				for (const auto entity : remaining)
+					visit(entity);
+
+				std::vector<wi::ecs::Entity> next_entities;
+				std::vector<std::string> next_names;
+				next_entities.reserve(ordered.size());
+				next_names.reserve(ordered.size());
+				for (const auto& [entity, depth] : ordered)
+				{
+					next_entities.push_back(entity);
+					const auto name = name_of(entity);
+					next_names.push_back(std::string(std::min<std::size_t>(depth, 20) * 2, ' ') +
+						(name.empty() ? "Entity " + std::to_string(entity) : std::string(name)));
+				}
+				if (next_entities != hierarchy_entities || next_names != hierarchy_names)
+				{
+					for (const auto row : hierarchy_rows)
+						(void)ui.destroy(row);
+					hierarchy_rows.clear();
+					hierarchy_entities = std::move(next_entities);
+					hierarchy_names = std::move(next_names);
+					hierarchy_selection.assign(hierarchy_entities.size(), false);
+					for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
+					{
+						const auto entity = hierarchy_entities[index];
+						auto row = ui.create_button(hierarchy_list, hierarchy_names[index], [this, entity] {
+							selected_hierarchy_entity = entity;
+							action = Action::SelectSceneEntity;
+						});
+						Require(bool(row));
+						hierarchy_rows.push_back(row.value());
+					}
+				}
+			}
+			for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
+			{
+				const bool selected = is_entity_selected && is_entity_selected(editor, hierarchy_entities[index]);
+				if (selected != hierarchy_selection[index])
+				{
+					hierarchy_selection[index] = selected;
+					(void)ui.set_text(hierarchy_rows[index], selected ? "▶ " + hierarchy_names[index] : hierarchy_names[index]);
+				}
+			}
 		}
 
 		void SetPath(std::string path)
@@ -3519,7 +3634,7 @@ namespace bitforge::editor
 #endif
 		}
 
-		void Apply(wi::scene::Scene& authored,void* editor,PlaceActor place)
+		void Apply(wi::scene::Scene& authored,void* editor,PlaceActor place,SelectEntity select_entity)
 		{
 			const auto cmd = std::exchange(action,Action::None);
 			Diagnostic diag;
@@ -3795,6 +3910,12 @@ namespace bitforge::editor
 				break;
 			case Action::Compile: CompileProject(); break;
 			case Action::Attach: Attach(editor,place); break;
+			case Action::SelectSceneEntity:
+				if (select_entity && select_entity(editor, selected_hierarchy_entity))
+					Status("Scene entity selected · " + std::to_string(selected_hierarchy_entity));
+				else
+					Status("Scene entity no longer exists");
+				break;
 			case Action::Play: Play(authored); break;
 			case Action::Preview:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
@@ -4123,7 +4244,7 @@ namespace bitforge::editor
 		}
 
 		void Tick(const wi::Canvas& view,wi::scene::Scene& authored,wi::scene::Scene*& rendered,float dt,
-			void* editor,PlaceActor place)
+			void* editor,PlaceActor place,SelectEntity select_entity,IsEntitySelected is_entity_selected)
 		{
 			rendered = &authored;
 			if (!built)
@@ -4132,7 +4253,8 @@ namespace bitforge::editor
 			(void)ui.flush();
 			Pointer(view);
 			Keys();
-			Apply(authored,editor,place);
+			RefreshHierarchy(authored,editor,is_entity_selected,dt);
+			Apply(authored,editor,place,select_entity);
 			if (staged_merge && document && &document->Current() != staged_merge->working.get())
 			{
 				ResetMerge();
@@ -4600,11 +4722,12 @@ namespace bitforge::editor
 	void GraphWorkspace::Release() noexcept { state.reset(); }
 
 	void GraphWorkspace::Update(const wi::Canvas& view,wi::scene::Scene& authored,
-		wi::scene::Scene*& rendered,float dt,void* editor,PlaceActor place) noexcept
+		wi::scene::Scene*& rendered,float dt,void* editor,PlaceActor place,
+		SelectEntity select_entity,IsEntitySelected is_entity_selected) noexcept
 	{
 		try
 		{
-			state->Tick(view,authored,rendered,dt,editor,place);
+			state->Tick(view,authored,rendered,dt,editor,place,select_entity,is_entity_selected);
 		}
 		catch (const std::exception& e)
 		{
