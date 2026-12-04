@@ -1142,3 +1142,10 @@ At this first-source checkpoint, the next step was to lower a sample function in
 - Extended `main-shell-graph-embedded` to select a visible graph node inside the measured viewport, zoom under the cursor with one wheel step, reverse that zoom step, and verify the original view returns before the existing pan, tab-switch, and dirty-close checks. Corrected the selection point after inspecting the actual 1600x900 graph capture; the control rail and graph viewport shift vertically with the available workspace height.
 - The full workflow passed under Xvfb at 1600x900 in `/tmp/bitforge-workspace-ui.c9v0y6l_`, with its workspace shader link resolving to `/home/branden/Desktop/Projects/BitForge-Engine/Build/Debug/Editor/shaders`. Selection and zoom now have embedded-workspace coverage; wire editing, selection modifiers, keyboard focus routing, graph-aware dock resizing and real-display validation remain open.
 - Updated the `AGENTS.md` smoke description and §6.2 evidence in `UI-Change-design.md`. The Editor continues to use native Wicked Engine `wi::gui`; VeyraUI remains unused and unlinked.
+
+
+### Dirty graph-close Escape handling
+
+- Extended `main-shell-graph-embedded` to press Escape while the native dirty-close prompt is open, verify the graph remains open and unchanged, then reopen the prompt and retain the existing Cancel-button check.
+- The workflow passed at 1600x900 under Xvfb with the temporary workspace's `shaders` link pointing to `Build/Debug/Editor/shaders`; captures are in `/tmp/bitforge-workspace-ui.xyu9j_lv`.
+- Updated the documented smoke workflow. The editor continues to use native `wi::gui` controls, with VeyraUI unused and unlinked.

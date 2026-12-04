@@ -751,6 +751,19 @@ with log.open("w") as output:
                  str(work / "graph-close-prompt.png"), "null:"], text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 10000, \
                 "closing a dirty graph did not show the native save prompt"
+
+            keyboard("Escape") # A modal Escape must cancel without reaching the graph canvas.
+            time.sleep(.3)
+            capture("graph-close-escape.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-tab-dirty.png"), str(work / "graph-close-escape.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "Escape did not cancel the dirty graph close and preserve its document"
+
+            click(304,42)
+            time.sleep(.3)
             click(934,477) # Cancel and keep the graph open.
             time.sleep(.3)
             capture("graph-close-cancelled.png")
