@@ -80,6 +80,7 @@ public:
 	wi::gui::Label aboutLabel;
 
 	ComponentsWindow componentsWnd;
+	wi::gui::Window detailsWnd;
 	ProfilerWindow profilerWnd;
 	ContentBrowserWindow contentBrowserWnd;
 	OutputLogWindow outputLogWnd;
@@ -87,8 +88,8 @@ public:
 	wi::gui::Window mainDockTabDropMarkerWnd;
 	wi::gui::Window mainViewportDockHeaderWnd;
 	wi::gui::Button mainViewportDockHeaderButton;
-	std::array<wi::gui::Window, 4> mainDockTabBarsWnd;
-	std::array<std::array<wi::gui::Button, 4>, 4> mainDockTabButtons;
+	std::array<wi::gui::Window, 5> mainDockTabBarsWnd;
+	std::array<std::array<wi::gui::Button, 5>, 5> mainDockTabButtons;
 	wi::gui::Window mainDockDropPreviewWnd;
 	std::array<wi::gui::Window, 8> mainDockSplittersWnd;
 	wi::gui::Button contentBrowserTabButton;
@@ -100,6 +101,7 @@ public:
 	bool main_dock_layout_initialized = false;
 	bool main_dock_layout_customized = false;
 	bool main_dock_components_open = false;
+	bool main_dock_details_open = false;
 	bool main_dock_bottom_open = false;
 	bool main_dock_content_open = false;
 	bool main_dock_output_open = false;
@@ -107,6 +109,7 @@ public:
 	float main_dock_last_screen_height = -1;
 	float main_dock_last_header_height = -1;
 	float main_dock_last_components_width = -1;
+	float main_dock_last_outliner_height = -1;
 	float main_dock_last_bottom_height = -1;
 	std::string main_dock_last_active_bottom;
 	bool main_dock_tab_dragging = false;
@@ -178,6 +181,8 @@ public:
 	wi::primitive::Hitbox2D viewport3D_hitbox;
 	void ResizeViewport3D();
 	void SetComponentsVisible(bool visible);
+	void SetOutlinerVisible(bool visible);
+	void SetDetailsVisible(bool visible);
 	void SetContentBrowserVisible(bool visible);
 	void SetOutputLogVisible(bool visible);
 	void UpdateMainPanelTabs();

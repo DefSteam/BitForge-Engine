@@ -5,12 +5,13 @@ using namespace wi::graphics;
 using namespace wi::ecs;
 using namespace wi::scene;
 
-void ComponentsWindow::Create(EditorComponent* _editor)
+void ComponentsWindow::Create(EditorComponent* _editor, wi::gui::Window* _details_host)
 {
 	editor = _editor;
+	details_host = _details_host;
 
-	wi::gui::Window::Create("Components ", wi::gui::Window::WindowControls::RESIZE_LEFT | wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
-	SetText("Entity - Component System");
+	wi::gui::Window::Create("Scene Outliner", wi::gui::Window::WindowControls::RESIZE_LEFT | wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	SetText("Scene Outliner");
 	font.params.h_align = wi::font::WIFALIGN_RIGHT;
 	SetShadowRadius(2);
 
@@ -774,45 +775,45 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 		RefreshEntityTree();
 
 	});
-	AddWidget(&newComponentCombo);
+	details_host->AddWidget(&newComponentCombo);
 
 
-	AddWidget(&materialWnd);
-	AddWidget(&weatherWnd);
-	AddWidget(&objectWnd);
-	AddWidget(&meshWnd);
-	AddWidget(&envProbeWnd);
-	AddWidget(&soundWnd);
-	AddWidget(&videoWnd);
-	AddWidget(&decalWnd);
-	AddWidget(&lightWnd);
-	AddWidget(&animWnd);
-	AddWidget(&emitterWnd);
-	AddWidget(&hairWnd);
-	AddWidget(&forceFieldWnd);
-	AddWidget(&springWnd);
-	AddWidget(&ikWnd);
-	AddWidget(&transformWnd);
-	AddWidget(&layerWnd);
-	AddWidget(&nameWnd);
-	AddWidget(&scriptWnd);
-	AddWidget(&rigidWnd);
-	AddWidget(&softWnd);
-	AddWidget(&colliderWnd);
-	AddWidget(&hierarchyWnd);
-	AddWidget(&cameraComponentWnd);
-	AddWidget(&expressionWnd);
-	AddWidget(&armatureWnd);
-	AddWidget(&humanoidWnd);
-	AddWidget(&terrainWnd);
-	AddWidget(&spriteWnd);
-	AddWidget(&fontWnd);
-	AddWidget(&voxelGridWnd);
-	AddWidget(&metadataWnd);
-	AddWidget(&constraintWnd);
-	AddWidget(&splineWnd);
-	AddWidget(&gaussiansplatWnd);
-	AddWidget(&actorScriptInstanceWnd);
+	details_host->AddWidget(&materialWnd);
+	details_host->AddWidget(&weatherWnd);
+	details_host->AddWidget(&objectWnd);
+	details_host->AddWidget(&meshWnd);
+	details_host->AddWidget(&envProbeWnd);
+	details_host->AddWidget(&soundWnd);
+	details_host->AddWidget(&videoWnd);
+	details_host->AddWidget(&decalWnd);
+	details_host->AddWidget(&lightWnd);
+	details_host->AddWidget(&animWnd);
+	details_host->AddWidget(&emitterWnd);
+	details_host->AddWidget(&hairWnd);
+	details_host->AddWidget(&forceFieldWnd);
+	details_host->AddWidget(&springWnd);
+	details_host->AddWidget(&ikWnd);
+	details_host->AddWidget(&transformWnd);
+	details_host->AddWidget(&layerWnd);
+	details_host->AddWidget(&nameWnd);
+	details_host->AddWidget(&scriptWnd);
+	details_host->AddWidget(&rigidWnd);
+	details_host->AddWidget(&softWnd);
+	details_host->AddWidget(&colliderWnd);
+	details_host->AddWidget(&hierarchyWnd);
+	details_host->AddWidget(&cameraComponentWnd);
+	details_host->AddWidget(&expressionWnd);
+	details_host->AddWidget(&armatureWnd);
+	details_host->AddWidget(&humanoidWnd);
+	details_host->AddWidget(&terrainWnd);
+	details_host->AddWidget(&spriteWnd);
+	details_host->AddWidget(&fontWnd);
+	details_host->AddWidget(&voxelGridWnd);
+	details_host->AddWidget(&metadataWnd);
+	details_host->AddWidget(&constraintWnd);
+	details_host->AddWidget(&splineWnd);
+	details_host->AddWidget(&gaussiansplatWnd);
+	details_host->AddWidget(&actorScriptInstanceWnd);
 
 	materialWnd.SetVisible(false);
 	weatherWnd.SetVisible(false);
@@ -851,14 +852,14 @@ void ComponentsWindow::Create(EditorComponent* _editor)
 	gaussiansplatWnd.SetVisible(false);
 	actorScriptInstanceWnd.SetVisible(false);
 
-	XMFLOAT2 size = XMFLOAT2(338, 500);
+	XMFLOAT2 size = XMFLOAT2(338, 280);
 	if (editor->main->config.GetSection("layout").Has("components.width"))
 	{
 		size.x = editor->main->config.GetSection("layout").GetFloat("components.width");
 	}
-	if (editor->main->config.GetSection("layout").Has("components.height"))
+	if (editor->main->config.GetSection("layout").Has("outliner.height"))
 	{
-		size.y = editor->main->config.GetSection("layout").GetFloat("components.height");
+		size.y = editor->main->config.GetSection("layout").GetFloat("outliner.height");
 	}
 	SetSize(size);
 }
@@ -876,8 +877,8 @@ void ComponentsWindow::ResizeLayout()
 	const wi::scene::Scene& scene = editor->GetCurrentScene();
 	float padding = 2;
 	XMFLOAT2 pos = XMFLOAT2(padding, 0);
-	const float width = GetWidgetAreaSize().x;
-	const float height = GetWidgetAreaSize().y;
+	float width = GetWidgetAreaSize().x;
+	float height = GetWidgetAreaSize().y;
 	editor->main->config.GetSection("layout").Set("components.width", GetSize().x);
 	editor->main->config.GetSection("layout").Set("components.height", GetSize().y);
 	editor->main->config.GetSection("layout").Set("entities.height", entityTree.GetSize().y);
@@ -901,9 +902,14 @@ void ComponentsWindow::ResizeLayout()
 
 		pos.x = 0;
 		entityTree.SetPos(pos);
-		entityTree.SetSize(XMFLOAT2(width, wi::math::Clamp(entityTree.GetSize().y, 0, height - pos.y - 50)));
+		entityTree.SetSize(XMFLOAT2(width, std::max(0.0f, height - pos.y)));
 		pos.y += entityTree.GetSize().y;
-		pos.y += padding * 4;
+	}
+	pos = XMFLOAT2(padding, 0);
+	if (details_host != nullptr)
+	{
+		width = details_host->GetWidgetAreaSize().x;
+		height = details_host->GetWidgetAreaSize().y;
 	}
 
 	if (!editor->translator.selected.empty())

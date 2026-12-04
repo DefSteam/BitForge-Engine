@@ -238,7 +238,7 @@ if args.mode == "main-shell-browser-restore":
     browser_height = float(os.environ.get("BITFORGE_SMOKE_BROWSER_HEIGHT", "294"))
     config_text += f"\n[layout]\ncontent_browser.height = {browser_height}\n"
 if args.mode == "main-shell-panel-restore":
-    config_text += "\n[layout]\ncomponents.visible = false\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
+    config_text += "\n[layout]\ncomponents.visible = false\noutliner.visible = false\ndetails.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
 if args.mode == "main-shell-layout-reset":
     config_text += "\n[layout]\ncomponents.visible = false\ncomponents.width = 460\nentities.height = 180\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
 if args.mode == "main-shell-layout-recovery":
@@ -589,7 +589,7 @@ with log.open("w") as output:
                 "selecting the last overflow item did not bring its scene tab back into view"
         elif args.mode=="main-shell":
             click(140,10) # Window menu
-            click(140,92) # Content Browser
+            click(140,116) # Content Browser
             time.sleep(.5)
             capture("main-content-browser.png")
             comparison = subprocess.run(
@@ -599,7 +599,7 @@ with log.open("w") as output:
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "pointer activation of Window > Content Browser did not open the panel"
             click(140,10)
-            click(140,92) # Close the Content Browser before keyboard navigation.
+            click(140,116) # Close the Content Browser before keyboard navigation.
             keyboard("h",alt=True) # Open Help without the pointer.
             keyboard("Down")
             keyboard("Return")
@@ -627,10 +627,24 @@ with log.open("w") as output:
             click(32,10) # File > most recent scene.
             click(110,194)
             see("[Editor] finished loading model: " + str(recent_scene))
+            time.sleep(.5)
+            move_pointer(1000,700)
+            capture("main-recent-scene-loaded.png")
+            click(1390,138) # Select Suzanne from the native Scene Outliner.
+            time.sleep(.4)
+            move_pointer(1000,700)
+            capture("main-recent-scene-selected.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "330x220+1265+392",
+                 str(work / "main-recent-scene-loaded.png"),
+                 str(work / "main-recent-scene-selected.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "selecting an entity in Scene Outliner did not update the Details panel"
         elif args.mode=="main-shell-output-log":
             keyboard("w",alt=True) # Open Window menu, then choose Output Log by its label.
             capture("main-window-menu.png")
-            for _ in range(4): keyboard("Down")
+            for _ in range(5): keyboard("Down")
             capture("main-window-menu-output-selected.png")
             keyboard("Return")
             time.sleep(.5)
@@ -783,7 +797,7 @@ with log.open("w") as output:
                 "Output Log Clear did not refresh the visible entry list"
 
             click(140,10) # Window menu.
-            click(220,135) # Close Output Log through the native menu item.
+            click(220,154) # Close Output Log through the native menu item.
             time.sleep(.3)
             saved_layout = (work / "config.ini").read_text()
             assert re.search(r"(?m)^output_log\.visible\s*=\s*false$", saved_layout), \
@@ -791,7 +805,7 @@ with log.open("w") as output:
             capture("main-output-log-closed.png")
 
             keyboard("w",alt=True) # Reopen Output Log; its tab order must survive closing its stack.
-            for _ in range(4): keyboard("Down")
+            for _ in range(5): keyboard("Down")
             keyboard("Return")
             time.sleep(.3)
             move_pointer(800,500)
@@ -804,7 +818,7 @@ with log.open("w") as output:
             assert float(comparison.stderr.strip().split()[0]) < 1000, \
                 "reordered bottom tabs did not survive closing and reopening the stack"
             click(140,10) # Window menu.
-            click(220,135) # Close Output Log for the final visibility assertion.
+            click(220,154) # Close Output Log for the final visibility assertion.
             time.sleep(.3)
         elif args.mode in ("main-shell-compact", "main-shell-browser-restore"):
             click(48,68) # Open the More overflow on the responsive third header row.
@@ -836,7 +850,7 @@ with log.open("w") as output:
                 assert float(comparison.stderr.strip().split()[0]) > 1000, \
                     "Content Browser top edge did not resize its dock area"
                 click(140,10) # Window menu.
-                click(140,68) # Hide Outliner and Details.
+                click(140,68) # Hide Scene Outliner while leaving Details open.
                 time.sleep(.3)
                 capture("main-components-hidden.png")
                 comparison = subprocess.run(
@@ -844,7 +858,17 @@ with log.open("w") as output:
                      str(work / "main-components-hidden.png"), "null:"],
                     text=True, capture_output=True)
                 assert float(comparison.stderr.strip().split()[0]) > 1000, \
-                    "Window > Outliner and Details did not hide the panel"
+                    "Window > Scene Outliner did not hide its independent panel"
+                click(140,10)
+                click(140,92) # Hide Details independently.
+                time.sleep(.3)
+                capture("main-details-hidden.png")
+                comparison = subprocess.run(
+                    ["compare", "-metric", "AE", str(work / "main-components-hidden.png"),
+                     str(work / "main-details-hidden.png"), "null:"],
+                    text=True, capture_output=True)
+                assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                    "Window > Details did not hide its independent panel"
             else:
                 pixel = subprocess.run(
                     ["convert", str(work / "main-overflow-browser.png"), "-format",
@@ -865,7 +889,7 @@ with log.open("w") as output:
             keyboard("Escape")
         elif args.mode == "main-shell-layout-reset":
             click(140,10) # Window menu.
-            click(140,116) # Reset Main Layout.
+            click(140,142) # Reset Main Layout.
             time.sleep(.3)
             capture("main-layout-reset.png")
             comparison = subprocess.run(
@@ -874,6 +898,35 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "Window > Reset Main Layout did not restore a visible default workspace"
+            click(140,10)
+            click(140,68) # Hide only Scene Outliner.
+            time.sleep(.3)
+            capture("main-layout-outliner-hidden.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-layout-reset.png"),
+                 str(work / "main-layout-outliner-hidden.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "hiding Scene Outliner also hid Details or left the layout unchanged"
+            click(140,10)
+            click(140,68) # Restore Scene Outliner.
+            time.sleep(.3)
+            click(140,10)
+            click(140,92) # Hide only Details.
+            time.sleep(.3)
+            capture("main-layout-details-hidden.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-layout-reset.png"),
+                 str(work / "main-layout-details-hidden.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "hiding Details also hid Scene Outliner or left the layout unchanged"
+            click(140,10)
+            click(140,92) # Restore Details.
+            time.sleep(.3)
+            click(140,10)
+            click(140,142) # Reset again after independent panel changes.
+            time.sleep(.3)
             click(140,10)
             time.sleep(.2)
             capture("main-layout-reset-menu.png")
@@ -2549,28 +2602,40 @@ with log.open("w") as output:
                 assert 275 <= float(match.group(1)) <= 304, \
                     "resized Content Browser height was not saved to the per-user editor layout"
                 assert re.search(r"(?m)^components\.visible\s*=\s*false$", saved_layout), \
-                    "closing Outliner and Details did not persist its visibility state"
+                    "closing both Scene Outliner and Details did not persist its legacy combined visibility state"
+                assert re.search(r"(?m)^outliner\.visible\s*=\s*false$", saved_layout) and \
+                    re.search(r"(?m)^details\.visible\s*=\s*false$", saved_layout), \
+                    "compact layout did not persist independent Scene Outliner and Details visibility"
                 assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
                     "opening Content Browser did not persist its visibility state"
         if args.mode == "main-shell-panel-restore":
             saved_layout = (work / "config.ini").read_text()
             assert re.search(r"(?m)^components\.visible\s*=\s*false$", saved_layout), \
-                "restored Outliner and Details visibility was not retained"
+                "restored legacy combined inspector visibility was not retained"
+            assert re.search(r"(?m)^outliner\.visible\s*=\s*false$", saved_layout) and \
+                re.search(r"(?m)^details\.visible\s*=\s*true$", saved_layout), \
+                "independent Scene Outliner and Details visibility was not restored"
             assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
                 "restored Content Browser visibility was not retained"
         if args.mode == "main-shell-layout-reset":
             saved_layout = (work / "config.ini").read_text()
             assert re.search(r"(?m)^components\.visible\s*=\s*true$", saved_layout), \
-                "Reset Main Layout did not restore Outliner and Details"
+                "Reset Main Layout did not restore the legacy combined inspector visibility"
+            assert re.search(r"(?m)^outliner\.visible\s*=\s*true$", saved_layout) and \
+                re.search(r"(?m)^details\.visible\s*=\s*true$", saved_layout), \
+                "Reset Main Layout did not restore Scene Outliner and Details independently"
             assert re.search(r"(?m)^content_browser\.visible\s*=\s*false$", saved_layout), \
                 "Reset Main Layout did not hide Content Browser"
             width = re.search(r"(?m)^components\.width\s*=\s*([0-9.]+)$", saved_layout)
+            outliner = re.search(r"(?m)^components\.height\s*=\s*([0-9.]+)$", saved_layout)
             entities = re.search(r"(?m)^entities\.height\s*=\s*([0-9.]+)$", saved_layout)
             browser = re.search(r"(?m)^content_browser\.height\s*=\s*([0-9.]+)$", saved_layout)
             assert width and 330 <= float(width.group(1)) <= 345, \
                 "Reset Main Layout did not restore the default inspector width"
-            assert entities and 290 <= float(entities.group(1)) <= 310, \
-                "Reset Main Layout did not restore the default Outliner height"
+            assert outliner and 275 <= float(outliner.group(1)) <= 285, \
+                "Reset Main Layout did not restore the default Scene Outliner panel height"
+            assert entities and 250 <= float(entities.group(1)) <= 265, \
+                "Reset Main Layout did not restore the default entity-list height below its filter controls"
             assert browser and 250 <= float(browser.group(1)) <= 255, \
                 "Reset Main Layout did not restore the responsive Content Browser default height"
         if args.mode == "main-shell-layout-recovery":
@@ -2578,7 +2643,7 @@ with log.open("w") as output:
             dock_data = decode_main_dock_config(saved_layout)
             assert dock_data.startswith("BFDOCK 1\n"), \
                 "malformed main dock data was not replaced by a valid serialized layout"
-            for panel_id in ("scene.viewport", "scene.components", "content.browser", "output.log"):
+            for panel_id in ("scene.viewport", "scene.components", "scene.details", "content.browser", "output.log"):
                 assert panel_id in dock_data, \
                     "recovered main dock layout omitted " + panel_id
             assert re.search(r"(?m)^components\.visible\s*=\s*true$", saved_layout), \

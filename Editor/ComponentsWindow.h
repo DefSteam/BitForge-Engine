@@ -41,12 +41,13 @@ class EditorComponent;
 class ComponentsWindow : public wi::gui::Window
 {
 public:
-	void Create(EditorComponent* editor);
+	void Create(EditorComponent* editor, wi::gui::Window* details_host);
 	void UpdateData(float dt);
 
 	void ResizeLayout() override;
 
 	EditorComponent* editor = nullptr;
+	wi::gui::Window* details_host = nullptr;
 	wi::gui::ComboBox newComponentCombo;
 	MaterialWindow materialWnd;
 	WeatherWindow weatherWnd;

@@ -126,14 +126,15 @@ constexpr float editor_compact_layout_threshold = 1040.0f;
 constexpr float editor_bottom_panel_tabs_height = 28.0f;
 constexpr std::string_view main_dock_viewport_id = "scene.viewport";
 constexpr std::string_view main_dock_components_id = "scene.components";
+constexpr std::string_view main_dock_details_id = "scene.details";
 constexpr std::string_view main_dock_content_id = "content.browser";
 constexpr std::string_view main_dock_output_id = "output.log";
 constexpr std::string_view main_dock_config_prefix = "BFDOCKHEX1:";
-constexpr std::array<std::string_view, 4> main_dock_panel_ids = {
-	main_dock_viewport_id, main_dock_components_id, main_dock_content_id, main_dock_output_id
+constexpr std::array<std::string_view, 5> main_dock_panel_ids = {
+	main_dock_viewport_id, main_dock_components_id, main_dock_details_id, main_dock_content_id, main_dock_output_id
 };
-constexpr std::array<const char*, 4> main_dock_panel_labels = {
-	"Scene Viewport", "Outliner and Details", "Content Browser", "Output Log"
+constexpr std::array<const char*, 5> main_dock_panel_labels = {
+	"Scene Viewport", "Scene Outliner", "Details", "Content Browser", "Output Log"
 };
 
 int MainDockPanelIndex(std::string_view panel)
@@ -633,6 +634,12 @@ void EditorComponent::ResizeLayout()
 
 void EditorComponent::SetComponentsVisible(bool visible)
 {
+	SetOutlinerVisible(visible);
+	SetDetailsVisible(visible);
+}
+
+void EditorComponent::SetOutlinerVisible(bool visible)
+{
 	if (!main_dock_layout_initialized)
 	{
 		main_dock_components_open = visible;
@@ -641,7 +648,13 @@ void EditorComponent::SetComponentsVisible(bool visible)
 	else if (visible)
 	{
 		if (FindMainDockTabStack(main_dock_components_id) == nullptr)
-			main_dock_layout.Open(std::string(main_dock_components_id), main_dock_viewport_id, bitforge::editor::DockLayout::Drop::Right);
+		{
+			const std::string_view target = FindMainDockTabStack(main_dock_details_id) != nullptr ?
+				main_dock_details_id : main_dock_viewport_id;
+			const auto drop = target == main_dock_details_id ?
+				bitforge::editor::DockLayout::Drop::Top : bitforge::editor::DockLayout::Drop::Right;
+			main_dock_layout.Open(std::string(main_dock_components_id), target, drop);
+		}
 		main_dock_components_open = true;
 		main_dock_layout_customized = true;
 		main->config.GetSection("layout").Set("main_dock_customized", true);
@@ -658,8 +671,49 @@ void EditorComponent::SetComponentsVisible(bool visible)
 		main_dock_last_screen_width = -1;
 		SyncMainDockPanelVisibility();
 	}
-	main->config.GetSection("layout").Set("components.visible", visible);
-	windowMenu.SetItemText(1, visible ? "[x] Outliner and Details" : "[ ] Outliner and Details");
+	main->config.GetSection("layout").Set("outliner.visible", visible);
+	main->config.GetSection("layout").Set("components.visible", visible && main_dock_details_open);
+	windowMenu.SetItemText(1, visible ? "[x] Scene Outliner" : "[ ] Scene Outliner");
+	if (main_dock_layout_initialized)
+		UpdateMainDockLayout();
+}
+
+void EditorComponent::SetDetailsVisible(bool visible)
+{
+	if (!main_dock_layout_initialized)
+	{
+		main_dock_details_open = visible;
+		detailsWnd.SetVisible(visible);
+	}
+	else if (visible)
+	{
+		if (FindMainDockTabStack(main_dock_details_id) == nullptr)
+		{
+			const std::string_view target = FindMainDockTabStack(main_dock_components_id) != nullptr ?
+				main_dock_components_id : main_dock_viewport_id;
+			const auto drop = target == main_dock_components_id ?
+				bitforge::editor::DockLayout::Drop::Bottom : bitforge::editor::DockLayout::Drop::Right;
+			main_dock_layout.Open(std::string(main_dock_details_id), target, drop);
+		}
+		main_dock_details_open = true;
+		main_dock_layout_customized = true;
+		main->config.GetSection("layout").Set("main_dock_customized", true);
+		main_dock_last_screen_width = -1;
+		ActivateMainDockPanel(main_dock_details_id);
+	}
+	else
+	{
+		if (FindMainDockTabStack(main_dock_details_id) != nullptr)
+			main_dock_layout.Close(main_dock_details_id);
+		main_dock_details_open = false;
+		main_dock_layout_customized = true;
+		main->config.GetSection("layout").Set("main_dock_customized", true);
+		main_dock_last_screen_width = -1;
+		SyncMainDockPanelVisibility();
+	}
+	main->config.GetSection("layout").Set("details.visible", visible);
+	main->config.GetSection("layout").Set("components.visible", visible && main_dock_components_open);
+	windowMenu.SetItemText(2, visible ? "[x] Details" : "[ ] Details");
 	if (main_dock_layout_initialized)
 		UpdateMainDockLayout();
 }
@@ -706,7 +760,7 @@ void EditorComponent::SetContentBrowserVisible(bool visible)
 		SyncMainDockPanelVisibility();
 	}
 	main->config.GetSection("layout").Set("content_browser.visible", visible);
-	windowMenu.SetItemText(2, visible ? "[x] Content Browser" : "[ ] Content Browser");
+	windowMenu.SetItemText(3, visible ? "[x] Content Browser" : "[ ] Content Browser");
 	if (visible)
 		contentBrowserWnd.RefreshContent();
 	UpdateMainPanelTabs();
@@ -759,7 +813,7 @@ void EditorComponent::SetOutputLogVisible(bool visible)
 		SyncMainDockPanelVisibility();
 	}
 	main->config.GetSection("layout").Set("output_log.visible", visible);
-	windowMenu.SetItemText(4, visible ? "[x] Output Log" : "[ ] Output Log");
+	windowMenu.SetItemText(5, visible ? "[x] Output Log" : "[ ] Output Log");
 	if (visible)
 		outputLogWnd.RefreshLog();
 	UpdateMainPanelTabs();
@@ -789,20 +843,25 @@ void EditorComponent::SyncMainDockPanelVisibility()
 		return stack != nullptr && stack->active == panel;
 	};
 	const bool components_active = is_active(main_dock_components_id);
+	const bool details_active = is_active(main_dock_details_id);
 	const bool content_active = is_active(main_dock_content_id);
 	const bool output_active = is_active(main_dock_output_id);
 	if (componentsWnd.IsVisible() != components_active) componentsWnd.SetVisible(components_active);
+	if (detailsWnd.IsVisible() != details_active) detailsWnd.SetVisible(details_active);
 	if (contentBrowserWnd.IsVisible() != content_active) contentBrowserWnd.SetVisible(content_active);
 	if (outputLogWnd.IsVisible() != output_active) outputLogWnd.SetVisible(output_active);
-	main->config.GetSection("layout").Set("components.visible", main_dock_components_open);
+	main->config.GetSection("layout").Set("components.visible", main_dock_components_open && main_dock_details_open);
+	main->config.GetSection("layout").Set("outliner.visible", main_dock_components_open);
+	main->config.GetSection("layout").Set("details.visible", main_dock_details_open);
 	main->config.GetSection("layout").Set("main_dock_content_open", main_dock_content_open);
 	main->config.GetSection("layout").Set("main_dock_output_open", main_dock_output_open);
 	main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_content_open || main_dock_output_open);
 	main->config.GetSection("layout").Set("content_browser.visible", content_active);
 	main->config.GetSection("layout").Set("output_log.visible", output_active);
-	windowMenu.SetItemText(1, main_dock_components_open ? "[x] Outliner and Details" : "[ ] Outliner and Details");
-	windowMenu.SetItemText(2, content_active ? "[x] Content Browser" : "[ ] Content Browser");
-	windowMenu.SetItemText(4, output_active ? "[x] Output Log" : "[ ] Output Log");
+	windowMenu.SetItemText(1, main_dock_components_open ? "[x] Scene Outliner" : "[ ] Scene Outliner");
+	windowMenu.SetItemText(2, main_dock_details_open ? "[x] Details" : "[ ] Details");
+	windowMenu.SetItemText(3, content_active ? "[x] Content Browser" : "[ ] Content Browser");
+	windowMenu.SetItemText(5, output_active ? "[x] Output Log" : "[ ] Output Log");
 }
 
 const bitforge::editor::DockLayout::Rect* EditorComponent::FindMainDockStack(std::string_view panel) const
@@ -1179,6 +1238,7 @@ void EditorComponent::UpdateMainDockPanelInteraction()
 						[this](std::string_view panel) -> Dock::Size {
 							if (panel == main_dock_viewport_id) return {320, 180 + editor_bottom_panel_tabs_height};
 						if (panel == main_dock_components_id) return {260, 180 + editor_bottom_panel_tabs_height};
+						if (panel == main_dock_details_id) return {260, 180 + editor_bottom_panel_tabs_height};
 						if (panel == main_dock_content_id)
 							return {320, contentBrowserWnd.IsCollapsed() ? contentBrowserWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
 						if (panel == main_dock_output_id)
@@ -1255,7 +1315,9 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 
 	if (!main_dock_layout_initialized)
 	{
-		main_dock_components_open = layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true;
+		const bool legacy_components_open = layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true;
+		main_dock_components_open = layout_config.Has("outliner.visible") ? layout_config.GetBool("outliner.visible") : legacy_components_open;
+		main_dock_details_open = layout_config.Has("details.visible") ? layout_config.GetBool("details.visible") : legacy_components_open;
 		const bool legacy_bottom_open = contentBrowserWnd.IsVisible() || outputLogWnd.IsVisible();
 		main_dock_content_open = layout_config.Has("main_dock_content_open") ?
 			layout_config.GetBool("main_dock_content_open") : legacy_bottom_open;
@@ -1265,6 +1327,7 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 		layout_config.Set("main_dock_bottom_open", main_dock_bottom_open);
 	}
 	const bool components_open = main_dock_components_open;
+	const bool details_open = main_dock_details_open;
 	const bool bottom_open = main_dock_bottom_open;
 	const bool rebuild = reset || !main_dock_layout_initialized;
 	if (rebuild)
@@ -1293,13 +1356,25 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 				collect(collect, saved.Root());
 				std::set<std::string> expected{std::string(main_dock_viewport_id)};
 				if (components_open) expected.insert(std::string(main_dock_components_id));
+				if (details_open) expected.insert(std::string(main_dock_details_id));
 				if (main_dock_content_open) expected.insert(std::string(main_dock_content_id));
 				if (main_dock_output_open) expected.insert(std::string(main_dock_output_id));
-				if (saved_panels == expected)
+				bool legacy_layout = false;
+				if (details_open && saved_panels != expected)
+				{
+					std::set<std::string> expected_legacy = expected;
+					expected_legacy.erase(std::string(main_dock_details_id));
+					legacy_layout = saved_panels == expected_legacy;
+				}
+				if (saved_panels == expected || legacy_layout)
 				{
 					candidate = std::move(saved);
-					loaded = true;
-					loaded_customized = layout_config.GetBool("main_dock_customized");
+					if (!legacy_layout || candidate.Open(std::string(main_dock_details_id), main_dock_components_id,
+						Dock::Drop::Bottom))
+					{
+						loaded = true;
+						loaded_customized = legacy_layout || layout_config.GetBool("main_dock_customized");
+					}
 				}
 			}
 		}
@@ -1331,18 +1406,37 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 				left = std::move(vertical);
 			}
 			Node root = std::move(left);
-			if (components_open)
+			if (components_open || details_open)
 			{
-				Node components;
-				components.tabs = {std::string(main_dock_components_id)};
-				components.active = std::string(main_dock_components_id);
+				Node inspector;
+				if (components_open && details_open)
+				{
+					Node outliner;
+					outliner.tabs = {std::string(main_dock_components_id)};
+					outliner.active = std::string(main_dock_components_id);
+					Node details;
+					details.tabs = {std::string(main_dock_details_id)};
+					details.active = std::string(main_dock_details_id);
+					Node vertical;
+					vertical.kind = Kind::Vertical;
+					const float split_space = std::max(1.0f, workspace_height - divider);
+					const float outliner_height = componentsWnd.GetSize().y + editor_bottom_panel_tabs_height;
+					vertical.fraction = std::clamp(outliner_height / split_space, 0.05f, 0.95f);
+					vertical.children = {std::move(outliner), std::move(details)};
+					inspector = std::move(vertical);
+				}
+				else
+				{
+					inspector.tabs = {std::string(components_open ? main_dock_components_id : main_dock_details_id)};
+					inspector.active = inspector.tabs.front();
+				}
 				const float split_space = std::max(1.0f, screen_width - divider);
 				const float requested_width = std::max(260.0f, componentsWnd.GetSize().x);
 				const float component_width = std::min(requested_width, std::max(260.0f, screen_width - 322.0f));
 				Node horizontal;
 				horizontal.kind = Kind::Horizontal;
 				horizontal.fraction = std::clamp((screen_width - divider - component_width) / split_space, 0.05f, 0.95f);
-				horizontal.children = {std::move(root), std::move(components)};
+				horizontal.children = {std::move(root), std::move(inspector)};
 				root = std::move(horizontal);
 			}
 			if (!candidate.Reset(std::move(root)))
@@ -1368,7 +1462,9 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 
 	componentsWnd.controls = main_dock_layout_customized ?
 		wi::gui::Window::WindowControls::DISABLE_TITLE_BAR :
-		wi::gui::Window::WindowControls::RESIZE_LEFT | wi::gui::Window::WindowControls::DISABLE_TITLE_BAR;
+		wi::gui::Window::WindowControls::RESIZE_LEFT | wi::gui::Window::WindowControls::RESIZE_BOTTOM |
+		wi::gui::Window::WindowControls::DISABLE_TITLE_BAR;
+	detailsWnd.controls = wi::gui::Window::WindowControls::DISABLE_TITLE_BAR;
 	const auto bottom_controls = wi::gui::Window::WindowControls::CLOSE |
 		wi::gui::Window::WindowControls::COLLAPSE |
 		(main_dock_layout_customized ? wi::gui::Window::WindowControls::NONE :
@@ -1377,6 +1473,7 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 	outputLogWnd.controls = bottom_controls;
 
 	const float component_width = components_open ? std::max(0.0f, componentsWnd.GetSize().x) : 0.0f;
+	const float outliner_height = components_open ? std::max(0.0f, componentsWnd.GetSize().y) : 0.0f;
 	float bottom_panel_height = ContentBrowserDockHeight(screen_height,
 		contentBrowserWnd.IsVisible() ? content_browser_dock_height : output_log_dock_height);
 	if (contentBrowserWnd.IsVisible() && contentBrowserWnd.IsCollapsed())
@@ -1387,6 +1484,7 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 		std::abs(main_dock_last_screen_height - screen_height) > 0.5f ||
 		std::abs(main_dock_last_header_height - header_height) > 0.5f ||
 		std::abs(main_dock_last_components_width - component_width) > 0.5f ||
+		std::abs(main_dock_last_outliner_height - outliner_height) > 0.5f ||
 		std::abs(main_dock_last_bottom_height - bottom_panel_height) > 0.5f;
 	if (!reset && !dimensions_changed)
 		return;
@@ -1396,6 +1494,14 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 		const float split_space = std::max(1.0f, screen_width - divider);
 		const float desired = std::clamp((screen_width - divider - component_width) / split_space, 0.05f, 0.95f);
 		main_dock_layout.ResizeAt({}, desired);
+	}
+	if (!main_dock_layout_customized && components_open && details_open &&
+		main_dock_layout.Root().kind == Kind::Horizontal &&
+		main_dock_layout.Root().children[1].kind == Kind::Vertical)
+	{
+		const float split_space = std::max(1.0f, workspace_height - divider);
+		const float desired = std::clamp((outliner_height + editor_bottom_panel_tabs_height) / split_space, 0.05f, 0.95f);
+		main_dock_layout.ResizeAt({1}, desired);
 	}
 	if (!main_dock_layout_customized && bottom_open)
 	{
@@ -1420,6 +1526,7 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 	auto minimum_size = [this](std::string_view panel) -> Dock::Size {
 		if (panel == main_dock_viewport_id) return {320, 180 + editor_bottom_panel_tabs_height};
 		if (panel == main_dock_components_id) return {260, 180 + editor_bottom_panel_tabs_height};
+		if (panel == main_dock_details_id) return {260, 180 + editor_bottom_panel_tabs_height};
 		if (panel == main_dock_content_id)
 			return {320, contentBrowserWnd.IsCollapsed() ? contentBrowserWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
 		if (panel == main_dock_output_id)
@@ -1533,6 +1640,19 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 			if (std::abs(current.x - body_position.x) > 0.5f || std::abs(current.y - body_position.y) > 0.5f)
 				componentsWnd.SetPos(body_position);
 		}
+		else if (active_panel == main_dock_details_id && detailsWnd.IsVisible())
+		{
+			if (std::abs(detailsWnd.scale_local.x - bounds.width) > 0.5f ||
+				std::abs(detailsWnd.scale_local.y - body_height) > 0.5f)
+			{
+				detailsWnd.SetSize(XMFLOAT2(bounds.width, body_height));
+				detailsWnd.ResizeLayout();
+				componentsWnd.ResizeLayout();
+			}
+			const XMFLOAT2 current = detailsWnd.GetPos();
+			if (std::abs(current.x - body_position.x) > 0.5f || std::abs(current.y - body_position.y) > 0.5f)
+				detailsWnd.SetPos(body_position);
+		}
 		else if (active_panel == main_dock_content_id && contentBrowserWnd.IsVisible())
 		{
 			if (!contentBrowserWnd.IsCollapsed() &&
@@ -1565,6 +1685,7 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 	main_dock_last_screen_height = screen_height;
 	main_dock_last_header_height = header_height;
 	main_dock_last_components_width = components_open ? componentsWnd.GetSize().x : 0.0f;
+	main_dock_last_outliner_height = components_open ? componentsWnd.GetSize().y : 0.0f;
 	main_dock_last_bottom_height = bottom_panel_height;
 	const std::string encoded = main_dock_layout.Serialize();
 	if (encoded != serialized_main_dock_layout)
@@ -1598,7 +1719,8 @@ void EditorComponent::ResetMainLayout()
 	content_browser_dock_height = ContentBrowserDockHeight(GetLogicalHeight());
 	output_log_dock_height = ContentBrowserDockHeight(GetLogicalHeight());
 	componentsWnd.entityTree.SetSize(XMFLOAT2(300, 300));
-	componentsWnd.SetSize(XMFLOAT2(338, componentsWnd.GetSize().y));
+	componentsWnd.SetSize(XMFLOAT2(338, 280));
+	detailsWnd.SetSize(XMFLOAT2(338, 280));
 	componentsWnd.ResizeLayout();
 	contentBrowserWnd.SetCollapsed(false);
 	outputLogWnd.SetCollapsed(false);
@@ -1607,6 +1729,12 @@ void EditorComponent::ResetMainLayout()
 	SetComponentsVisible(true);
 	SetContentBrowserVisible(false);
 	SetOutputLogVisible(false);
+	componentsWnd.entityTree.SetSize(XMFLOAT2(300, 300));
+	componentsWnd.SetSize(XMFLOAT2(338, 280));
+	detailsWnd.SetSize(XMFLOAT2(338, 280));
+	componentsWnd.ResizeLayout();
+	main_dock_layout_customized = false;
+	main->config.GetSection("layout").Set("main_dock_customized", false);
 	UpdateMainDockLayout(true);
 }
 
@@ -1720,10 +1848,11 @@ void EditorComponent::Load()
 			},
 		});
 	createMenu(windowMenu, "Window",
-		{"Outliner and Details", "Content Browser", "Reset Main Layout", "[ ] Output Log", "Profiler", "General Settings",
+		{"Scene Outliner", "Details", "Content Browser", "Reset Main Layout", "[ ] Output Log", "Profiler", "General Settings",
 			"Graphics Settings", "Camera Settings", "Material Browser", "Paint Tool", "Project Creator", "Theme Editor"},
 		{
-			[this] { SetComponentsVisible(!componentsWnd.IsVisible()); },
+			[this] { SetOutlinerVisible(!main_dock_components_open); },
+			[this] { SetDetailsVisible(!main_dock_details_open); },
 			[this] { SetContentBrowserVisible(!contentBrowserWnd.IsVisible()); },
 			[this] { ResetMainLayout(); },
 			[this] { SetOutputLogVisible(!outputLogWnd.IsVisible()); },
@@ -2688,7 +2817,12 @@ void EditorComponent::Load()
 	});
 	GetGUI().AddWidget(&is2DModeButton);
 
-	componentsWnd.Create(this);
+	detailsWnd.Create("Details", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	detailsWnd.SetText("Details");
+	detailsWnd.SetShadowRadius(2);
+	GetGUI().AddWidget(&detailsWnd);
+
+	componentsWnd.Create(this, &detailsWnd);
 	GetGUI().AddWidget(&componentsWnd);
 
 	profilerWnd.Create(this);
@@ -2750,7 +2884,9 @@ void EditorComponent::Load()
 		GetGUI().AddWidget(&splitter);
 	}
 	auto& layout_config = main->config.GetSection("layout");
-	SetComponentsVisible(layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true);
+	const bool legacy_components_visible = layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true;
+	SetOutlinerVisible(layout_config.Has("outliner.visible") ? layout_config.GetBool("outliner.visible") : legacy_components_visible);
+	SetDetailsVisible(layout_config.Has("details.visible") ? layout_config.GetBool("details.visible") : legacy_components_visible);
 	SetContentBrowserVisible(layout_config.Has("content_browser.visible") ? layout_config.GetBool("content_browser.visible") : false);
 	SetOutputLogVisible(layout_config.Has("output_log.visible") ? layout_config.GetBool("output_log.visible") : false);
 	UpdateMainDockLayout();
@@ -7946,11 +8082,14 @@ void EditorComponent::UpdateDynamicWidgets()
 
 	hei = 24;
 	padding = 8;
-	ofs = screenW - padding - hei;
-	if (componentsWnd.IsVisible())
-	{
-		ofs -= componentsWnd.GetSize().x + componentsWnd.GetShadowRadius();
-	}
+	const bool scene_viewport_active = main_viewport_rect.width > 0 && main_viewport_rect.height > 0;
+	const float viewport_right = scene_viewport_active ? main_viewport_rect.x + main_viewport_rect.width : screenW;
+	for (wi::gui::Widget* widget : std::array<wi::gui::Widget*, 9>{
+		&translateButton, &rotateButton, &scaleButton, &localGlobalButton, &physicsButton,
+		&dummyButton, &navtestButton, &cinemaButton, &newEntityCombo
+	})
+		widget->SetVisible(scene_viewport_active);
+	ofs = viewport_right - padding - hei;
 	y = topmenuWnd.GetSize().y + padding;
 
 	translateButton.SetSize(XMFLOAT2(hei, hei));
