@@ -28,6 +28,7 @@ public:
 	bool PlaceScriptActor(const bitforge::editor::GraphWorkspace::Placement& placement) noexcept;
 
 	wi::gui::Button newSceneButton;
+	wi::gui::ComboBox sceneTabOverflowMenu;
 
 	wi::gui::ComboBox newEntityCombo;
 

@@ -3454,9 +3454,9 @@ namespace wi::gui
 		items.clear();
 
 		selected = -1;
+		firstItemVisible = 0;
 		keyboard_navigation = false;
 		keyboard_hovered = -1;
-		//firstItemVisible = 0;
 	}
 	void ComboBox::SetMaxVisibleItemCount(int value)
 	{
@@ -3478,6 +3478,13 @@ namespace wi::gui
 	void ComboBox::SetSelectedWithoutCallback(int index)
 	{
 		selected = index;
+		if (selected >= 0)
+		{
+			if (selected < firstItemVisible)
+				firstItemVisible = selected;
+			else if (selected >= firstItemVisible + maxVisibleItemCount)
+				firstItemVisible = selected - maxVisibleItemCount + 1;
+		}
 	}
 	void ComboBox::SetSelectedByUserdata(uint64_t userdata)
 	{

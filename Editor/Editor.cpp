@@ -1882,6 +1882,28 @@ void EditorComponent::Load()
 		});
 	topmenuWnd.AddWidget(&newSceneButton);
 
+	sceneTabOverflowMenu.Create("Scenes");
+	sceneTabOverflowMenu.SetText("");
+	sceneTabOverflowMenu.SetLocalizationEnabled(false);
+	sceneTabOverflowMenu.SetTooltip("Select open scene");
+	sceneTabOverflowMenu.SetFixedDropWidth(240);
+	sceneTabOverflowMenu.SetMaxVisibleItemCount(12);
+	sceneTabOverflowMenu.SetShadowRadius(0);
+	sceneTabOverflowMenu.SetColor(wi::Color(32, 42, 58, 255), wi::gui::WIDGETSTATE::IDLE);
+	sceneTabOverflowMenu.SetColor(wi::Color(50, 72, 101, 255), wi::gui::WIDGETSTATE::FOCUS);
+	sceneTabOverflowMenu.SetColor(wi::Color(74, 124, 193, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	sceneTabOverflowMenu.OnSelect([this](wi::gui::EventArgs args) {
+		for (int i = 0; i < int(scenes.size()); ++i)
+		{
+			if (scenes[i]->id == args.userdata)
+			{
+				SetCurrentScene(i);
+				break;
+			}
+		}
+	});
+	topmenuWnd.AddWidget(&sceneTabOverflowMenu);
+
 	enum NEW_THING
 	{
 		NEW_TRANSFORM,
@@ -7878,25 +7900,49 @@ void EditorComponent::UpdateDynamicWidgets()
 
 	float ofs = 0;
 	wid_idle = 105;
-	float mid = 0;
-	for (int i = 0; i < int(scenes.size()); ++i)
+	const float scene_tab_row_y = compact_layout ? scene_tab_y : y;
+	newSceneButton.SetShadowRadius(0);
+	newSceneButton.SetSize(XMFLOAT2(22, 22));
+	const float scene_tab_available_end = compact_layout ? screenW : std::max(0.0f, playButton.GetPos().x - padding);
+	const float scene_tab_pitch = wid_idle + hei + topmenuWnd.GetShadowRadius() * 2 + padding;
+	constexpr float scene_tab_overflow_width = 180.0f;
+	const int scene_count = int(scenes.size());
+	const bool scene_tabs_overflow = scene_count * scene_tab_pitch + newSceneButton.GetSize().x > scene_tab_available_end;
+	int visible_scene_count = scene_count;
+	int first_visible_scene = 0;
+	if (scene_tabs_overflow)
+	{
+		const float room_for_scene_tabs = std::max(0.0f,
+			scene_tab_available_end - scene_tab_overflow_width - padding - newSceneButton.GetSize().x);
+		visible_scene_count = std::clamp(int(room_for_scene_tabs / scene_tab_pitch), 1, std::max(1, scene_count));
+		first_visible_scene = std::clamp(current_scene - visible_scene_count + 1, 0,
+			std::max(0, scene_count - visible_scene_count));
+	}
+	for (int i = 0; i < scene_count; ++i)
 	{
 		auto& editorscene = scenes[i];
 		editorscene->tabSelectButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
 		editorscene->tabCloseButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
 		editorscene->tabSelectButton.SetSize(XMFLOAT2(wid_idle, hei));
 		editorscene->tabCloseButton.SetSize(XMFLOAT2(hei, hei));
-		editorscene->tabSelectButton.SetPos(XMFLOAT2(ofs, compact_layout ? scene_tab_y : y));
+		const bool visible = i >= first_visible_scene && i < first_visible_scene + visible_scene_count;
+		editorscene->tabSelectButton.SetVisible(visible);
+		editorscene->tabCloseButton.SetVisible(visible);
+		if (!visible)
+			continue;
+		editorscene->tabSelectButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
 		ofs += editorscene->tabSelectButton.GetSize().x + editorscene->tabSelectButton.GetShadowRadius();
-		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs, compact_layout ? scene_tab_y : y));
-		ofs += editorscene->tabCloseButton.GetSize().x + editorscene->tabCloseButton.GetShadowRadius();
-		ofs += padding;
-		mid = (compact_layout ? scene_tab_y : y) + editorscene->tabSelectButton.GetSize().y * 0.5f;
+		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
+		ofs += editorscene->tabCloseButton.GetSize().x + editorscene->tabCloseButton.GetShadowRadius() + padding;
 	}
-	hei = 22;
-	newSceneButton.SetShadowRadius(0);
-	newSceneButton.SetSize(XMFLOAT2(hei, hei));
-	newSceneButton.SetPos(XMFLOAT2(ofs, mid - hei * 0.5f));
+	sceneTabOverflowMenu.SetVisible(scene_tabs_overflow);
+	if (scene_tabs_overflow)
+	{
+		sceneTabOverflowMenu.SetSize(XMFLOAT2(scene_tab_overflow_width, hei));
+		sceneTabOverflowMenu.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
+		ofs += scene_tab_overflow_width + padding;
+	}
+	newSceneButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y + (hei - newSceneButton.GetSize().y) * 0.5f));
 
 	hei = 24;
 	padding = 8;
@@ -8157,6 +8203,9 @@ void EditorComponent::SetCurrentScene(int index)
 void EditorComponent::RefreshSceneList()
 {
 	generalWnd.RefreshTheme();
+	sceneTabOverflowMenu.ClearItems();
+	std::vector<std::string> scene_tab_names;
+	scene_tab_names.reserve(scenes.size());
 	for (int i = 0; i < int(scenes.size()); ++i)
 	{
 		auto& editorscene = scenes[i];
@@ -8185,6 +8234,15 @@ void EditorComponent::RefreshSceneList()
 		}
 
 		editorscene->tabSelectButton.SetText(tabText);
+		int name_occurrence = 1;
+		for (const std::string& previous_name : scene_tab_names)
+			if (previous_name == tabText)
+				++name_occurrence;
+		scene_tab_names.push_back(tabText);
+		std::string overflowText = tabText;
+		if (name_occurrence > 1)
+			overflowText += " (" + std::to_string(name_occurrence) + ")";
+		sceneTabOverflowMenu.AddItem(overflowText, editorscene->id);
 
 		editorscene->tabSelectButton.OnClick([this, i](wi::gui::EventArgs args) {
 			SetCurrentScene(i);
@@ -8254,6 +8312,8 @@ void EditorComponent::RefreshSceneList()
 			});
 		});
 	}
+	if (current_scene >= 0 && current_scene < int(scenes.size()))
+		sceneTabOverflowMenu.SetSelectedByUserdataWithoutCallback(scenes[current_scene]->id);
 }
 void EditorComponent::NewScene()
 {
