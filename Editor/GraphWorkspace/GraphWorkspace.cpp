@@ -1,6 +1,7 @@
 #include "GraphWorkspace.h"
 
 #include "GraphCanvas.h"
+#include "DockLayout.h"
 #include "../ActorScriptValues.h"
 #include "ClassInheritance.h"
 #include "Compiler.h"
@@ -222,6 +223,7 @@ namespace bitforge::editor
 			native_member_list;
 		std::array<veyra::WidgetHandle, 5> rail_tabs{};
 		std::array<std::vector<veyra::WidgetHandle>, 5> rail_contents;
+		DockLayout rail_layout;
 		RailPanel rail_panel = RailPanel::Project;
 		veyra::WidgetHandle hierarchy_list;
 		std::vector<wi::ecs::Entity> hierarchy_entities;
@@ -392,6 +394,14 @@ namespace bitforge::editor
 
 		void SelectRailPanel(RailPanel panel)
 		{
+			if (!built)
+			{
+				rail_panel = panel;
+				return;
+			}
+			constexpr std::array<std::string_view, 5> panel_ids{"scene", "project", "graph", "details", "play"};
+			if (!rail_layout.Activate(panel_ids[static_cast<std::size_t>(panel)]))
+				return;
 			rail_panel = panel;
 			for (std::size_t group = 0; group < rail_contents.size(); ++group)
 				for (const auto widget : rail_contents[group])
@@ -408,6 +418,10 @@ namespace bitforge::editor
 
 		void Build()
 		{
+			DockLayout::Node initial_rail;
+			initial_rail.tabs = {"scene", "project", "graph", "details", "play"};
+			initial_rail.active = "project";
+			Require(rail_layout.Reset(std::move(initial_rail)));
 			auto r = ui.create_root(960,600);
 			Require(bool(r));
 			root = r.value();

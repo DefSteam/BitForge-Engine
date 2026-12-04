@@ -74,6 +74,12 @@ The Phase 3 instructions supersede the earlier foundation-only scope after commi
 - Rebuilt the Linux sanitized Debug editor. The Xvfb `unsigned` workflow resized the divider, restored it, cancelled a second drag, verified the old divider position was restored by dragging it again, then authored, saved and compiled a graph and exited gracefully. The first cancellation run missed the next synthetic press because its release and press occurred without an intervening frame; adding a release delay made the rerun pass. `git diff --check` passed.
 - This is a graph workspace splitter, not tab docking or persistence. Keyboard resizing, focus-loss cancellation, pointer capture outside the window, real-display behavior, mixed DPI and native floating windows remain open.
 
+## UI overhaul: dock layout model
+
+- Added `Editor/Workspace/DockLayout` with stable panel IDs, tab stacks, nested horizontal/vertical splits, activation, close/reopen, moves, and split fractions. Candidate layouts reject duplicate or empty IDs, invalid active tabs, malformed splits, non-finite/out-of-range fractions and excessive depth; moves validate a copy before committing. The graph rail uses this model for active tab identity. Panel content remains owned by its existing host.
+- `BitForgeDockLayoutTest` passed in Linux Development and ASan/UBSan Debug (leak detection and UBSan halt enabled), covering nested moves, collapse of empty splits, invalid atomic drops, malformed trees, duplicate panels and reopening. The sanitized Debug editor built and the Xvfb `unsigned` authoring, splitter and native activation workflow passed with graceful exit. `git diff --check` passed.
+- This is the model and single-stack activation integration. UI drag/drop, split geometry and minimum-size constraints, panel registry, persisted layouts, multi-window support and full editor integration are not implemented. Next connect model tree placement and interactive tab movement to the shared VeyraUI shell without losing existing scene/graph input.
+
 ## First source checkpoint
 
 - Kept graph records separate from layout and made all asset-local IDs nonzero unsigned 64-bit values. Edges identify pins by ID. Ordered maps and sorted edges canonicalize the currently unordered record types. Future order-sensitive data, such as function parameter order, requires explicit semantic positions.

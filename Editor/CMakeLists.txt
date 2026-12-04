@@ -49,13 +49,23 @@ else ()
 endif ()
 
 add_subdirectory(VeyraRuntime)
+add_library(BitForgeDockLayout STATIC Workspace/DockLayout.cpp)
+target_include_directories(BitForgeDockLayout PUBLIC Workspace)
+target_compile_features(BitForgeDockLayout PUBLIC cxx_std_20)
+bitforge_enable_exceptions(BitForgeDockLayout)
+if(WICKED_TESTS)
+    add_executable(BitForgeDockLayoutTest Tests/DockLayoutTest.cpp)
+    target_link_libraries(BitForgeDockLayoutTest PRIVATE BitForgeDockLayout)
+    bitforge_enable_exceptions(BitForgeDockLayoutTest)
+    add_test(NAME BitForgeDockLayoutTest COMMAND BitForgeDockLayoutTest)
+endif()
 add_library(BitForgeGraphWorkspace STATIC
     GraphWorkspace/GraphCanvas.cpp
     GraphWorkspace/GraphWorkspace.cpp
 )
 target_include_directories(BitForgeGraphWorkspace PUBLIC GraphWorkspace)
 target_link_libraries(BitForgeGraphWorkspace PRIVATE
-    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeNativeModules BitForgeVeyraRuntime WickedEngine
+    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeNativeModules BitForgeVeyraRuntime BitForgeDockLayout WickedEngine
 )
 bitforge_enable_exceptions(BitForgeGraphWorkspace)
 if(TARGET BitForgeScriptDebug)
