@@ -223,6 +223,7 @@ namespace bitforge::editor
 			native_member_list;
 		std::array<veyra::WidgetHandle, 5> rail_tabs{};
 		std::array<std::vector<veyra::WidgetHandle>, 5> rail_contents;
+		static constexpr std::array<std::string_view, 5> panel_ids{"scene", "project", "graph", "details", "play"};
 		DockLayout rail_layout;
 		RailPanel rail_panel = RailPanel::Project;
 		veyra::WidgetHandle hierarchy_list;
@@ -320,6 +321,10 @@ namespace bitforge::editor
 		bool canvas_click = false;
 		bool resizing_rail = false;
 		float rail_width = rail, rail_width_before_resize = rail;
+		std::optional<std::size_t> dragging_tab;
+		GraphCanvas::Point tab_drag_start{};
+		bool tab_moved = false, tab_cancelled = false;
+		std::optional<std::size_t> tab_drop_index;
 		bool preview = false;
 		float layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
 		GraphCanvas::Point pointer, last;
@@ -399,7 +404,6 @@ namespace bitforge::editor
 				rail_panel = panel;
 				return;
 			}
-			constexpr std::array<std::string_view, 5> panel_ids{"scene", "project", "graph", "details", "play"};
 			if (!rail_layout.Activate(panel_ids[static_cast<std::size_t>(panel)]))
 				return;
 			rail_panel = panel;
@@ -3963,6 +3967,68 @@ namespace bitforge::editor
 			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
 			const float panel = std::min(rail_width, width * 0.45f);
 			const bool left = Down(MOUSE_BUTTON_LEFT);
+			const float tab_x = width - panel + 10, tab_y = height - footer - 30;
+			const float tab_width = std::max(0.0f, (panel - 20) / float(rail_tabs.size()));
+			const auto& order = rail_layout.Root().tabs;
+			if (left && !was_left && tab_width > 0 && pointer.y >= tab_y && pointer.y < tab_y + 26 &&
+				pointer.x >= tab_x && pointer.x < tab_x + tab_width * order.size())
+			{
+				const auto position = std::size_t((pointer.x - tab_x) / tab_width);
+				const auto id = std::find(panel_ids.begin(), panel_ids.end(), order[position]);
+				if (id != panel_ids.end())
+				{
+					dragging_tab = std::size_t(id - panel_ids.begin());
+					tab_drag_start = pointer;
+					tab_moved = tab_cancelled = false;
+					tab_drop_index.reset();
+					(void)ui.focus(rail_tabs[*dragging_tab]);
+				}
+			}
+			if (dragging_tab)
+			{
+				const bool cancelled = Press(KEYBOARD_BUTTON_ESCAPE);
+				if (cancelled)
+				{
+					tab_cancelled = true;
+					tab_drop_index.reset();
+					Status("Tab move cancelled");
+				}
+				if (!tab_cancelled && left)
+				{
+					tab_moved |= std::hypot(pointer.x - tab_drag_start.x, pointer.y - tab_drag_start.y) > 6;
+					tab_drop_index.reset();
+					if (tab_moved && pointer.x >= tab_x && pointer.x <= tab_x + panel - 20 &&
+						pointer.y >= tab_y - 12 && pointer.y <= tab_y + 38 && tab_width > 0)
+						tab_drop_index = std::min(order.size(), std::size_t((pointer.x - tab_x) / tab_width + 0.5f));
+				}
+				if (!left)
+				{
+					const auto index = *dragging_tab;
+					if (!tab_cancelled && !tab_moved)
+						SelectRailPanel(static_cast<RailPanel>(index));
+					else if (!tab_cancelled && tab_drop_index)
+					{
+						const auto source = std::find(order.begin(), order.end(), panel_ids[index]);
+						const std::size_t source_position = std::size_t(source - order.begin());
+						const std::size_t destination = *tab_drop_index - (*tab_drop_index > source_position ? 1 : 0);
+						if (destination != source_position)
+						{
+							const auto anchor = order[source_position == 0 ? 1 : 0];
+							if (rail_layout.Move(panel_ids[index], anchor, DockLayout::Drop::Center, destination))
+							{
+								SelectRailPanel(static_cast<RailPanel>(index));
+								Status("Tab moved");
+							}
+						}
+					}
+					dragging_tab.reset();
+					tab_drop_index.reset();
+				}
+				was_left = left;
+				was_pan = false;
+				last = pointer;
+				return true;
+			}
 			const bool on_splitter = std::abs(pointer.x - (width - panel)) <= 5 &&
 				pointer.y >= top_height && pointer.y < height - footer;
 			if (left && !was_left && on_splitter)
@@ -3994,7 +4060,7 @@ namespace bitforge::editor
 				was_left = left;
 				was_pan = false;
 				last = pointer;
-				return cancelled;
+				return true;
 			}
 			veyra::InputEvent event;
 			event.kind = veyra::InputKind::PointerMove;
@@ -4226,9 +4292,13 @@ namespace bitforge::editor
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
 			const float tab_width = std::max(0.0f,(panel-20)/float(rail_tabs.size()));
-			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
-				(void)ui.set_slot(rail_tabs[index],Position(width-panel+10+tab_width*index,
-					height-footer-30,std::max(0.0f,tab_width-2),26));
+			for (std::size_t position = 0; position < rail_layout.Root().tabs.size(); ++position)
+			{
+				const auto id = std::find(panel_ids.begin(), panel_ids.end(), rail_layout.Root().tabs[position]);
+				if (id != panel_ids.end())
+					(void)ui.set_slot(rail_tabs[std::size_t(id - panel_ids.begin())],Position(
+						width-panel+10+tab_width*position,height-footer-30,std::max(0.0f,tab_width-2),26));
+			}
 			for (const auto& item : layout)
 			{
 				float x = item.x, y = item.y, w = item.w, h = item.h;
@@ -4392,6 +4462,12 @@ namespace bitforge::editor
 			if (!preview)
 				canvas.Draw(view,cmd);
 			DrawChrome(ui,view,cmd);
+			if (dragging_tab && tab_drop_index)
+			{
+				const float tab_width = std::max(0.0f,(panel-20)/float(rail_tabs.size()));
+				fill(width-panel+10+tab_width*(*tab_drop_index)-1,height-footer-30,2,26,
+					wi::Color(95,161,255,255));
+			}
 		}
 	};
 
