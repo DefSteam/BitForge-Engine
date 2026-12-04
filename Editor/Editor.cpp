@@ -2026,16 +2026,42 @@ void EditorComponent::Load()
 	sceneTabOverflowMenu.SetColor(wi::Color(50, 72, 101, 255), wi::gui::WIDGETSTATE::FOCUS);
 	sceneTabOverflowMenu.SetColor(wi::Color(74, 124, 193, 255), wi::gui::WIDGETSTATE::ACTIVE);
 	sceneTabOverflowMenu.OnSelect([this](wi::gui::EventArgs args) {
+		if (args.userdata == GRAPH_DOCUMENT_TAB_ID)
+		{
+			graphWorkspace.Open();
+			return;
+		}
 		for (int i = 0; i < int(scenes.size()); ++i)
 		{
 			if (scenes[i]->id == args.userdata)
 			{
+				graphWorkspace.Deactivate();
 				SetCurrentScene(i);
 				break;
 			}
 		}
 	});
 	topmenuWnd.AddWidget(&sceneTabOverflowMenu);
+
+	graphDocumentTabButton.Create("");
+	graphDocumentTabButton.SetLocalizationEnabled(false);
+	graphDocumentTabButton.SetTooltip("Activate graph document");
+	graphDocumentTabButton.SetColor(wi::Color(32, 42, 58, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphDocumentTabButton.SetColor(wi::Color(50, 72, 101, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphDocumentTabButton.SetColor(wi::Color(74, 124, 193, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphDocumentTabButton.OnClick([this](wi::gui::EventArgs) {
+		graphWorkspace.Open();
+		RefreshSceneList();
+	});
+	topmenuWnd.AddWidget(&graphDocumentTabButton);
+	graphDocumentCloseButton.Create("X");
+	graphDocumentCloseButton.SetLocalizationEnabled(false);
+	graphDocumentCloseButton.SetTooltip("Close graph document");
+	graphDocumentCloseButton.SetColor(wi::Color(32, 42, 58, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphDocumentCloseButton.SetColor(wi::Color(160, 62, 62, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphDocumentCloseButton.SetColor(wi::Color(205, 75, 75, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphDocumentCloseButton.OnClick([this](wi::gui::EventArgs) { RequestCloseGraphDocument(); });
+	topmenuWnd.AddWidget(&graphDocumentCloseButton);
 
 	enum NEW_THING
 	{
@@ -2774,6 +2800,59 @@ void EditorComponent::Load()
 		GetGUI().AddWidget(&aboutWindow);
 	}
 
+	const auto modal_window_controls = wi::gui::Window::WindowControls::NONE |
+		wi::gui::Window::WindowControls::DISABLE_TITLE_BAR;
+	graphClosePromptBackdrop.Create("GraphClosePromptBackdrop", modal_window_controls);
+	graphClosePromptBackdrop.SetVisible(false);
+	graphClosePromptBackdrop.SetShadowRadius(0);
+	graphClosePromptBackdrop.SetColor(wi::Color(0, 0, 0, 150), wi::gui::WIDGETSTATE::IDLE);
+	graphClosePromptBackdrop.SetColor(wi::Color(0, 0, 0, 150), wi::gui::WIDGETSTATE::FOCUS);
+	graphClosePromptBackdrop.SetColor(wi::Color(0, 0, 0, 150), wi::gui::WIDGETSTATE::ACTIVE);
+	graphClosePromptWindow.Create("Unsaved graph changes", modal_window_controls);
+	graphClosePromptWindow.SetVisible(false);
+	graphClosePromptWindow.SetShadowRadius(4);
+	graphClosePromptWindow.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphClosePromptWindow.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphClosePromptWindow.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphClosePromptLabel.Create("GraphClosePromptMessage");
+	graphClosePromptLabel.SetLocalizationEnabled(false);
+	graphClosePromptLabel.SetText("Save changes to the graph before closing?");
+	graphClosePromptLabel.SetSize(XMFLOAT2(440, 46));
+	graphClosePromptLabel.SetPos(XMFLOAT2(20, 18));
+	graphClosePromptLabel.font.params.color = wi::Color(228, 236, 247, 255);
+	graphClosePromptLabel.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphClosePromptLabel.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphClosePromptLabel.SetColor(wi::Color(31, 40, 55, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphCloseSaveButton.Create("Save");
+	graphCloseSaveButton.SetLocalizationEnabled(false);
+	graphCloseSaveButton.SetSize(XMFLOAT2(124, 34));
+	graphCloseSaveButton.SetPos(XMFLOAT2(20, 82));
+	graphCloseSaveButton.SetColor(wi::Color(54, 100, 154, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphCloseSaveButton.SetColor(wi::Color(70, 126, 190, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphCloseSaveButton.SetColor(wi::Color(87, 151, 222, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphCloseSaveButton.OnClick([this](wi::gui::EventArgs) {
+		if (graphWorkspace.SaveDocument())
+			FinishGraphClosePrompt(false);
+		else
+			graphClosePromptLabel.SetText("Could not save. Cancel and use the graph Save control to correct the path.");
+	});
+	graphCloseDiscardButton.Create("Discard");
+	graphCloseDiscardButton.SetLocalizationEnabled(false);
+	graphCloseDiscardButton.SetSize(XMFLOAT2(124, 34));
+	graphCloseDiscardButton.SetPos(XMFLOAT2(166, 82));
+	graphCloseDiscardButton.SetColor(wi::Color(90, 57, 60, 255), wi::gui::WIDGETSTATE::IDLE);
+	graphCloseDiscardButton.SetColor(wi::Color(135, 67, 68, 255), wi::gui::WIDGETSTATE::FOCUS);
+	graphCloseDiscardButton.SetColor(wi::Color(171, 78, 78, 255), wi::gui::WIDGETSTATE::ACTIVE);
+	graphCloseDiscardButton.OnClick([this](wi::gui::EventArgs) { FinishGraphClosePrompt(true); });
+	graphCloseCancelButton.Create("Cancel");
+	graphCloseCancelButton.SetLocalizationEnabled(false);
+	graphCloseCancelButton.SetSize(XMFLOAT2(124, 34));
+	graphCloseCancelButton.SetPos(XMFLOAT2(312, 82));
+	graphCloseCancelButton.OnClick([this](wi::gui::EventArgs) {
+		graphClosePromptWindow.SetVisible(false);
+		graphClosePromptBackdrop.SetVisible(false);
+	});
+
 	exitButton.Create("Exit");
 	exitButton.SetLocalizationEnabled(wi::gui::LocalizationEnabled::Tooltip);
 	exitButton.SetShadowRadius(2);
@@ -3059,11 +3138,56 @@ void EditorComponent::UpdateMainMenuKeyboard()
 	}
 }
 
+void EditorComponent::RequestCloseGraphDocument()
+{
+	if (!graphWorkspace.HasDocument())
+		return;
+	if (graphWorkspace.IsDirty())
+	{
+		const std::string title = graphWorkspace.DocumentTitle();
+		graphClosePromptLabel.SetText("Save changes to \"" + title + "\" before closing?");
+		graphClosePromptBackdrop.SetVisible(true);
+		graphClosePromptWindow.SetVisible(true);
+		return;
+	}
+	FinishGraphClosePrompt(false);
+}
+
+void EditorComponent::FinishGraphClosePrompt(bool close_without_saving)
+{
+	if (!graphWorkspace.CloseDocument(close_without_saving))
+		return;
+	graphClosePromptWindow.SetVisible(false);
+	graphClosePromptBackdrop.SetVisible(false);
+	RefreshSceneList();
+	graph_document_tab_cached = false;
+	UpdateDynamicWidgets();
+}
+
 void EditorComponent::Update(float dt)
 {
 	wi::profiler::range_id profrange = wi::profiler::BeginRangeCPU("Editor Update");
 
 	main->canvas.scaling = float(guiScalingCombo.GetSelectedUserdata()) / 100.0f;
+	if (graphClosePromptWindow.IsVisible())
+	{
+		if (wi::input::Press(wi::input::KEYBOARD_BUTTON_ESCAPE))
+		{
+			graphClosePromptWindow.SetVisible(false);
+			graphClosePromptBackdrop.SetVisible(false);
+		}
+		else
+		{
+			graphClosePromptBackdrop.Update(*this, dt);
+			graphClosePromptWindow.Update(*this, dt);
+			graphClosePromptLabel.Update(*this, dt);
+			graphCloseSaveButton.Update(*this, dt);
+			graphCloseDiscardButton.Update(*this, dt);
+			graphCloseCancelButton.Update(*this, dt);
+		}
+		wi::profiler::EndRange(profrange);
+		return;
+	}
 
 	if (wi::input::Press(wi::input::KEYBOARD_BUTTON_F8) &&
 		!GetGUI().IsTyping() && !graphWorkspace.IsTyping())
@@ -3072,6 +3196,7 @@ void EditorComponent::Update(float dt)
 			graphWorkspace.Deactivate();
 		else
 			graphWorkspace.Open();
+		RefreshSceneList();
 	}
 	if (graphWorkspace.Active())
 	{
@@ -6420,12 +6545,23 @@ void EditorComponent::Compose(CommandList cmd) const
 	vp.height = (float)GetPhysicalHeight();
 	GetDevice()->BindViewports(1, &vp, cmd);
 
-	RenderPath2D::Compose(cmd);
 	if (graphWorkspace.Active())
 	{
 		const bitforge::editor::GraphWorkspace::Bounds graph_bounds{
 			main_viewport_rect.x, main_viewport_rect.y, main_viewport_rect.width, main_viewport_rect.height};
 		graphWorkspace.Draw(main->canvas, graph_bounds, cmd);
+	}
+	RenderPath2D::Compose(cmd);
+	if (graphWorkspace.HasDocument() && graphWorkspace.IsDirty())
+	{
+		wi::font::Params params;
+		params.position = XMFLOAT3(graphDocumentTabButton.GetPos().x + graphDocumentTabButton.GetSize().x - 25,
+			graphDocumentTabButton.GetPos().y + graphDocumentTabButton.GetSize().y * 0.5f, 0);
+		params.size = 17;
+		params.color = wi::Color(255, 194, 92, 255);
+		params.v_align = wi::font::WIFALIGN_CENTER;
+		params.shadowColor = wi::Color(15, 20, 29, 220);
+		wi::font::Draw("*", params, cmd);
 	}
 
 	if (save_text_alpha > 0)
@@ -6449,6 +6585,15 @@ void EditorComponent::Compose(CommandList cmd) const
 		params.size = 24;
 		params.position.y += cursor.size.y;
 		wi::font::Draw(save_text_filename, params, cmd);
+	}
+	if (graphClosePromptBackdrop.IsVisible())
+	{
+		graphClosePromptBackdrop.Render(*this, cmd);
+		graphClosePromptWindow.Render(*this, cmd);
+		graphClosePromptLabel.Render(*this, cmd);
+		graphCloseSaveButton.Render(*this, cmd);
+		graphCloseDiscardButton.Render(*this, cmd);
+		graphCloseCancelButton.Render(*this, cmd);
 	}
 }
 
@@ -7122,6 +7267,7 @@ void EditorComponent::Open(std::string filename)
 	if (extension == "BF" || extension == "BFPROJ")
 	{
 		graphWorkspace.Open(filename);
+		RefreshSceneList();
 		if (wi::helper::FileExists(filename))
 			RegisterRecentlyUsed(filename);
 		return;
@@ -7887,6 +8033,15 @@ void EditorComponent::UpdateDynamicWidgets()
 	float wid_focus = wid_idle * 2.5f;
 	float padding = 4;
 	float lerp = 0.4f;
+	graphClosePromptBackdrop.SetPos(XMFLOAT2(0, 0));
+	graphClosePromptBackdrop.SetSize(XMFLOAT2(screenW, screenH));
+	graphClosePromptWindow.SetSize(XMFLOAT2(480, 144));
+	const XMFLOAT2 graph_prompt_pos((screenW - 480) * 0.5f, (screenH - 144) * 0.5f);
+	graphClosePromptWindow.SetPos(graph_prompt_pos);
+	graphClosePromptLabel.SetPos(XMFLOAT2(graph_prompt_pos.x + 20, graph_prompt_pos.y + 18));
+	graphCloseSaveButton.SetPos(XMFLOAT2(graph_prompt_pos.x + 20, graph_prompt_pos.y + 82));
+	graphCloseDiscardButton.SetPos(XMFLOAT2(graph_prompt_pos.x + 166, graph_prompt_pos.y + 82));
+	graphCloseCancelButton.SetPos(XMFLOAT2(graph_prompt_pos.x + 312, graph_prompt_pos.y + 82));
 
 	bool fullscreen = main->config.GetBool("fullscreen");
 
@@ -8072,14 +8227,30 @@ void EditorComponent::UpdateDynamicWidgets()
 	const float scene_tab_available_end = compact_layout ? screenW : std::max(0.0f, playButton.GetPos().x - padding);
 	const float scene_tab_pitch = wid_idle + hei + topmenuWnd.GetShadowRadius() * 2 + padding;
 	constexpr float scene_tab_overflow_width = 180.0f;
+	constexpr float graph_tab_width = 150.0f;
 	const int scene_count = int(scenes.size());
-	const bool scene_tabs_overflow = scene_count * scene_tab_pitch + newSceneButton.GetSize().x > scene_tab_available_end;
+	const bool graph_document_open = graphWorkspace.HasDocument();
+	const bool graph_document_dirty = graphWorkspace.IsDirty();
+	const std::string graph_document_title = graph_document_open ? graphWorkspace.DocumentTitle() : std::string{};
+	if (!graph_document_tab_cached || graph_document_tab_cached_open != graph_document_open ||
+		graph_document_tab_cached_dirty != graph_document_dirty || graph_document_tab_cached_title != graph_document_title)
+	{
+		graph_document_tab_cached = true;
+		graph_document_tab_cached_open = graph_document_open;
+		graph_document_tab_cached_dirty = graph_document_dirty;
+		graph_document_tab_cached_title = graph_document_title;
+		RefreshSceneList();
+	}
+	const float graph_tab_pitch = graph_document_open ?
+		graph_tab_width + hei + topmenuWnd.GetShadowRadius() * 2 + padding : 0.0f;
+	const bool scene_tabs_overflow = scene_count * scene_tab_pitch + graph_tab_pitch +
+		newSceneButton.GetSize().x > scene_tab_available_end;
 	int visible_scene_count = scene_count;
 	int first_visible_scene = 0;
 	if (scene_tabs_overflow)
 	{
 		const float room_for_scene_tabs = std::max(0.0f,
-			scene_tab_available_end - scene_tab_overflow_width - padding - newSceneButton.GetSize().x);
+			scene_tab_available_end - scene_tab_overflow_width - padding - newSceneButton.GetSize().x - graph_tab_pitch);
 		visible_scene_count = std::clamp(int(room_for_scene_tabs / scene_tab_pitch), 1, std::max(1, scene_count));
 		first_visible_scene = std::clamp(current_scene - visible_scene_count + 1, 0,
 			std::max(0, scene_count - visible_scene_count));
@@ -8107,6 +8278,26 @@ void EditorComponent::UpdateDynamicWidgets()
 		sceneTabOverflowMenu.SetSize(XMFLOAT2(scene_tab_overflow_width, hei));
 		sceneTabOverflowMenu.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
 		ofs += scene_tab_overflow_width + padding;
+	}
+	graphDocumentTabButton.SetVisible(graph_document_open);
+	graphDocumentCloseButton.SetVisible(graph_document_open);
+	if (graph_document_open)
+	{
+		graphDocumentTabButton.SetText(graph_document_title);
+		graphDocumentTabButton.SetTooltip(graph_document_title +
+			(graph_document_dirty ? " has unsaved changes" : ""));
+		const wi::Color idle = graphWorkspace.Active() ? wi::Color(74, 124, 193, 255) : wi::Color(32, 42, 58, 255);
+		const wi::Color focus_color = graphWorkspace.Active() ? wi::Color(88, 145, 213, 255) : wi::Color(50, 72, 101, 255);
+		graphDocumentTabButton.SetColor(idle, wi::gui::WIDGETSTATE::IDLE);
+		graphDocumentTabButton.SetColor(focus_color, wi::gui::WIDGETSTATE::FOCUS);
+		graphDocumentTabButton.SetSize(XMFLOAT2(graph_tab_width, hei));
+		graphDocumentTabButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
+		graphDocumentTabButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
+		ofs += graph_tab_width + graphDocumentTabButton.GetShadowRadius();
+		graphDocumentCloseButton.SetSize(XMFLOAT2(hei, hei));
+		graphDocumentCloseButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
+		graphDocumentCloseButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y));
+		ofs += hei + graphDocumentCloseButton.GetShadowRadius() + padding;
 	}
 	newSceneButton.SetPos(XMFLOAT2(ofs, scene_tab_row_y + (hei - newSceneButton.GetSize().y) * 0.5f));
 
@@ -8482,7 +8673,14 @@ void EditorComponent::RefreshSceneList()
 			});
 		});
 	}
-	if (current_scene >= 0 && current_scene < int(scenes.size()))
+	if (graphWorkspace.HasDocument())
+	{
+		const std::string title = graphWorkspace.DocumentTitle() + (graphWorkspace.IsDirty() ? " *" : "");
+		sceneTabOverflowMenu.AddItem(title, GRAPH_DOCUMENT_TAB_ID);
+	}
+	if (graphWorkspace.Active() && graphWorkspace.HasDocument())
+		sceneTabOverflowMenu.SetSelectedByUserdataWithoutCallback(GRAPH_DOCUMENT_TAB_ID);
+	else if (current_scene >= 0 && current_scene < int(scenes.size()))
 		sceneTabOverflowMenu.SetSelectedByUserdataWithoutCallback(scenes[current_scene]->id);
 }
 void EditorComponent::NewScene()

@@ -668,7 +668,7 @@ with log.open("w") as output:
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "the shared Window menu could not open Content Browser over an active graph document"
 
-            keyboard("F8") # Return to the scene document.
+            click(50,42) # Switch to the open scene document tab.
             time.sleep(.4)
             move_pointer(1590,890)
             capture("scene-restored.png")
@@ -677,7 +677,77 @@ with log.open("w") as output:
                  str(work / "scene-shell.png"), str(work / "scene-restored.png"), "null:"],
                 text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
-                "F8 did not deactivate the graph document and restore the scene viewport"
+                "the scene document tab did not restore the scene viewport"
+
+            click(205,42) # Return to the graph document tab.
+            time.sleep(.4)
+            capture("graph-tab-restored.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "900x400+0+180",
+                 str(work / "graph-document-panned.png"), str(work / "graph-tab-restored.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 100, \
+                "the graph document tab did not restore its open graph"
+
+            click(1060,308) # Add a node so the graph document becomes dirty.
+            time.sleep(.4)
+            capture("graph-tab-dirty.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "155x26+132+29",
+                 str(work / "graph-tab-restored.png"), str(work / "graph-tab-dirty.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 2, \
+                "the graph document tab did not show its dirty marker"
+
+            click(304,42) # Close the graph tab.
+            time.sleep(.3)
+            capture("graph-close-prompt.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph-tab-dirty.png"),
+                 str(work / "graph-close-prompt.png"), "null:"], text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 10000, \
+                "closing a dirty graph did not show the native save prompt"
+            click(934,477) # Cancel and keep the graph open.
+            time.sleep(.3)
+            capture("graph-close-cancelled.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-tab-dirty.png"), str(work / "graph-close-cancelled.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "cancelling the graph close prompt did not keep the graph document open"
+
+            unsaved_source = graph.read_text()
+            click(304,42)
+            time.sleep(.3)
+            click(642,477) # Save and close the graph document.
+            time.sleep(.5)
+            saved_source = graph.read_text()
+            assert saved_source != unsaved_source, "the graph close prompt's Save action did not write the graph"
+
+            keyboard("F8") # Reopen the graph workspace and the saved graph.
+            time.sleep(.3)
+            click(130,105)
+            keyboard("a",control=True)
+            type_text("Graph.bf")
+            click(44,145)
+            time.sleep(.5)
+            click(1060,308) # Make a second unsaved edit.
+            time.sleep(.4)
+            click(304,42)
+            time.sleep(.3)
+            click(788,477) # Discard only the second edit.
+            time.sleep(.5)
+            assert graph.read_text() == saved_source, \
+                "Discard changed the saved graph source"
+            move_pointer(1590,890)
+            capture("scene-after-graph-close.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x538+0+82",
+                 str(work / "scene-shell.png"), str(work / "scene-after-graph-close.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "closing the graph document did not return the viewport to the scene"
         elif args.mode=="main-shell":
             click(140,10) # Window menu
             click(140,116) # Content Browser

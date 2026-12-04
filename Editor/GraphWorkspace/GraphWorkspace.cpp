@@ -2327,6 +2327,59 @@ namespace bitforge::editor
 			return true;
 		}
 
+		bool SaveDocument()
+		{
+			if (!document)
+				return false;
+			const auto path = ui.text(path_field);
+			const fs::path destination = path && !path.value().empty() ?
+				fs::path(path.value()) : document->Path();
+			if (destination.empty())
+			{
+				Status("Choose a graph file path before saving.");
+				return false;
+			}
+			Diagnostic diagnostic;
+			if (!document->Save(destination, diagnostic))
+			{
+				Status(diagnostic.message);
+				return false;
+			}
+			Status("Graph saved");
+			return true;
+		}
+
+		bool CloseDocument(bool discard_changes = false)
+		{
+			if (!discard_changes && document && document->IsDirty())
+			{
+				Status("Save or discard graph changes before closing.");
+				return false;
+			}
+			ShowRename(false);
+			ShowDefaultBatch(false);
+			ShowDiff(false);
+			ShowMerge(false);
+			ResetSearchResults();
+			Stop();
+			document.reset();
+			project_file.clear();
+			project_assets = GraphAssetRegistry{};
+			graph = 0;
+			selected_member = 0;
+			selected = {};
+			wire = 0;
+			staged_merge.reset();
+			canvas.Reset();
+			SetPath({});
+			RefreshAssets();
+			RefreshGraphs();
+			RefreshMembers();
+			active = false;
+			Status("Graph closed");
+			return true;
+		}
+
 		bool ReadProjectFile(const fs::path& file, GraphAssetRegistry& result)
 		{
 			Diagnostic diag;
@@ -4200,10 +4253,7 @@ namespace bitforge::editor
 			case Action::Open: if (path) OpenFile(path.value()); break;
 			case Action::New: if (path) CreateFile(path.value()); break;
 			case Action::OpenAsset: OpenAsset(); break;
-			case Action::Save:
-				if (document && path)
-					Status(document->Save(path.value(),diag) ? "Graph saved" : diag.message);
-				break;
+			case Action::Save: (void)SaveDocument(); break;
 			case Action::Undo:
 				if (document && document->Undo())
 				{
@@ -4483,17 +4533,7 @@ namespace bitforge::editor
 				preview = !preview;
 				break;
 			case Action::Stop: Stop(); Status("Play stopped"); break;
-			case Action::Close:
-				if (!document || !document->IsDirty())
-				{
-					ShowRename(false);
-					ShowDefaultBatch(false);
-					Stop();
-					active = false;
-				}
-				else
-					Status("Save your graph or undo your edits before closing.");
-				break;
+			case Action::Close: (void)CloseDocument(); break;
 			}
 			if (cmd != Action::None)
 			{
@@ -5125,6 +5165,58 @@ namespace bitforge::editor
 			wi::backlog::post(e.what());
 			return false;
 		}
+	}
+
+	bool GraphWorkspace::HasDocument() const noexcept
+	{
+		return state && (state->document.has_value() || !state->project_file.empty());
+	}
+
+	bool GraphWorkspace::IsDirty() const noexcept
+	{
+		return state && state->document && state->document->IsDirty();
+	}
+
+	std::string GraphWorkspace::DocumentTitle() const
+	{
+		if (!state)
+			return {};
+		if (state->document)
+		{
+			const auto& name = state->document->Current().logic.name;
+			return name.empty() ? state->document->Path().filename().string() : name;
+		}
+		return state->project_file.empty() ? std::string{} : state->project_file.stem().string();
+	}
+
+	bool GraphWorkspace::SaveDocument() noexcept
+	{
+		if (!state)
+			return false;
+		try
+		{
+			return state->SaveDocument();
+		}
+		catch (const std::exception& e)
+		{
+			wi::backlog::post(e.what());
+		}
+		return false;
+	}
+
+	bool GraphWorkspace::CloseDocument(bool discard_changes) noexcept
+	{
+		if (!state)
+			return true;
+		try
+		{
+			return state->CloseDocument(discard_changes);
+		}
+		catch (const std::exception& e)
+		{
+			wi::backlog::post(e.what());
+		}
+		return false;
 	}
 
 	bool GraphWorkspace::Active() const noexcept { return state && state->active; }

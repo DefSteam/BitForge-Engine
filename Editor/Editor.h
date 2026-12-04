@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <string>
 #include <string_view>
 #include <vector>
 #include "Translator.h"
@@ -29,6 +30,19 @@ public:
 
 	wi::gui::Button newSceneButton;
 	wi::gui::ComboBox sceneTabOverflowMenu;
+	wi::gui::Button graphDocumentTabButton;
+	wi::gui::Button graphDocumentCloseButton;
+	wi::gui::Window graphClosePromptBackdrop;
+	wi::gui::Window graphClosePromptWindow;
+	wi::gui::Label graphClosePromptLabel;
+	wi::gui::Button graphCloseSaveButton;
+	wi::gui::Button graphCloseDiscardButton;
+	wi::gui::Button graphCloseCancelButton;
+	inline static constexpr uint64_t GRAPH_DOCUMENT_TAB_ID = 0;
+	bool graph_document_tab_cached = false;
+	bool graph_document_tab_cached_open = false;
+	bool graph_document_tab_cached_dirty = false;
+	std::string graph_document_tab_cached_title;
 
 	wi::gui::ComboBox newEntityCombo;
 
@@ -190,6 +204,8 @@ public:
 	void UpdateMainDockTabInteraction();
 	void UpdateMainDockPanelInteraction();
 	void UpdateMainMenuKeyboard();
+	void RequestCloseGraphDocument();
+	void FinishGraphClosePrompt(bool close_without_saving);
 	const bitforge::editor::DockLayout::Node* FindMainDockTabStack(std::string_view panel) const;
 	const bitforge::editor::DockLayout::Rect* FindMainDockStack(std::string_view panel) const;
 	void ActivateMainDockPanel(std::string_view panel);
