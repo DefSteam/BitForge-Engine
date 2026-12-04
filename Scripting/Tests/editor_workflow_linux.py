@@ -15,9 +15,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
@@ -227,7 +227,7 @@ print(work,flush=True)
 (work/"fonts").symlink_to(args.editor.parent/"fonts",target_is_directory=True)
 (work/"shaders").symlink_to(args.cache, target_is_directory=True)
 print("shared shader cache:", args.cache, flush=True)
-full_resolution_modes = ("main-shell", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow")
+full_resolution_modes = ("main-shell", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow")
 window_base_width = 960 if args.mode in ("main-shell-compact", "main-shell-browser-restore") else 1600 if args.mode in full_resolution_modes else 1280
 window_base_height = 900 if args.mode in full_resolution_modes else 760
 config_text = f"width = {window_base_width}\nheight = {window_base_height}\nwindow_maximized = false\n"
@@ -243,6 +243,14 @@ if args.mode == "main-shell-layout-reset":
     config_text += "\n[layout]\ncomponents.visible = false\ncomponents.width = 460\nentities.height = 180\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
 if args.mode == "main-shell-layout-recovery":
     config_text += "\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 360\nmain_dock = BFDOCKHEX1:broken\n"
+if args.mode == "main-shell-layout-migration":
+    legacy_dock = ("BFDOCK 1\nH 0.788485587\nV 0.64\n"
+                   "T 1\n14:scene.viewport\n14:scene.viewport\n"
+                   "T 2\n15:content.browser\n15:content.browser\n10:output.log\n"
+                   "T 1\n16:scene.components\n16:scene.components\n")
+    config_text += ("\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\n"
+                    "output_log.visible = false\nmain_dock_content_open = true\nmain_dock_output_open = true\n"
+                    "main_dock_customized = false\nmain_dock = BFDOCKHEX1:" + legacy_dock.encode().hex() + "\n")
 if args.mode == "main-shell-docking":
     config_text += "\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 280\n"
 if args.mode == "main-shell-center-docking":
@@ -455,7 +463,7 @@ if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
 env["XDG_CONFIG_HOME"] = str(work / "xdg")
-if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","layout-persistence","main-shell","main-shell-compact","main-shell-browser-restore","main-shell-panel-restore","main-shell-layout-reset","main-shell-layout-recovery","main-shell-docking","main-shell-center-docking","main-shell-output-log","main-shell-scene-overflow","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values","enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "struct-pins", "macro-authoring", "macro-specialization"):
+if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","layout-persistence","main-shell","main-shell-compact","main-shell-browser-restore","main-shell-panel-restore","main-shell-layout-reset","main-shell-layout-recovery","main-shell-layout-migration","main-shell-docking","main-shell-center-docking","main-shell-output-log","main-shell-scene-overflow","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values","enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -482,7 +490,7 @@ if args.mode == "browser":
     env["BITFORGE_REVEAL_CAPTURE"] = str(work / "revealed-path.txt")
 log=work/"editor.log"
 command=[str(args.editor),"vulkan","alwaysactive"]
-if args.mode not in ("main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow"):
+if args.mode not in ("main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-layout-migration", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "main-shell-scene-overflow"):
     command.append(str(entry))
 if os.environ.get("BITFORGE_EDITOR_GDB"):
     command=["gdb","--quiet","--batch","-ex","run","-ex","thread apply all bt","--args",*command]
@@ -2638,6 +2646,17 @@ with log.open("w") as output:
                 "Reset Main Layout did not restore the default entity-list height below its filter controls"
             assert browser and 250 <= float(browser.group(1)) <= 255, \
                 "Reset Main Layout did not restore the responsive Content Browser default height"
+        if args.mode == "main-shell-layout-migration":
+            saved_layout = (work / "config.ini").read_text()
+            dock_data = decode_main_dock_config(saved_layout)
+            for panel_id in ("scene.viewport", "scene.components", "scene.details", "content.browser", "output.log"):
+                assert panel_id in dock_data, \
+                    "legacy dock migration omitted " + panel_id
+            assert re.search(r"(?m)^outliner\.visible\s*=\s*true$", saved_layout) and \
+                re.search(r"(?m)^details\.visible\s*=\s*true$", saved_layout), \
+                "legacy Components visibility did not migrate to both Scene Outliner and Details"
+            assert re.search(r"(?m)^main_dock_customized\s*=\s*true$", saved_layout), \
+                "legacy dock migration did not persist the migrated layout"
         if args.mode == "main-shell-layout-recovery":
             saved_layout = (work / "config.ini").read_text()
             dock_data = decode_main_dock_config(saved_layout)

@@ -1451,6 +1451,10 @@ void EditorComponent::UpdateMainDockLayout(bool reset)
 			layout_config.Set("main_dock_customized", false);
 			main_dock_layout_customized = false;
 		}
+		else
+		{
+			layout_config.Set("main_dock_customized", main_dock_layout_customized);
+		}
 		main_dock_last_screen_width = -1;
 		main_dock_last_screen_height = -1;
 		main_dock_last_header_height = -1;
