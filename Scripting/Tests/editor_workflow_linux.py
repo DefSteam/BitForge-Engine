@@ -178,6 +178,18 @@ def pan(a,b):
     flush(display)
     time.sleep(.25)
 
+def wheel(px,py,steps):
+    motion(display,-1,offset_x.value+round(px*scale_x),offset_y.value+round(py*scale_y),0)
+    flush(display)
+    event_button=4 if steps>0 else 5
+    for _ in range(abs(steps)):
+        button(display,event_button,1,0)
+        flush(display)
+        button(display,event_button,0,0)
+        flush(display)
+        time.sleep(.08)
+    time.sleep(.2)
+
 def close_window(window):
     event=XEvent()
     event.xclient.type=33 # ClientMessage
@@ -639,6 +651,7 @@ with log.open("w") as output:
             type_text("Graph.bf")
             click(44,145)
             time.sleep(.5)
+            move_pointer(1590,890)
             capture("graph-document-embedded.png")
             comparison = subprocess.run(
                 ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
@@ -646,6 +659,37 @@ with log.open("w") as output:
                 text=True, capture_output=True)
             assert float(comparison.stderr.strip().split()[0]) > 1000, \
                 "the embedded Open control did not load the graph document"
+
+            click(150,260) # Select the visible entry node through the embedded canvas.
+            move_pointer(1590,890)
+            capture("graph-document-selected.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-document-embedded.png"), str(work / "graph-document-selected.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "the embedded graph canvas did not select a node"
+
+            wheel(150,260,1)
+            move_pointer(1590,890)
+            capture("graph-document-zoomed.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-document-selected.png"), str(work / "graph-document-zoomed.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "the embedded graph canvas did not zoom under the mouse wheel"
+
+            wheel(150,260,-1)
+            move_pointer(1590,890)
+            capture("graph-document-zoom-restored.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1000x440+0+172",
+                 str(work / "graph-document-selected.png"), str(work / "graph-document-zoom-restored.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 100, \
+                "the embedded graph canvas did not restore its zoom level"
+
             pan((500,350),(560,400))
             capture("graph-document-panned.png")
             comparison = subprocess.run(
