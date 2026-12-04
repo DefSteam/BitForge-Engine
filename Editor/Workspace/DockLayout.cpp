@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -144,5 +145,93 @@ namespace bitforge::editor
 			split = child;
 		}
 		return false;
+	}
+	bool DockLayout::ResizeAt(const std::vector<std::size_t>& path, float fraction)
+	{
+		if (!std::isfinite(fraction) || fraction <= 0 || fraction >= 1 || path.size() > max_depth)
+			return false;
+		Node* node = &root;
+		for (const auto child : path)
+		{
+			if (node->kind == Kind::Tabs || child >= node->children.size()) return false;
+			node = &node->children[child];
+		}
+		if (node->kind == Kind::Tabs) return false;
+		node->fraction = fraction;
+		return true;
+	}
+	bool DockLayout::Measure(Rect bounds, float divider, const MinimumSize& minimum, Geometry& output) const
+	{
+		const auto finite = [](float value) { return std::isfinite(value); };
+		if (!minimum || !finite(bounds.x) || !finite(bounds.y) || !finite(bounds.width) ||
+			!finite(bounds.height) || bounds.width < 0 || bounds.height < 0 ||
+			!finite(divider) || divider < 0 || !finite(bounds.x + bounds.width) ||
+			!finite(bounds.y + bounds.height)) return false;
+		std::map<const Node*, Size> minima;
+		auto required = [&](auto&& self, const Node& node, Size& size) -> bool {
+			if (node.kind == Kind::Tabs)
+			{
+				size = {};
+				for (const auto& panel : node.tabs)
+				{
+					const auto panel_size = minimum(panel);
+					if (!finite(panel_size.width) || !finite(panel_size.height) ||
+						panel_size.width < 0 || panel_size.height < 0) return false;
+					size.width = std::max(size.width, panel_size.width);
+					size.height = std::max(size.height, panel_size.height);
+				}
+				minima.emplace(&node, size);
+				return true;
+			}
+			Size first, second;
+			if (!self(self, node.children[0], first) || !self(self, node.children[1], second)) return false;
+			size = node.kind == Kind::Horizontal ? Size{first.width + divider + second.width,
+				std::max(first.height, second.height)} : Size{std::max(first.width, second.width),
+				first.height + divider + second.height};
+			if (!finite(size.width) || !finite(size.height)) return false;
+			minima.emplace(&node, size);
+			return true;
+		};
+		Size min_root;
+		if (!required(required, root, min_root) || bounds.width < min_root.width || bounds.height < min_root.height)
+			return false;
+		Geometry result;
+		std::vector<std::size_t> path;
+		auto place = [&](auto&& self, const Node& node, Rect rect) -> bool {
+			if (node.kind == Kind::Tabs)
+			{
+				result.stacks.push_back({node.tabs.empty() ? "" : node.tabs.front(), rect});
+				return true;
+			}
+			const Size first = minima.at(&node.children[0]), second = minima.at(&node.children[1]);
+			const bool horizontal = node.kind == Kind::Horizontal;
+			const float available = (horizontal ? rect.width : rect.height) - divider;
+			const float first_min = horizontal ? first.width : first.height;
+			const float second_min = horizontal ? second.width : second.height;
+			if (available < first_min + second_min || available <= 0) return false;
+			const float lower = first_min / available, upper = std::max(lower, 1 - second_min / available);
+			const float first_length = std::clamp(node.fraction, lower, upper) * available;
+			Rect a = rect, b = rect, bar = rect;
+			if (horizontal)
+			{
+				a.width = first_length; bar.x += first_length; bar.width = divider;
+				b.x += first_length + divider; b.width = available - first_length;
+			}
+			else
+			{
+				a.height = first_length; bar.y += first_length; bar.height = divider;
+				b.y += first_length + divider; b.height = available - first_length;
+			}
+			result.splits.push_back({path, node.kind, bar, lower, upper});
+			path.push_back(0);
+			if (!self(self, node.children[0], a)) return false;
+			path.back() = 1;
+			if (!self(self, node.children[1], b)) return false;
+			path.pop_back();
+			return true;
+		};
+		if (!place(place, root, bounds)) return false;
+		output = std::move(result);
+		return true;
 	}
 }

@@ -1,5 +1,6 @@
 #include "DockLayout.h"
 #include <cstdlib>
+#include <cmath>
 #include <iostream>
 #include <limits>
 
@@ -49,5 +50,28 @@ int main()
 	for (const char* panel : {"viewport", "outliner", "details", "output", "content", "assets"})
 		Check(layout.Close(panel), "close remaining panel");
 	Check(layout.Empty() && layout.Open("viewport", ""), "empty workspace can reopen");
+
+	DockLayout geometry_layout;
+	Check(geometry_layout.Open("scene", "") && geometry_layout.Open("details", "scene", D::Right) &&
+		geometry_layout.Open("content", "scene", D::Bottom), "create geometry fixture");
+	DockLayout::Geometry geometry;
+	const auto minimum = [](std::string_view panel) -> DockLayout::Size {
+		return panel == "details" ? DockLayout::Size{200, 100} : DockLayout::Size{100, 100};
+	};
+	Check(geometry_layout.Measure({10, 20, 610, 410}, 10, minimum, geometry), "measure nested geometry");
+	Check(geometry.stacks.size() == 3 && geometry.splits.size() == 2 && geometry.splits[0].path.empty() &&
+		geometry.splits[1].path == std::vector<std::size_t>{0}, "split paths and stack count");
+	Check(geometry.stacks[0].anchor == "scene" && geometry.stacks[0].bounds.x == 10 &&
+		geometry.stacks[0].bounds.width == 300 && geometry.stacks[0].bounds.height == 200 &&
+		geometry.stacks[1].bounds.y == 230 && geometry.stacks[2].bounds.x == 320,
+		"nested rectangles and dividers are adjacent");
+	Check(geometry_layout.ResizeAt({}, .99f) && geometry_layout.Measure({10,20,610,410}, 10, minimum, geometry) &&
+		std::abs(geometry.stacks[2].bounds.width - 200) < .001f, "split clamps to panel minimum");
+	const auto count_before = geometry.stacks.size();
+	Check(!geometry_layout.Measure({0,0,299,100}, 10, minimum, geometry) && geometry.stacks.size() == count_before,
+		"insufficient bounds preserve output");
+	Check(!geometry_layout.ResizeAt({1}, .5f) && !geometry_layout.ResizeAt({3}, .5f) &&
+		!geometry_layout.ResizeAt({}, std::numeric_limits<float>::infinity()), "invalid split paths and fractions rejected");
+	Check(!geometry_layout.Measure({0,0,610,410}, -1, minimum, geometry), "negative divider rejected");
 	std::cout << "dock layout checks passed\n";
 }

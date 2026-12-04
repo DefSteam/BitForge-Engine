@@ -85,6 +85,11 @@ The Phase 3 instructions supersede the earlier foundation-only scope after commi
 - The graph rail uses the dock model's tab order to position its VeyraUI buttons. Pointer dragging reorders tabs within the rail with an insertion marker; Escape or an outside drop leaves the order intact. Clicking selects the panel, and Alt+1 through Alt+5 still select panels by identity. Graph shortcuts are suppressed during tab or divider drags.
 - The sanitized Debug editor rebuilt; `BitForgeDockLayoutTest` passed with ASan leak detection and UBSan halt enabled. The Xvfb `unsigned` workflow moved Scene to the end and back, selected it at each location, cancelled a drag, rejected an outside drop, resized the divider, authored and compiled a graph, and exited gracefully. This tests a single rail on Xvfb; moving panels between dock areas, focus-loss handling, external-window capture, keyboard reordering, persistence, real-display and mixed-DPI behavior remain unverified or unimplemented.
 
+## UI overhaul: dock geometry
+
+- `DockLayout::Measure` computes logical rectangles for nested stacks and dividers using caller-provided per-panel minimum sizes. It clamps split fractions to available space, rejects invalid sizes or insufficient bounds without changing the output, and returns paths for exact split resizing. The graph rail uses its measured single-stack rectangle; it does not yet host multiple stacks or provide real panel minimum sizes.
+- `BitForgeDockLayoutTest` passed in Linux Development and ASan/UBSan Debug with leak detection and UBSan halt enabled. It verifies nested geometry and paths, divider adjacency, minimum clamping, rejection of insufficient bounds, invalid paths and invalid sizes. The sanitized Debug editor rebuilt; the Xvfb `unsigned` tab, splitter and graph-authoring workflow passed with graceful exit. The next step is to render and interact with multiple measured stacks, including proper minimum sizes and drop previews.
+
 ## First source checkpoint
 
 - Kept graph records separate from layout and made all asset-local IDs nonzero unsigned 64-bit values. Edges identify pins by ID. Ordered maps and sorted edges canonicalize the currently unordered record types. Future order-sensitive data, such as function parameter order, requires explicit semantic positions.

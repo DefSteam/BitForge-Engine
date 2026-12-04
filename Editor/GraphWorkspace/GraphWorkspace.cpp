@@ -225,6 +225,7 @@ namespace bitforge::editor
 		std::array<std::vector<veyra::WidgetHandle>, 5> rail_contents;
 		static constexpr std::array<std::string_view, 5> panel_ids{"scene", "project", "graph", "details", "play"};
 		DockLayout rail_layout;
+		DockLayout::Geometry rail_geometry;
 		RailPanel rail_panel = RailPanel::Project;
 		veyra::WidgetHandle hierarchy_list;
 		std::vector<wi::ecs::Entity> hierarchy_entities;
@@ -4286,26 +4287,32 @@ namespace bitforge::editor
 #endif
 			top_height = primary_height + (merge_open ? 2*search_height :
 				(show_extra_row ? search_height : 0) + (macro_pin_type_open ? search_height : 0));
-			const float sidebar_scale = panel / rail;
+			Require(rail_layout.Measure({width-panel,top_height,panel,std::max(0.0f,height-top_height-footer)},
+				4, [](std::string_view) { return DockLayout::Size{}; }, rail_geometry));
+			// The current rail has one stack; future dock areas will place each stack
+			// from its own measured rectangle and supply real panel minimum sizes.
+			Require(rail_geometry.stacks.size() == 1);
+			const auto& stack = rail_geometry.stacks.front().bounds;
+			const float sidebar_scale = stack.width / rail;
 			const float sidebar_height_scale = std::clamp(
-				(height-footer-top_height-38)/sidebar_content_height,0.0f,1.0f);
+				(stack.height-38)/sidebar_content_height,0.0f,1.0f);
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
-			const float tab_width = std::max(0.0f,(panel-20)/float(rail_tabs.size()));
+			const float tab_width = std::max(0.0f,(stack.width-20)/float(rail_tabs.size()));
 			for (std::size_t position = 0; position < rail_layout.Root().tabs.size(); ++position)
 			{
 				const auto id = std::find(panel_ids.begin(), panel_ids.end(), rail_layout.Root().tabs[position]);
 				if (id != panel_ids.end())
 					(void)ui.set_slot(rail_tabs[std::size_t(id - panel_ids.begin())],Position(
-						width-panel+10+tab_width*position,height-footer-30,std::max(0.0f,tab_width-2),26));
+						stack.x+10+tab_width*position,stack.y+stack.height-30,std::max(0.0f,tab_width-2),26));
 			}
 			for (const auto& item : layout)
 			{
 				float x = item.x, y = item.y, w = item.w, h = item.h;
 				if (item.side)
 				{
-					x = width-panel+item.x*sidebar_scale;
-					y = top_height + y * sidebar_height_scale;
+					x = stack.x+item.x*sidebar_scale;
+					y = stack.y + y * sidebar_height_scale;
 					w *= sidebar_scale;
 					h *= sidebar_height_scale;
 				}

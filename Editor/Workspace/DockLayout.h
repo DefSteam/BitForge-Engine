@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,26 @@ namespace bitforge::editor
 			std::vector<Node> children; // Exactly two for a split; none for tabs.
 			bool operator==(const Node&) const = default;
 		};
+		struct Size { float width = 0, height = 0; };
+		struct Rect { float x = 0, y = 0, width = 0, height = 0; };
+		struct StackBounds
+		{
+			std::string anchor; // First tab identifies the stack while the layout is unchanged.
+			Rect bounds;
+		};
+		struct SplitBounds
+		{
+			std::vector<std::size_t> path; // Child indices from root; invalidated by a tree edit.
+			Kind kind;
+			Rect bounds;
+			float minimum_fraction, maximum_fraction;
+		};
+		struct Geometry
+		{
+			std::vector<StackBounds> stacks;
+			std::vector<SplitBounds> splits;
+		};
+		using MinimumSize = std::function<Size(std::string_view)>;
 
 		// Rejects malformed trees, duplicate/empty panel IDs, invalid active tabs,
 		// excessive nesting and invalid split fractions. On failure no state changes.
@@ -38,6 +59,11 @@ namespace bitforge::editor
 		bool Move(std::string_view panel, std::string_view target, Drop drop, std::size_t index = SIZE_MAX);
 		bool Open(std::string panel, std::string_view target, Drop drop = Drop::Center);
 		bool Resize(std::string_view descendant, float fraction);
+		// Calculates non-overlapping rectangles in logical units. Returns false and
+		// leaves output unchanged when bounds cannot satisfy all minimum sizes.
+		bool Measure(Rect bounds, float divider, const MinimumSize& minimum, Geometry& output) const;
+		// A path identifies the exact split, unlike Resize's nearest-split shortcut.
+		bool ResizeAt(const std::vector<std::size_t>& path, float fraction);
 	private:
 		Node root;
 	};
