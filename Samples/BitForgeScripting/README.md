@@ -140,9 +140,9 @@ ctest --test-dir /tmp/bitforge-module-demo --output-on-failure \
 For a Linux Debug editor build configured with this same `BITFORGE_PROJECT_FILE`, run the registered function and property authoring smoke under Xvfb:
 
 ```sh
-xvfb-run -a -s '-screen 0 1440x900x24' python3 -B \
+xvfb-run -a -s '-screen 0 1600x900x24' python3 -B \
     Scripting/Tests/editor_workflow_linux.py \
-    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Editor/shaders native-authoring
+    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders native-authoring
 ```
 
 `ModuleDemo/NativeActor.bf` calls the game module from event and function graphs, and uses a registered `u32` property to set and read the actor's campaign points. The module registers `AddCampaignPoints` with both `u32` and `i32` signatures. The sample graph selects each overload by stable member ID and checks that adding 7 then applying -3 returns 4. In the editor, the registered native member dropdown shows function signatures and stable IDs, so choose an overload before adding a `native` node. Argument pins follow the registered signature, and a result-returning call uses an existing local of the matching type. The same dropdown lists inherited native properties; `property_get` uses a matching local and `property_set` creates a typed `arg0` pin. `CountCampaignActors` and `FindCampaignActor` call the owner-thread `ObjectRuntime::QueryActors` API through their native context binding and require the scene's transform component. The count graph returns registered actors assignable to the selected native type. The find graph returns a nullable `object` token, and the CLI checks that the token is live while the generated native game resolves it back to the original generation-checked actor handle. `Verify queried campaign actor` passes that object through another registered function; VM and generated-game checks confirm the callback receives the same live actor. `Check supplied campaign actor` takes an object parameter and passes it to the registered type-check function. In `bitforge test`, nullable object arguments use `null`; `self` supplies the test actor, and expected object results use `valid` or `null`. VM and generated-game runs check both live and null arguments. The generated game also checks that setting 3, adding 7, and reading 10 all succeed. Query results use a caller-bounded span and report total matches separately from handles written. C++ callers may also filter actors using up to 32 registered scene component keys in each required/excluded list. Typed C++ binding signatures support up to 32 Boolean/numeric/object/string arguments and optional values of those types. Native functions can share a display name when they use distinct stable member IDs and different signatures; graph calls select by ID, and the compiler validates the chosen signature. Object tokens are runtime-validated; string tokens are opaque handles accessed through the host's current `StringStorage` and `NativeCallContext::strings`. String signatures require context callbacks. Reflected properties remain Boolean/numeric. These module checks pass in Linux Development, Release, and ASan/UBSan Debug builds. If a project requests a module source that was not linked into the configured build, CLI compilation and editor compile report that setup error.
@@ -185,14 +185,23 @@ Leave the **Debug** toolbar dropdown on **Hybrid**, compile manually, and click 
 
 ### Automated Linux editor smoke
 
-The optional X11 smoke driver uses Xvfb, XTest, ImageMagick and a warm shader cache. It creates its own project and scene workspace under `/tmp`, captures the running editor and sends a window-close request at the end.
+The optional X11 smoke driver uses Xvfb, XTest, ImageMagick and a warm shader cache. The Output Log workflow also uses `xclip` to verify clipboard output. It creates its own project and scene workspace under `/tmp`, captures the running editor and sends a window-close request at the end. The full-width main-shell workflows use a 1600x900 Xvfb display and Editor window; compact-layout workflows keep a 960x760 Editor window. The driver symlinks the temporary workspace's `shaders` directory to the supplied cache folder, so reuse `Build/Debug/Editor/shaders` across runs rather than creating per-run shader copies.
 
 ```sh
-xvfb-run -a -s '-screen 0 1440x900x24' python Scripting/Tests/editor_workflow_linux.py \
+xvfb-run -a -s '-screen 0 1600x900x24' python3 -B Scripting/Tests/editor_workflow_linux.py \
     Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders hybrid
+
+xvfb-run -a -s '-screen 0 1600x900x24' python3 -B Scripting/Tests/editor_workflow_linux.py \
+    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders main-shell-panel-restore
+
+xvfb-run -a -s '-screen 0 1600x900x24' python3 -B Scripting/Tests/editor_workflow_linux.py \
+    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders main-shell-layout-reset
+
+xvfb-run -a -s '-screen 0 1600x900x24' python3 -B Scripting/Tests/editor_workflow_linux.py \
+    Build/Debug/Editor/BitForgeEditor "$PWD" Build/Debug/Editor/shaders main-shell-output-log
 ```
 
-Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, `members` to create and edit a scalar class variable, or `browser` to check graph opening plus the separate Project Content view and opening a graph under a configured content root. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
+Use `main-shell-panel-restore` to check the full 1600x900 editor shell and restored main-panel visibility, `main-shell-layout-reset` to restore the default scene layout from customized settings, `main-shell-output-log` to switch and reorder the native Content Browser and Output Log tabs, cancel a reorder with Escape, verify the order after closing and reopening the stack, resize and verify the saved dock-split fraction, search, filter by severity, copy, clear and close Output Log, and `main-shell` for recent-scene and menu interaction at the same size. `main-shell-compact` and `main-shell-browser-restore` keep a 960x760 Editor window to exercise compact layout. Use `debug` to check compilation failure during play, `hybrid` to check live replacement, `dev` with the Development editor to check editing/undo/redo/reopen, `members` to create and edit a scalar class variable, or `browser` to check graph opening plus the separate Project Content view and opening a graph under a configured content root. The Debug graphical smoke disables leak detection for the full editor. Focused sanitizer tests cover the scripting runtime with leak detection enabled.
 
 `Actor/StringFields.bf` gets the actor’s `message:string` field, appends text, and writes it back. The native demo verifies the UTF-8 class default, writes a saved override containing an embedded NUL, and resumes the event after reopening the scene.
 

@@ -36,6 +36,7 @@ namespace bitforge::editor
 		{
 			std::vector<std::size_t> path; // Child indices from root; invalidated by a tree edit.
 			Kind kind;
+			Rect container;
 			Rect bounds;
 			float minimum_fraction, maximum_fraction;
 		};
@@ -53,17 +54,21 @@ namespace bitforge::editor
 		bool Empty() const noexcept { return root.kind == Kind::Tabs && root.tabs.empty(); }
 		bool Activate(std::string_view panel);
 		bool Close(std::string_view panel);
-		// The target names a panel in the destination stack. Center inserts before
+		// The target names a panel in the destination stack. Center moves/opens before
 		// the requested index (clamped to its length); edge creates a 50/50 split.
-		// Failed drops leave the entire tree unchanged.
+		// Failed operations leave the entire tree unchanged.
 		bool Move(std::string_view panel, std::string_view target, Drop drop, std::size_t index = SIZE_MAX);
-		bool Open(std::string panel, std::string_view target, Drop drop = Drop::Center);
+		bool Open(std::string panel, std::string_view target, Drop drop = Drop::Center, std::size_t index = SIZE_MAX);
 		bool Resize(std::string_view descendant, float fraction);
 		// Calculates non-overlapping rectangles in logical units. Returns false and
 		// leaves output unchanged when bounds cannot satisfy all minimum sizes.
 		bool Measure(Rect bounds, float divider, const MinimumSize& minimum, Geometry& output) const;
 		// A path identifies the exact split, unlike Resize's nearest-split shortcut.
 		bool ResizeAt(const std::vector<std::size_t>& path, float fraction);
+		// Versioned, bounded text representation for per-user workspace settings.
+		// Deserialization is transactional and rejects malformed or excessive input.
+		std::string Serialize() const;
+		static bool Deserialize(std::string_view text, DockLayout& output);
 	private:
 		Node root;
 	};

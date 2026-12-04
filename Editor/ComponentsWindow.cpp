@@ -871,6 +871,8 @@ void ComponentsWindow::UpdateData(float dt)
 void ComponentsWindow::ResizeLayout()
 {
 	wi::gui::Window::ResizeLayout();
+	if (editor == nullptr)
+		return;
 	const wi::scene::Scene& scene = editor->GetCurrentScene();
 	float padding = 2;
 	XMFLOAT2 pos = XMFLOAT2(padding, 0);

@@ -650,6 +650,8 @@ namespace wi::gui
 		int maxVisibleItemCount = 8;
 		int firstItemVisible = 0;
 		bool drop_arrow = true;
+		bool keyboard_navigation = false;
+		int keyboard_hovered = -1;
 		float fixed_drop_width = 0; // 0 = not fixed, takes width from base scale
 
 		// While the widget is active (rolled down) these are the inner states that control behaviour
@@ -1084,6 +1086,7 @@ namespace wi::gui
 		bool HasScrollbar() const;
 
 		void ClearSelection();
+		void SetItemSelected(int index, bool selected);
 		void Select(int index, bool allow_deselect = true);
 		void FocusOnItem(int index);
 		void FocusOnItemByUserdata(uint64_t userdata);

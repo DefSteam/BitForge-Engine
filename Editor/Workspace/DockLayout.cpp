@@ -1,9 +1,12 @@
 #include "DockLayout.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace bitforge::editor
@@ -13,7 +16,8 @@ namespace bitforge::editor
 		using Node = DockLayout::Node;
 		using Kind = DockLayout::Kind;
 		using Drop = DockLayout::Drop;
-		constexpr std::size_t max_depth = 64, max_panels = 4096;
+		constexpr std::size_t max_depth = 64, max_panels = 4096, max_panel_id = 1024;
+		constexpr std::size_t max_serialized_size = 1024 * 1024;
 
 		bool Valid(const Node& node, std::set<std::string>& seen, std::size_t depth, bool root)
 		{
@@ -24,7 +28,7 @@ namespace bitforge::editor
 				bool active = node.tabs.empty();
 				for (const auto& tab : node.tabs)
 				{
-					if (tab.empty() || !seen.insert(tab).second || seen.size() > max_panels) return false;
+					if (tab.empty() || tab.size() > max_panel_id || !seen.insert(tab).second || seen.size() > max_panels) return false;
 					active |= tab == node.active;
 				}
 				return active;
@@ -33,6 +37,115 @@ namespace bitforge::editor
 				!node.active.empty() || node.children.size() != 2 || !std::isfinite(node.fraction) ||
 				node.fraction <= 0 || node.fraction >= 1) return false;
 			return Valid(node.children[0], seen, depth + 1, false) && Valid(node.children[1], seen, depth + 1, false);
+		}
+
+		void WriteString(std::string& output, std::string_view value)
+		{
+			output += std::to_string(value.size());
+			output.push_back(':');
+			output.append(value);
+			output.push_back('\n');
+		}
+
+		void WriteNode(std::string& output, const Node& node)
+		{
+			if (node.kind == Kind::Tabs)
+			{
+				output += "T ";
+				output += std::to_string(node.tabs.size());
+				output.push_back('\n');
+				WriteString(output, node.active);
+				for (const auto& tab : node.tabs)
+					WriteString(output, tab);
+				return;
+			}
+			output.push_back(node.kind == Kind::Horizontal ? 'H' : 'V');
+			output.push_back(' ');
+			char fraction[64]{};
+			const auto encoded = std::to_chars(fraction, fraction + sizeof(fraction), node.fraction,
+				std::chars_format::general, std::numeric_limits<float>::max_digits10);
+			if (encoded.ec == std::errc{})
+				output.append(fraction, encoded.ptr);
+			else
+				output += "0.5"; // A validated finite float always has a standard representation.
+			output.push_back('\n');
+			WriteNode(output, node.children[0]);
+			WriteNode(output, node.children[1]);
+		}
+
+		bool ReadLine(std::string_view text, std::size_t& position, std::string_view& line)
+		{
+			if (position >= text.size()) return false;
+			const auto end = text.find('\n', position);
+			if (end == std::string_view::npos || end - position > 128) return false;
+			line = text.substr(position, end - position);
+			position = end + 1;
+			return true;
+		}
+
+		bool ReadString(std::string_view text, std::size_t& position, std::string& value)
+		{
+			const auto separator = text.find(':', position);
+			if (separator == std::string_view::npos || separator - position > 10) return false;
+			std::size_t length = 0;
+			const auto parsed = std::from_chars(text.data() + position, text.data() + separator, length);
+			if (parsed.ec != std::errc{} || parsed.ptr != text.data() + separator || length > max_panel_id)
+				return false;
+			position = separator + 1;
+			if (length > text.size() - position || text.size() - position - length < 1 || text[position + length] != '\n')
+				return false;
+			value.assign(text.substr(position, length));
+			position += length + 1;
+			return true;
+		}
+
+		bool ReadNode(std::string_view text, std::size_t& position, Node& output,
+			std::size_t depth, std::size_t& panel_count)
+		{
+			if (depth > max_depth) return false;
+			std::string_view line;
+			if (!ReadLine(text, position, line)) return false;
+			if (line.starts_with("T "))
+			{
+				std::size_t count = 0;
+				const auto first = line.data() + 2;
+				const auto last = line.data() + line.size();
+				const auto parsed = std::from_chars(first, last, count);
+				if (parsed.ec != std::errc{} || parsed.ptr != last || count > max_panels - panel_count)
+					return false;
+				Node node;
+				if (!ReadString(text, position, node.active)) return false;
+				node.tabs.reserve(count);
+				for (std::size_t index = 0; index < count; ++index)
+				{
+					std::string tab;
+					if (!ReadString(text, position, tab)) return false;
+					node.tabs.push_back(std::move(tab));
+				}
+				panel_count += count;
+				output = std::move(node);
+				return true;
+			}
+			if (line.size() < 3 || (line[0] != 'H' && line[0] != 'V') || line[1] != ' ')
+				return false;
+			double fraction = 0;
+			const auto first = line.data() + 2;
+			const auto last = line.data() + line.size();
+			const auto parsed = std::from_chars(first, last, fraction, std::chars_format::general);
+			if (parsed.ec != std::errc{} || parsed.ptr != last || !std::isfinite(fraction) ||
+				fraction <= 0 || fraction >= 1)
+				return false;
+			Node node;
+			node.kind = line[0] == 'H' ? Kind::Horizontal : Kind::Vertical;
+			node.fraction = static_cast<float>(fraction);
+			if (!std::isfinite(node.fraction) || node.fraction <= 0 || node.fraction >= 1)
+				return false;
+			node.children.resize(2);
+			if (!ReadNode(text, position, node.children[0], depth + 1, panel_count) ||
+				!ReadNode(text, position, node.children[1], depth + 1, panel_count))
+				return false;
+			output = std::move(node);
+			return true;
 		}
 
 		Node* Find(Node& node, std::string_view panel)
@@ -118,7 +231,7 @@ namespace bitforge::editor
 		if (!Remove(candidate, panel) || !Insert(candidate, std::string(panel), target, drop, index)) return false;
 		return Reset(std::move(candidate));
 	}
-	bool DockLayout::Open(std::string panel, std::string_view target, Drop drop)
+	bool DockLayout::Open(std::string panel, std::string_view target, Drop drop, std::size_t index)
 	{
 		if (panel.empty() || Find(root, panel) || (drop != Drop::Center && drop != Drop::Left &&
 			drop != Drop::Right && drop != Drop::Top && drop != Drop::Bottom)) return false;
@@ -129,7 +242,7 @@ namespace bitforge::editor
 			candidate.tabs.push_back(panel);
 			candidate.active = std::move(panel);
 		}
-		else if (!Insert(candidate, std::move(panel), target, drop, SIZE_MAX)) return false;
+		else if (!Insert(candidate, std::move(panel), target, drop, index)) return false;
 		return Reset(std::move(candidate));
 	}
 	bool DockLayout::Resize(std::string_view descendant, float fraction)
@@ -158,6 +271,26 @@ namespace bitforge::editor
 		}
 		if (node->kind == Kind::Tabs) return false;
 		node->fraction = fraction;
+		return true;
+	}
+	std::string DockLayout::Serialize() const
+	{
+		std::string result = "BFDOCK 1\n";
+		WriteNode(result, root);
+		return result;
+	}
+	bool DockLayout::Deserialize(std::string_view text, DockLayout& output)
+	{
+		if (text.size() > max_serialized_size) return false;
+		std::size_t position = 0, panel_count = 0;
+		std::string_view header;
+		Node candidate;
+		if (!ReadLine(text, position, header) || header != "BFDOCK 1" ||
+			!ReadNode(text, position, candidate, 0, panel_count) || position != text.size())
+			return false;
+		DockLayout layout;
+		if (!layout.Reset(std::move(candidate))) return false;
+		output = std::move(layout);
 		return true;
 	}
 	bool DockLayout::Measure(Rect bounds, float divider, const MinimumSize& minimum, Geometry& output) const
@@ -208,8 +341,9 @@ namespace bitforge::editor
 			const float available = (horizontal ? rect.width : rect.height) - divider;
 			const float first_min = horizontal ? first.width : first.height;
 			const float second_min = horizontal ? second.width : second.height;
-			if (available < first_min + second_min || available <= 0) return false;
-			const float lower = first_min / available, upper = std::max(lower, 1 - second_min / available);
+			if (available < first_min + second_min || available < 0) return false;
+			const float lower = available > 0 ? first_min / available : 0;
+			const float upper = available > 0 ? std::max(lower, 1 - second_min / available) : 1;
 			const float first_length = std::clamp(node.fraction, lower, upper) * available;
 			Rect a = rect, b = rect, bar = rect;
 			if (horizontal)
@@ -222,7 +356,7 @@ namespace bitforge::editor
 				a.height = first_length; bar.y += first_length; bar.height = divider;
 				b.y += first_length + divider; b.height = available - first_length;
 			}
-			result.splits.push_back({path, node.kind, bar, lower, upper});
+			result.splits.push_back({path, node.kind, rect, bar, lower, upper});
 			path.push_back(0);
 			if (!self(self, node.children[0], a)) return false;
 			path.back() = 1;

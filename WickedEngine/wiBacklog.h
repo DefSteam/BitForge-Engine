@@ -7,6 +7,8 @@
 
 #include <string>
 #include <cassert>
+#include <chrono>
+#include <vector>
 
 #define wilog_level(str,level,...) {char text[1024]; snprintf(text, sizeof(text), str, ## __VA_ARGS__); wi::backlog::post(text, level);}
 #define wilog_messagebox(str,...) {char text[1024]; snprintf(text, sizeof(text), str, ## __VA_ARGS__); wi::backlog::post(text, wi::backlog::LogLevel::Error); wi::helper::messageBox(text, "Error!");}
@@ -86,7 +88,10 @@ namespace wi::backlog
 	{
 		std::string text;
 		LogLevel level = LogLevel::Default;
+		std::chrono::system_clock::time_point timestamp{};
 	};
+	// Returns a bounded, thread-safe snapshot of the current in-memory log.
+	std::vector<LogEntry> GetEntries();
 	// this function is intended to be used only in crash handlers to write the current
 	// backlog, but without locking or any mallocs. It might iterate over complete garbage,
 	// so it should only be used as a last resort.

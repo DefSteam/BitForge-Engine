@@ -48,7 +48,6 @@ else ()
 
 endif ()
 
-add_subdirectory(VeyraRuntime)
 add_library(BitForgeDockLayout STATIC Workspace/DockLayout.cpp)
 target_include_directories(BitForgeDockLayout PUBLIC Workspace)
 target_compile_features(BitForgeDockLayout PUBLIC cxx_std_20)
@@ -65,7 +64,7 @@ add_library(BitForgeGraphWorkspace STATIC
 )
 target_include_directories(BitForgeGraphWorkspace PUBLIC GraphWorkspace)
 target_link_libraries(BitForgeGraphWorkspace PRIVATE
-    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeNativeModules BitForgeVeyraRuntime BitForgeDockLayout WickedEngine
+    BitForgeGraphDocument BitForgeScriptCompiler BitForgeScriptWorld BitForgeNativeModules BitForgeDockLayout WickedEngine
 )
 bitforge_enable_exceptions(BitForgeGraphWorkspace)
 if(TARGET BitForgeScriptDebug)
@@ -77,7 +76,7 @@ if(TARGET BitForgeScriptDebug)
         BITFORGE_PATCH_HEADERS="${PROJECT_SOURCE_DIR}/Scripting/HotReload"
     )
 endif()
-target_link_libraries(Editor PRIVATE BitForgeGraphWorkspace)
+target_link_libraries(Editor PRIVATE BitForgeGraphWorkspace BitForgeDockLayout)
 
 set_target_properties(Editor PROPERTIES OUTPUT_NAME "BitForgeEditor")
 add_custom_target(BitForgeEditorTarget DEPENDS Editor)

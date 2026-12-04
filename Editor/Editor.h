@@ -1,9 +1,13 @@
 #pragma once
+#include <array>
+#include <string_view>
+#include <vector>
 #include "Translator.h"
 #include "wiScene_BindLua.h"
 #include "ComponentsWindow.h"
 #include "ProfilerWindow.h"
 #include "ContentBrowserWindow.h"
+#include "OutputLogWindow.h"
 #include "ProjectCreatorWindow.h"
 #include "ThemeEditorWindow.h"
 #include "GraphicsWindow.h"
@@ -13,6 +17,7 @@
 #include "GeneralWindow.h"
 #include "IconDefinitions.h"
 #include "GraphWorkspace/GraphWorkspace.h"
+#include "Workspace/DockLayout.h"
 
 class Editor;
 class EditorComponent : public wi::RenderPath2D
@@ -64,12 +69,69 @@ public:
 	wi::gui::Button bugButton;
 	wi::gui::Button aboutButton;
 	wi::gui::Button exitButton;
+	wi::gui::ComboBox fileMenu;
+	wi::gui::ComboBox editMenu;
+	wi::gui::ComboBox windowMenu;
+	wi::gui::ComboBox toolsMenu;
+	wi::gui::ComboBox helpMenu;
+	wi::gui::ComboBox toolbarOverflowMenu;
 	wi::gui::Window aboutWindow;
 	wi::gui::Label aboutLabel;
 
 	ComponentsWindow componentsWnd;
 	ProfilerWindow profilerWnd;
 	ContentBrowserWindow contentBrowserWnd;
+	OutputLogWindow outputLogWnd;
+	wi::gui::Window bottomPanelTabsWnd;
+	wi::gui::Window mainDockTabDropMarkerWnd;
+	wi::gui::Window mainViewportDockHeaderWnd;
+	wi::gui::Button mainViewportDockHeaderButton;
+	std::array<wi::gui::Window, 4> mainDockTabBarsWnd;
+	std::array<std::array<wi::gui::Button, 4>, 4> mainDockTabButtons;
+	wi::gui::Window mainDockDropPreviewWnd;
+	std::array<wi::gui::Window, 8> mainDockSplittersWnd;
+	wi::gui::Button contentBrowserTabButton;
+	wi::gui::Button outputLogTabButton;
+	bitforge::editor::DockLayout main_dock_layout;
+	bitforge::editor::DockLayout::Geometry main_dock_geometry;
+	bitforge::editor::DockLayout::Rect main_viewport_rect{};
+	std::string serialized_main_dock_layout;
+	bool main_dock_layout_initialized = false;
+	bool main_dock_layout_customized = false;
+	bool main_dock_components_open = false;
+	bool main_dock_bottom_open = false;
+	bool main_dock_content_open = false;
+	bool main_dock_output_open = false;
+	float main_dock_last_screen_width = -1;
+	float main_dock_last_screen_height = -1;
+	float main_dock_last_header_height = -1;
+	float main_dock_last_components_width = -1;
+	float main_dock_last_bottom_height = -1;
+	std::string main_dock_last_active_bottom;
+	bool main_dock_tab_dragging = false;
+	bool main_dock_tab_dragged = false;
+	bool main_dock_tab_cancelled = false;
+	bool main_dock_tab_suppress_click = false;
+	std::string main_dock_tab_drag_source;
+	std::string main_dock_tab_previous_active;
+	XMFLOAT2 main_dock_tab_drag_origin{};
+	bool main_dock_panel_dragging = false;
+	bool main_dock_panel_dragged = false;
+	bool main_dock_panel_cancelled = false;
+	bool main_dock_panel_drag_source_is_tab = false;
+	std::string main_dock_keyboard_active_panel;
+	XMFLOAT2 main_dock_panel_drag_origin{};
+	std::string main_dock_panel_drag_source;
+	std::string main_dock_panel_previous_active;
+	std::string main_dock_panel_drop_target;
+	bitforge::editor::DockLayout::Drop main_dock_panel_drop = bitforge::editor::DockLayout::Drop::Center;
+	std::size_t main_dock_panel_drop_index = SIZE_MAX;
+	bool main_dock_split_dragging = false;
+	std::vector<std::size_t> main_dock_split_drag_path;
+	float main_dock_split_drag_start_fraction = 0.5f;
+	bitforge::editor::DockLayout main_dock_split_layout_before_drag;
+	float content_browser_dock_height = 0;
+	float output_log_dock_height = 0;
 	ProjectCreatorWindow projectCreatorWnd;
 	ThemeEditorWindow themeEditorWnd;
 	wi::gui::Window topmenuWnd;
@@ -114,6 +176,18 @@ public:
 	wi::graphics::Viewport viewport3D;
 	wi::primitive::Hitbox2D viewport3D_hitbox;
 	void ResizeViewport3D();
+	void SetComponentsVisible(bool visible);
+	void SetContentBrowserVisible(bool visible);
+	void SetOutputLogVisible(bool visible);
+	void UpdateMainPanelTabs();
+	void UpdateMainDockLayout(bool reset = false);
+	void UpdateMainDockTabInteraction();
+	void UpdateMainDockPanelInteraction();
+	const bitforge::editor::DockLayout::Node* FindMainDockTabStack(std::string_view panel) const;
+	const bitforge::editor::DockLayout::Rect* FindMainDockStack(std::string_view panel) const;
+	void ActivateMainDockPanel(std::string_view panel);
+	void SyncMainDockPanelVisibility();
+	void ResetMainLayout();
 
 	bool camControlStart = true;
 	XMFLOAT4 originalMouse = XMFLOAT4(0, 0, 0, 0);
@@ -202,8 +276,10 @@ public:
 	wi::vector<std::string> recentFolders;
 	size_t maxRecentFolders = 8;
 	void RegisterRecentlyUsed(std::string filename);
+	void UpdateRecentFilesMenu();
 
 	void Open(std::string filename);
+	void OpenFileDialog();
 	void Save(const std::string& filename);
 	void SaveAs();
 	bool deleting = false;

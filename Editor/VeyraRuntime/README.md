@@ -1,5 +1,5 @@
-# VeyraUI runtime in BitForge Editor
+# Retained VeyraUI source snapshot
 
-This snapshot comes from the VeyraUI runtime supplied in the Phase 3 workspace. It includes the retained widget tree and the public UI header. The BitForge workspace host handles input and submits VeyraUI draw commands through the engine graphics device. The runtime sources are copied verbatim from that reference and are not coupled to its Studio, SDL renderer, or application targets.
+The BitForge Editor uses Wicked Engine's native `wi::gui`. This directory is retained in the source checkout as an inert reference; it is not added by `Editor/CMakeLists.txt`, built, linked, referenced, or included in the Editor binary. Do not extend it as an Editor dependency.
 
-No license, copyright, or notice file accompanied the supplied reference tree. No license terms are inferred or added here. Confirm the source provenance and distribution terms before shipping this snapshot outside the project owner's workspace.
+No license, copyright, or notice file accompanied the supplied snapshot. No license terms are inferred or added here. Confirm the source provenance and distribution terms before redistributing this snapshot outside the project owner's workspace.

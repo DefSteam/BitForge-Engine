@@ -32,7 +32,20 @@ void ContentBrowserWindow::Create(EditorComponent* _editor)
 	editor = _editor;
 	control_size = 30;
 
-	wi::gui::Window::Create("Content Browser");
+	wi::gui::Window::Create("Content Browser",
+		wi::gui::Window::WindowControls::CLOSE | wi::gui::Window::WindowControls::COLLAPSE |
+		wi::gui::Window::WindowControls::RESIZE_TOP);
+	OnClose([this](wi::gui::EventArgs) {
+		if (editor != nullptr)
+			editor->SetContentBrowserVisible(false);
+	});
+	OnResize([this] {
+		if (editor != nullptr && !IsCollapsed())
+		{
+			editor->content_browser_dock_height = GetSize().y;
+			editor->main->config.GetSection("layout").Set("content_browser.height", GetSize().y);
+		}
+	});
 
 	RemoveWidget(&scrollbar_horizontal);
 
@@ -1182,7 +1195,7 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 				return;
 			}
 			editor->Open(fileName);
-			this->SetVisible(false);
+			editor->SetContentBrowserVisible(false);
 			});
 		});
 	button.OnRightClick([this, fileName, extension, is_folder](wi::gui::EventArgs args) {
@@ -1197,7 +1210,7 @@ void ContentBrowserWindow::CreateItemButton(const std::string& fileName, const s
 			editor->Open(fileName);
 			});
 		if (!is_folder)
-			this->SetVisible(false);
+			editor->SetContentBrowserVisible(false);
 		});
 	button.font_description.params.h_align = wi::font::WIFALIGN_CENTER;
 	button.font_description.params.v_align = wi::font::WIFALIGN_TOP;

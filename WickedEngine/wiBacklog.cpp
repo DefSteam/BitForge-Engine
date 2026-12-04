@@ -595,6 +595,11 @@ namespace wi::backlog
 	{
 		return internal_state.getText();
 	}
+	std::vector<LogEntry> GetEntries()
+	{
+		std::scoped_lock lock(internal_state.entriesLock);
+		return std::vector<LogEntry>(internal_state.entries.begin(), internal_state.entries.end());
+	}
 	// You generally don't want to use this. See notes in header
 	void _forEachLogEntry_unsafe(const std::function<void(const LogEntry&)>& cb)
 	{
@@ -638,6 +643,7 @@ namespace wi::backlog
 		LogEntry entry;
 		entry.text = str;
 		entry.level = level;
+		entry.timestamp = std::chrono::system_clock::now();
 
 		// Add to in-memory display buffer
 		internal_state.entriesLock.lock();

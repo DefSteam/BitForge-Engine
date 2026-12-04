@@ -26,6 +26,11 @@ int main()
 	Check(layout.Open("content", "viewport", D::Bottom), "content split");
 	Check(layout.Open("output", "content"), "add tab");
 	Check(layout.Open("assets", "content"), "add third tab");
+	DockLayout indexed_open;
+	Check(indexed_open.Open("content", "") &&
+		indexed_open.Open("output", "content", D::Center, 0), "open tab at a requested position");
+	Check(Stack(indexed_open.Root(), "content")->tabs == std::vector<std::string>{"output", "content"},
+		"indexed open restores saved tab order");
 	Check(layout.Move("content", "output", D::Center, 2), "reorder first tab to end");
 	Check(Stack(layout.Root(), "content")->tabs == std::vector<std::string>{"output", "assets", "content"}, "order after move to end");
 	Check(layout.Move("content", "output", D::Center, 0), "reorder tab back to start");
@@ -73,5 +78,18 @@ int main()
 	Check(!geometry_layout.ResizeAt({1}, .5f) && !geometry_layout.ResizeAt({3}, .5f) &&
 		!geometry_layout.ResizeAt({}, std::numeric_limits<float>::infinity()), "invalid split paths and fractions rejected");
 	Check(!geometry_layout.Measure({0,0,610,410}, -1, minimum, geometry), "negative divider rejected");
+	const auto encoded = geometry_layout.Serialize();
+	DockLayout restored;
+	Check(DockLayout::Deserialize(encoded, restored) && restored.Root() == geometry_layout.Root(),
+		"nested layout round trips with active tabs and split sizes");
+	Check(restored.Serialize() == encoded, "layout serialization is canonical");
+	const auto saved_root = restored.Root();
+	Check(!DockLayout::Deserialize(encoded.substr(0, encoded.size() - 2), restored) && restored.Root() == saved_root,
+		"truncated layout is rejected without changing output");
+	Check(!DockLayout::Deserialize(encoded + "unexpected", restored) && restored.Root() == saved_root,
+		"trailing layout data is rejected without changing output");
+	DockLayout empty_layout, restored_empty;
+	Check(DockLayout::Deserialize(empty_layout.Serialize(), restored_empty) && restored_empty.Empty(),
+		"empty workspace layout round trips");
 	std::cout << "dock layout checks passed\n";
 }

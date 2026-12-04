@@ -15,10 +15,10 @@
 #include "DebugSession.h"
 #include "ScriptWorld.h"
 #endif
-#include <veyra/ui.hpp>
 #include "wiBacklog.h"
 #include "wiFont.h"
 #include "wiGraphicsDevice.h"
+#include "wiGUI.h"
 #include "wiImage.h"
 #include "wiHelper.h"
 #include "wiInput.h"
@@ -44,6 +44,12 @@
 #include <stdexcept>
 #include <tuple>
 #include <utility>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace bitforge::editor
 {
@@ -61,6 +67,7 @@ namespace bitforge::editor
 			return true;
 		}
 		constexpr float rail = 254, toolbar = 50, footer = 36;
+		constexpr std::size_t workspace_settings_limit = 1024 * 1024;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 		constexpr float find_button_x = 1106;
 		constexpr std::array debug_modes{DebugMode::Hybrid, DebugMode::Interpreted, DebugMode::NativeOnly};
@@ -76,6 +83,69 @@ namespace bitforge::editor
 		constexpr float search_height = 42;
 		constexpr float sidebar_content_height = 648;
 		constexpr std::size_t search_limit = 100;
+
+		fs::path WorkspaceSettingsPath()
+		{
+#ifdef PLATFORM_LINUX
+			if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg && *xdg && fs::path(xdg).is_absolute())
+				return fs::path(xdg) / "Bitmark Systems" / "BitForge Editor" / "workspaces" / "graph.bfdock";
+			if (const char* home = std::getenv("HOME"); home && *home)
+				return fs::path(home) / ".config" / "Bitmark Systems" / "BitForge Editor" / "workspaces" / "graph.bfdock";
+			return {};
+#else
+			const auto base = wi::helper::GetSaveDataPath();
+			return base.empty() ? fs::path{} : fs::path(base) / "Bitmark Systems" / "BitForge Editor" / "workspaces" / "graph.bfdock";
+#endif
+		}
+
+		bool ReadWorkspaceSettings(const fs::path& file, std::string& contents)
+		{
+			std::error_code error;
+			const auto size = fs::file_size(file, error);
+			if (error || size > workspace_settings_limit)
+				return false;
+			std::ifstream input(file, std::ios::binary);
+			if (!input) return false;
+			contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+			return !input.bad() && contents.size() == size;
+		}
+
+		bool WriteWorkspaceSettings(const fs::path& file, std::string_view contents)
+		{
+			std::error_code error;
+			fs::create_directories(file.parent_path(), error);
+			if (error) return false;
+			fs::path temporary = file;
+			temporary += ".tmp";
+			{
+				std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+				if (!output) return false;
+				output.write(contents.data(), std::streamsize(contents.size()));
+				output.flush();
+				if (!output)
+				{
+					output.close();
+					fs::remove(temporary, error);
+					return false;
+				}
+			}
+#ifdef _WIN32
+			if (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+			{
+				fs::remove(temporary, error);
+				return false;
+			}
+#else
+			fs::rename(temporary, file, error);
+			if (error)
+			{
+				fs::remove(temporary, error);
+				return false;
+			}
+#endif
+			return true;
+		}
+
 		constexpr std::array palette{
 			"entry", "return", "branch", "local", "store", "add", "subtract",
 			"multiply", "divide", "equal", "less", "native", "try_native", "property_get", "property_set", "member_get", "member_set",
@@ -89,17 +159,281 @@ namespace bitforge::editor
 		void Require(bool valid)
 		{
 			if (!valid)
-				throw std::runtime_error("VeyraUI could not construct the graph workspace");
+				throw std::runtime_error("Native editor UI could not construct the graph workspace");
 		}
 
-		veyra::Slot Position(float x, float y, float width, float height)
+		class NativeWorkspaceUI
 		{
-			veyra::Slot slot;
-			slot.offset_x = x;
-			slot.offset_y = y;
-			slot.offset_width = width;
-			slot.offset_height = height;
-			return slot;
+		public:
+			using Handle = std::uint32_t;
+			struct Slot { float x = 0, y = 0, width = 0, height = 0; };
+
+			template<typename T>
+			struct ValueResult
+			{
+				bool valid = false;
+				T result{};
+				explicit operator bool() const { return valid; }
+				T value() const { return result; }
+			};
+			struct VoidResult
+			{
+				bool valid = false;
+				explicit operator bool() const { return valid; }
+			};
+
+			static constexpr Handle root_handle = 1;
+			static constexpr Handle controls_handle = 2;
+
+			NativeWorkspaceUI() : entries(3) {}
+
+			ValueResult<Handle> create_root(float, float) { return {true, root_handle}; }
+			ValueResult<Handle> create_canvas(Handle) { return {true, controls_handle}; }
+
+			ValueResult<Handle> create_button(Handle, std::string_view text, std::function<void()> callback)
+			{
+				auto widget = std::make_unique<wi::gui::Button>();
+				widget->Create(std::string(text));
+				widget->SetColor(wi::Color(39, 51, 70, 245), wi::gui::IDLE);
+				widget->SetColor(wi::Color(50, 72, 101, 255), wi::gui::FOCUS);
+				widget->SetColor(wi::Color(74, 124, 193, 255), wi::gui::ACTIVE);
+				widget->font.params.color = wi::Color(218, 230, 243, 255);
+				widget->OnClick([callback = std::move(callback)](const wi::gui::EventArgs&) {
+					if (callback) callback();
+				});
+				return Add(std::move(widget));
+			}
+
+			ValueResult<Handle> create_text_box(Handle, std::string_view text)
+			{
+				auto widget = std::make_unique<wi::gui::Label>();
+				widget->Create(std::string(text));
+				widget->font.params.color = wi::Color(186, 204, 224, 255);
+				return Add(std::move(widget));
+			}
+
+			ValueResult<Handle> create_editable_text(Handle, std::string_view text,
+				std::string_view description = {})
+			{
+				auto widget = std::make_unique<wi::gui::TextInputField>();
+				widget->Create(std::string(text));
+				widget->SetValue(std::string(text));
+				if (!description.empty())
+					widget->SetTooltip(std::string(description));
+				widget->SetColor(wi::Color(18, 23, 32, 255), wi::gui::IDLE);
+				widget->SetColor(wi::Color(29, 41, 59, 255), wi::gui::WIDGET_ID_TEXTINPUTFIELD_FOCUS);
+				widget->SetColor(wi::Color(95, 161, 255, 255), wi::gui::WIDGET_ID_TEXTINPUTFIELD_ACTIVE);
+				widget->font.params.color = wi::Color(224, 234, 246, 255);
+				return Add(std::move(widget));
+			}
+
+			ValueResult<Handle> create_dropdown(Handle, std::vector<std::string> options,
+				std::size_t selected = 0, std::function<void()> callback = {})
+			{
+				auto widget = std::make_unique<wi::gui::ComboBox>();
+				widget->Create("Select");
+				widget->SetMaxVisibleItemCount(8);
+				widget->SetColor(wi::Color(39, 51, 70, 245), wi::gui::IDLE);
+				widget->SetColor(wi::Color(50, 72, 101, 255), wi::gui::FOCUS);
+				widget->SetColor(wi::Color(74, 124, 193, 255), wi::gui::ACTIVE);
+				widget->font.params.color = wi::Color(218, 230, 243, 255);
+				for (const auto& option : options)
+					widget->AddItem(option);
+				if (!options.empty())
+					widget->SetSelectedWithoutCallback(int(std::min(selected, options.size() - 1)));
+				widget->OnSelect([callback = std::move(callback)](const wi::gui::EventArgs&) {
+					if (callback) callback();
+				});
+				return Add(std::move(widget));
+			}
+
+			ValueResult<Handle> create_tree_list(Handle, std::function<void(const wi::gui::EventArgs&)> on_select)
+			{
+				auto widget = std::make_unique<wi::gui::TreeList>();
+				widget->Create("Scene hierarchy");
+				widget->font.params.color = wi::Color(218, 230, 243, 255);
+				widget->SetColor(wi::Color(39, 51, 70, 245), wi::gui::IDLE);
+				widget->SetColor(wi::Color(50, 72, 101, 255), wi::gui::FOCUS);
+				widget->SetColor(wi::Color(74, 124, 193, 255), wi::gui::ACTIVE);
+				widget->OnSelect(std::move(on_select));
+				return Add(std::move(widget));
+			}
+
+			VoidResult set_text(Handle handle, std::string_view text)
+			{
+				auto* target = Get(handle);
+				if (!target) return {};
+				if (auto* input = dynamic_cast<wi::gui::TextInputField*>(target))
+					input->SetValue(std::string(text));
+				else
+					target->SetText(std::string(text));
+				return {true};
+			}
+
+			VoidResult set_options(Handle handle, std::vector<std::string> options, std::size_t selected = 0)
+			{
+				auto* combo = GetAs<wi::gui::ComboBox>(handle);
+				if (!combo) return {};
+				if (options.empty()) options.emplace_back("(none)");
+				combo->ClearItems();
+				for (const auto& option : options) combo->AddItem(option);
+				combo->SetSelectedWithoutCallback(int(std::min(selected, options.size() - 1)));
+				return {true};
+			}
+
+			ValueResult<std::size_t> selected_index(Handle handle) const
+			{
+				const auto* combo = GetAs<wi::gui::ComboBox>(handle);
+				if (!combo || combo->GetSelected() < 0) return {};
+				return {true, std::size_t(combo->GetSelected())};
+			}
+
+			ValueResult<std::string> text(Handle handle) const
+			{
+				const auto* target = Get(handle);
+				if (!target) return {};
+				if (const auto* input = dynamic_cast<const wi::gui::TextInputField*>(target))
+					return {true, const_cast<wi::gui::TextInputField*>(input)->GetCurrentInputValue()};
+				if (const auto* combo = dynamic_cast<const wi::gui::ComboBox*>(target))
+					return {true, combo->GetSelected() < 0 ? std::string{} : combo->GetItemText(combo->GetSelected())};
+				return {true, target->GetText()};
+			}
+
+			VoidResult set_visible(Handle handle, bool visible)
+			{
+				auto* target = Get(handle);
+				if (!target) return {};
+				target->SetVisible(visible);
+				return {true};
+			}
+			VoidResult set_enabled(Handle handle, bool enabled)
+			{
+				auto* target = Get(handle);
+				if (!target) return {};
+				target->SetEnabled(enabled);
+				return {true};
+			}
+			VoidResult set_slot(Handle handle, Slot slot)
+			{
+				auto* target = Get(handle);
+				if (!target) return {};
+				target->SetPos(XMFLOAT2(slot.x, slot.y));
+				target->SetSize(XMFLOAT2(slot.width, slot.height));
+				return {true};
+			}
+			VoidResult focus(Handle handle)
+			{
+				auto* target = Get(handle);
+				if (!target) return {};
+				if (auto* input = dynamic_cast<wi::gui::TextInputField*>(target))
+					input->SetAsActive(true);
+				else
+					target->Activate();
+				return {true};
+			}
+			ValueResult<bool> is_focused(Handle handle) const
+			{
+				const auto* target = Get(handle);
+				return target ? ValueResult<bool>{true, target->GetState() == wi::gui::ACTIVE} : ValueResult<bool>{};
+			}
+			VoidResult set_tree_items(Handle handle, const std::vector<wi::gui::TreeList::Item>& items)
+			{
+				auto* tree = GetAs<wi::gui::TreeList>(handle);
+				if (!tree) return {};
+				tree->ClearItems();
+				for (const auto& item : items) tree->AddItem(item);
+				return {true};
+			}
+			VoidResult set_tree_item_selected(Handle handle, int index, bool selected)
+			{
+				auto* tree = GetAs<wi::gui::TreeList>(handle);
+				if (!tree || index < 0 || index >= tree->GetItemCount()) return {};
+				tree->SetItemSelected(index, selected);
+				return {true};
+			}
+			VoidResult destroy(Handle handle)
+			{
+				if (auto* target = Get(handle))
+				{
+					gui.RemoveWidget(target);
+					entries[handle].widget.reset();
+				}
+				return {true};
+			}
+			VoidResult resize(Handle, float, float) { return {true}; }
+			VoidResult set_scale_factor(float) { return {true}; }
+			VoidResult flush() { return {true}; }
+
+			void Update(const wi::Canvas& canvas, float dt)
+			{
+				for (auto& entry : entries)
+				{
+					auto* input = dynamic_cast<wi::gui::TextInputField*>(entry.widget.get());
+					entry.was_active = input && input->GetState() == wi::gui::ACTIVE;
+					if (entry.was_active)
+						entry.text_before_blur = input->GetCurrentInputValue();
+				}
+				gui.Update(canvas, dt);
+				const bool cancelled = wi::input::Press(wi::input::KEYBOARD_BUTTON_ESCAPE);
+				for (auto& entry : entries)
+				{
+					if (entry.was_active)
+					{
+						if (auto* input = dynamic_cast<wi::gui::TextInputField*>(entry.widget.get());
+							input && input->GetState() != wi::gui::ACTIVE && !cancelled)
+							input->SetValue(entry.text_before_blur);
+					}
+					entry.was_active = false;
+				}
+			}
+			void Render(const wi::Canvas& canvas, wi::graphics::CommandList cmd) const { gui.Render(canvas, cmd); }
+			bool HasFocus() const { return gui.HasFocus(); }
+			bool IsTyping() const { return gui.IsTyping(); }
+
+		private:
+			struct Entry
+			{
+				std::unique_ptr<wi::gui::Widget> widget;
+				std::string text_before_blur;
+				bool was_active = false;
+			};
+			std::vector<Entry> entries;
+			Handle next_handle = 3;
+			wi::gui::GUI gui;
+
+			template<typename T>
+			ValueResult<Handle> Add(std::unique_ptr<T> widget)
+			{
+				const auto handle = next_handle++;
+				if (entries.size() <= handle) entries.resize(handle + 1);
+				auto* raw = widget.get();
+				entries[handle].widget = std::move(widget);
+				gui.AddWidget(raw);
+				return {true, handle};
+			}
+			wi::gui::Widget* Get(Handle handle)
+			{
+				return handle >= 3 && handle < entries.size() ? entries[handle].widget.get() : nullptr;
+			}
+			const wi::gui::Widget* Get(Handle handle) const
+			{
+				return handle >= 3 && handle < entries.size() ? entries[handle].widget.get() : nullptr;
+			}
+			template<typename T>
+			T* GetAs(Handle handle)
+			{
+				return dynamic_cast<T*>(Get(handle));
+			}
+			template<typename T>
+			const T* GetAs(Handle handle) const
+			{
+				return dynamic_cast<const T*>(Get(handle));
+			}
+		};
+
+		NativeWorkspaceUI::Slot Position(float x, float y, float width, float height)
+		{
+			return {x, y, width, height};
 		}
 
 		bool IsOutput(PinKind kind)
@@ -107,104 +441,6 @@ namespace bitforge::editor
 			return kind == PinKind::DataOut || kind == PinKind::ExecOut;
 		}
 
-		wi::Color AsColor(veyra::Color c) { return wi::Color(c.r,c.g,c.b,c.a); }
-
-		void DrawChrome(const veyra::UIContext& ui, const wi::Canvas& canvas, wi::graphics::CommandList cmd)
-		{
-			wi::image::SetCanvas(canvas);
-			wi::font::SetCanvas(canvas);
-			const float dpi = canvas.GetDPIScaling();
-			using wi::graphics::Rect;
-			auto* device = wi::graphics::GetDevice();
-			std::vector<Rect> clips{{0,0,int(canvas.GetPhysicalWidth()),int(canvas.GetPhysicalHeight())}};
-			const auto fill = [&](float x, float y, float w, float h, veyra::Color color, float radius)
-			{
-				if (w <= 0 || h <= 0)
-					return;
-				wi::image::Params draw(x,y,w,h,AsColor(color));
-				if (radius > 0)
-				{
-					draw.enableCornerRounding();
-					for (auto& corner : draw.corners_rounding)
-						corner.radius = radius;
-				}
-				wi::image::Draw(nullptr, draw, cmd);
-			};
-
-			for (const auto& draw : ui.draw_commands())
-			{
-				const auto& b = draw.rect;
-				const float x = b.x / dpi, y = b.y / dpi, w = b.width / dpi, h = b.height / dpi;
-				using enum veyra::DrawKind;
-				switch (draw.kind)
-				{
-				case FillRect:
-					fill(x,y,w,h,draw.color,0);
-					break;
-				case FillCircle:
-				case FillRoundedRect:
-					fill(x,y,w,h,draw.color,draw.kind == FillCircle ? w/2 : draw.corner_radius/dpi);
-					break;
-				case StrokeRoundedRect:
-				{
-					const float t = std::max(1.0f/dpi, draw.thickness/dpi);
-					fill(x,y,w,t,draw.color,0);
-					fill(x,y+h-t,w,t,draw.color,0);
-					fill(x,y,t,h,draw.color,0);
-					fill(x+w-t,y,t,h,draw.color,0);
-					break;
-				}
-				case ShadowRoundedRect:
-					fill(x+draw.offset_x/dpi,y+draw.offset_y/dpi,w,h,draw.color,draw.corner_radius/dpi);
-					break;
-				case Text:
-				{
-					wi::font::Params font;
-					font.size = int(draw.font_size/dpi);
-					font.color = AsColor(draw.color);
-					font.v_align = wi::font::WIFALIGN_CENTER;
-					font.position = {x+draw.text_inset/dpi,y+h/2,0};
-					if (draw.text_alignment == veyra::TextAlignment::Center)
-					{
-						font.position.x = x+w/2;
-						font.h_align = wi::font::WIFALIGN_CENTER;
-					}
-					const auto prefix_width = [&](std::size_t count)
-					{
-						return wi::font::TextWidth(draw.text.data(), std::min(count, draw.text.size()), font);
-					};
-					if (draw.selection_start < draw.selection_end && draw.selection_end <= draw.text.size())
-					{
-						const auto start = prefix_width(draw.selection_start);
-						fill(font.position.x+start,y+3,prefix_width(draw.selection_end)-start,h-6,draw.selection_color,0);
-					}
-					wi::font::Draw(draw.text,font,cmd);
-					if (draw.text_cursor <= draw.text.size())
-						fill(font.position.x+prefix_width(draw.text_cursor),y+4,1,h-8,draw.color,0);
-					break;
-				}
-				case ClipPush:
-				{
-					const auto& prev = clips.back();
-					Rect next{std::max(prev.left,int(b.x)),std::max(prev.top,int(b.y)),
-						std::min(prev.right,int(b.x+b.width)),std::min(prev.bottom,int(b.y+b.height))};
-					next.right = std::max(next.left,next.right);
-					next.bottom = std::max(next.top,next.bottom);
-					clips.push_back(next);
-					device->BindScissorRects(1,&next,cmd);
-					break;
-				}
-				case ClipPop:
-					if (clips.size() > 1)
-						clips.pop_back();
-					device->BindScissorRects(1,&clips.back(),cmd);
-					break;
-				case Image:
-					break; // The workspace uses font and geometry commands.
-				}
-			}
-			device->BindScissorRects(1, &clips.front(), cmd);
-		}
 	}
 
 	struct GraphWorkspace::State
@@ -212,48 +448,53 @@ namespace bitforge::editor
 		enum class RailPanel : std::uint8_t { Scene, Project, Graph, Details, Play };
 		enum class Action { None, Open, New, OpenAsset, Save, Undo, Redo, AddGraph, AddFunction, AddMacro, DeleteGraph, AddNode, DeleteNode,
 			ApplyDefault, ApplyVariable, Compile, Attach, SelectSceneEntity, Play, Preview, Stop, Close,
+			ResetLayout, ClosePanel, OpenPanel,
 			ShowSearch, SearchText, SearchGraph, SearchMember, OpenSearchHit, ToggleProfile, ApplyCondition, CloseCondition,
 			AddWatch, RemoveWatch, CloseWatches, InspectActor, InspectObject, GoToChange, CloseDiff,
 			PreviewMerge, GoToConflict, UseOurs, UseTheirs, DropConnection, ApplyMerge, CloseMerge,
 			ApplyRenames, CancelRenames, GoToDefaultDraft, RemoveDefaultDraft, ApplyDefaults, CancelDefaults,
 			ToggleFunctions, CloseFunctions, AddParameter, AddCall, AddTryCall, RefreshMacroCall, SetMacroPinType };
-		veyra::UIContext ui;
-		veyra::WidgetHandle root, controls, path_field, asset_list, graph_list, node_list, default_field,
+		NativeWorkspaceUI ui;
+		NativeWorkspaceUI::Handle root, controls, path_field, asset_list, graph_list, node_list, default_field, window_menu,
 			status_label, inspector, role_list, play_stats, member_list, member_spec, search_field, search_list, scalar_type_list,
 			native_member_list;
-		std::array<veyra::WidgetHandle, 5> rail_tabs{};
-		std::array<std::vector<veyra::WidgetHandle>, 5> rail_contents;
+		std::array<NativeWorkspaceUI::Handle, 5> rail_tabs{};
+		std::array<std::vector<NativeWorkspaceUI::Handle>, 5> rail_contents;
 		static constexpr std::array<std::string_view, 5> panel_ids{"scene", "project", "graph", "details", "play"};
 		DockLayout rail_layout;
 		DockLayout::Geometry rail_geometry;
 		RailPanel rail_panel = RailPanel::Project;
-		veyra::WidgetHandle hierarchy_list;
+		std::size_t window_menu_panel = 0;
+		fs::path workspace_settings_file;
+		NativeWorkspaceUI::Handle hierarchy_search, hierarchy_list;
 		std::vector<wi::ecs::Entity> hierarchy_entities;
 		std::vector<std::string> hierarchy_names;
-		std::vector<veyra::WidgetHandle> hierarchy_rows;
+		std::vector<int> hierarchy_depths;
 		std::vector<bool> hierarchy_selection;
+		std::vector<std::size_t> hierarchy_visible_indices;
+		std::string hierarchy_filter;
 		wi::scene::Scene* hierarchy_scene = nullptr;
 		float hierarchy_refresh_time = 0;
 		wi::ecs::Entity selected_hierarchy_entity = wi::ecs::INVALID_ENTITY;
-		std::array<veyra::WidgetHandle, 6> search_controls;
-		veyra::WidgetHandle parameter_spec, call_target_list, macro_pin_type_field;
-		std::array<veyra::WidgetHandle, 7> function_controls;
-		std::array<veyra::WidgetHandle, 2> macro_pin_type_controls;
+		std::array<NativeWorkspaceUI::Handle, 6> search_controls;
+		NativeWorkspaceUI::Handle parameter_spec, call_target_list, macro_pin_type_field;
+		std::array<NativeWorkspaceUI::Handle, 7> function_controls;
+		std::array<NativeWorkspaceUI::Handle, 2> macro_pin_type_controls;
 		std::vector<FunctionId> call_targets;
 		bool functions_open = false;
 		bool macro_pin_type_open = false;
 		std::vector<GraphHit> search_hits;
 		bool search_open = false;
-		veyra::WidgetHandle diff_list;
-		std::array<veyra::WidgetHandle,3> diff_controls;
+		NativeWorkspaceUI::Handle diff_list;
+		std::array<NativeWorkspaceUI::Handle,3> diff_controls;
 		std::vector<GraphChange> changes;
 		const GraphRevision* diff_revision = nullptr;
 		const GraphRevision* diff_saved = nullptr;
 		Id diff_graph = 0;
 		bool diff_open = false;
-		veyra::WidgetHandle merge_base, merge_incoming, merge_list;
-		std::array<veyra::WidgetHandle,6> merge_inputs;
-		std::array<veyra::WidgetHandle,6> merge_actions;
+		NativeWorkspaceUI::Handle merge_base, merge_incoming, merge_list;
+		std::array<NativeWorkspaceUI::Handle,6> merge_inputs;
+		std::array<NativeWorkspaceUI::Handle,6> merge_actions;
 		struct StagedMerge
 		{
 			std::shared_ptr<const GraphRevision> working;
@@ -271,19 +512,19 @@ namespace bitforge::editor
 		};
 		std::optional<StagedMerge> staged_merge;
 		bool merge_open = false;
-		veyra::WidgetHandle rename_field, rename_title;
-		std::array<veyra::WidgetHandle,4> rename_controls;
+		NativeWorkspaceUI::Handle rename_field, rename_title;
+		std::array<NativeWorkspaceUI::Handle,4> rename_controls;
 		std::map<Id,std::string> rename_drafts;
 		std::string rename_shown;
 		Id rename_graph = 0;
 		bool rename_open = false;
-		veyra::WidgetHandle default_button, default_batch_list;
-		std::array<veyra::WidgetHandle,5> default_batch_controls;
+		NativeWorkspaceUI::Handle default_button, default_batch_list;
+		std::array<NativeWorkspaceUI::Handle,5> default_batch_controls;
 		std::map<GraphPinAddress,std::string> default_drafts;
 		bool default_batch_open = false;
 		struct Control
 		{
-			veyra::WidgetHandle widget;
+			NativeWorkspaceUI::Handle widget;
 			float x,y,w,h;
 			bool side = false;
 			bool bottom = false;
@@ -322,10 +563,13 @@ namespace bitforge::editor
 		bool canvas_click = false;
 		bool resizing_rail = false;
 		float rail_width = rail, rail_width_before_resize = rail;
+		std::optional<DockLayout::SplitBounds> resizing_split;
+		DockLayout layout_before_split_resize;
 		std::optional<std::size_t> dragging_tab;
 		GraphCanvas::Point tab_drag_start{};
 		bool tab_moved = false, tab_cancelled = false;
-		std::optional<std::size_t> tab_drop_index;
+		DockLayout::Rect tab_drop_preview{};
+		std::optional<DockLayout> tab_proposal;
 		bool preview = false;
 		float layout_width = 0, layout_height = 0, layout_dpi = 0, top_height = toolbar;
 		GraphCanvas::Point pointer, last;
@@ -336,7 +580,7 @@ namespace bitforge::editor
 		std::optional<std::uint64_t> compiled_source;
 		std::string play_indicator;
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-		veyra::WidgetHandle debug_mode_list, profile_button;
+		NativeWorkspaceUI::Handle debug_mode_list, profile_button;
 		bool profile_requested = false;
 		using BreakpointKey = std::pair<FunctionId,Id>;
 		struct BreakpointSetting
@@ -345,11 +589,11 @@ namespace bitforge::editor
 			std::string expression;
 		};
 		std::map<BreakpointKey,BreakpointSetting> breakpoints;
-		veyra::WidgetHandle condition_title, condition_field;
-		std::array<veyra::WidgetHandle,4> condition_controls;
+		NativeWorkspaceUI::Handle condition_title, condition_field;
+		std::array<NativeWorkspaceUI::Handle,4> condition_controls;
 		std::optional<BreakpointKey> editing_breakpoint;
-		veyra::WidgetHandle watch_field, watch_list;
-		std::array<veyra::WidgetHandle,7> watch_controls;
+		NativeWorkspaceUI::Handle watch_field, watch_list;
+		std::array<NativeWorkspaceUI::Handle,7> watch_controls;
 		std::vector<DebugWatch> watches;
 		bool watches_open = false;
 		bool breakpoint_marks_dirty = true;
@@ -384,18 +628,269 @@ namespace bitforge::editor
 				(void)ui.set_text(status_label,status);
 		}
 
-		veyra::WidgetHandle Place(veyra::Result<veyra::WidgetHandle> widget,
+		NativeWorkspaceUI::Handle Place(NativeWorkspaceUI::ValueResult<NativeWorkspaceUI::Handle> widget,
 			float x,float y,float w,float h,bool side = false,bool bottom = false)
 		{
 			Require(bool(widget));
-			auto handle = widget.value();
+			return Place(widget.value(),x,y,w,h,side,bottom);
+		}
+
+		NativeWorkspaceUI::Handle Place(NativeWorkspaceUI::Handle handle,
+			float x,float y,float w,float h,bool side = false,bool bottom = false)
+		{
 			layout.push_back({handle,x,y,w,h,side,bottom});
 			return handle;
 		}
 
-		veyra::WidgetHandle Button(const char* text, Action cmd, float x,float y,float w,bool side = false)
+		NativeWorkspaceUI::Handle Button(const char* text, Action cmd, float x,float y,float w,bool side = false)
 		{
 			return Place(ui.create_button(controls,text,[this,cmd] { action = cmd; }),x,y,w,32,side);
+		}
+
+		const DockLayout::Node* RailStack(std::string_view panel) const
+		{
+			auto find = [&](auto&& self, const DockLayout::Node& node) -> const DockLayout::Node* {
+				if (node.kind == DockLayout::Kind::Tabs)
+					return std::find(node.tabs.begin(), node.tabs.end(), panel) != node.tabs.end() ? &node : nullptr;
+				for (const auto& child : node.children)
+					if (const auto* found = self(self, child)) return found;
+				return nullptr;
+			};
+			return find(find, rail_layout.Root());
+		}
+
+		static DockLayout::Size RailMinimum(std::string_view panel)
+		{
+			if (panel == "details") return {150,426};
+			if (panel == "graph") return {150,200};
+			if (panel == "project") return {150,120};
+			return {150,150};
+		}
+
+		void SyncRailVisibility()
+		{
+			for (std::size_t group = 0; group < rail_contents.size(); ++group)
+			{
+				const auto* stack = RailStack(panel_ids[group]);
+				const bool panel_open = stack != nullptr;
+				const bool visible = panel_open && stack->active == panel_ids[group];
+				(void)ui.set_visible(rail_tabs[group], panel_open);
+				for (const auto widget : rail_contents[group])
+					(void)ui.set_visible(widget, visible);
+				(void)ui.set_text(rail_tabs[group], visible ?
+					std::array<std::string_view, 5>{"Scene ·", "Project ·", "Graph ·", "Details ·", "Play ·"}[group] :
+					std::array<std::string_view, 5>{"Scene", "Project", "Graph", "Details", "Play"}[group]);
+			}
+		}
+
+		static bool IsKnownPanel(std::string_view panel)
+		{
+			return std::find(panel_ids.begin(), panel_ids.end(), panel) != panel_ids.end();
+		}
+
+		static bool PruneUnknownPanels(DockLayout::Node& node)
+		{
+			if (node.kind == DockLayout::Kind::Tabs)
+			{
+				std::erase_if(node.tabs, [](const auto& panel) { return !IsKnownPanel(panel); });
+				if (node.tabs.empty())
+				{
+					node.active.clear();
+					return false;
+				}
+				if (std::find(node.tabs.begin(), node.tabs.end(), node.active) == node.tabs.end())
+					node.active = node.tabs.front();
+				return true;
+			}
+			const bool first = PruneUnknownPanels(node.children[0]);
+			const bool second = PruneUnknownPanels(node.children[1]);
+			if (!first && !second)
+			{
+				node = {};
+				return false;
+			}
+			if (!first)
+				node = std::move(node.children[1]);
+			else if (!second)
+				node = std::move(node.children[0]);
+			return true;
+		}
+
+		static std::size_t KnownPanelCount(const DockLayout::Node& node)
+		{
+			if (node.kind == DockLayout::Kind::Tabs)
+				return std::size_t(std::count_if(node.tabs.begin(), node.tabs.end(),
+					[](const auto& panel) { return IsKnownPanel(panel); }));
+			return KnownPanelCount(node.children[0]) + KnownPanelCount(node.children[1]);
+		}
+
+		static std::size_t PanelCount(const DockLayout::Node& node)
+		{
+			if (node.kind == DockLayout::Kind::Tabs) return node.tabs.size();
+			return PanelCount(node.children[0]) + PanelCount(node.children[1]);
+		}
+
+		static std::string FirstPanel(const DockLayout::Node& node)
+		{
+			if (node.kind == DockLayout::Kind::Tabs)
+				return node.tabs.empty() ? std::string{} : node.tabs.front();
+			if (auto panel = FirstPanel(node.children[0]); !panel.empty()) return panel;
+			return FirstPanel(node.children[1]);
+		}
+
+		static std::string FirstActivePanel(const DockLayout::Node& node)
+		{
+			if (node.kind == DockLayout::Kind::Tabs) return node.active;
+			if (auto panel = FirstActivePanel(node.children[0]); !panel.empty()) return panel;
+			return FirstActivePanel(node.children[1]);
+		}
+
+		void SetDefaultDockLayout()
+		{
+			DockLayout::Node initial;
+			initial.tabs = {"scene", "project", "graph", "details", "play"};
+			initial.active = "project";
+			Require(rail_layout.Reset(std::move(initial)));
+			rail_width = rail;
+			rail_panel = RailPanel::Project;
+			layout_width = -1;
+		}
+
+		void LoadWorkspaceLayout()
+		{
+			workspace_settings_file = WorkspaceSettingsPath();
+			if (workspace_settings_file.empty()) return;
+			std::error_code error;
+			if (!fs::exists(workspace_settings_file, error) || error) return;
+			std::string contents;
+			constexpr std::string_view header = "BITFORGE_GRAPH_WORKSPACE 1\n";
+			if (!ReadWorkspaceSettings(workspace_settings_file, contents) || !contents.starts_with(header))
+			{
+				status = "Saved workspace layout is invalid · default layout restored";
+				wi::backlog::post("[BitForge Editor] " + status);
+				return;
+			}
+			const auto width_end = contents.find('\n', header.size());
+			if (width_end == std::string::npos || width_end - header.size() > 32)
+			{
+				status = "Saved workspace layout is invalid · default layout restored";
+				wi::backlog::post("[BitForge Editor] " + status);
+				return;
+			}
+			double saved_width = 0;
+			const auto first = contents.data() + header.size();
+			const auto last = contents.data() + width_end;
+			const auto parsed = std::from_chars(first, last, saved_width, std::chars_format::general);
+			DockLayout saved_layout;
+			if (parsed.ec != std::errc{} || parsed.ptr != last || !std::isfinite(saved_width) ||
+				saved_width < 80 || saved_width > 4096 ||
+				!DockLayout::Deserialize(std::string_view(contents).substr(width_end + 1), saved_layout))
+			{
+				status = "Saved workspace layout is invalid · default layout restored";
+				wi::backlog::post("[BitForge Editor] " + status);
+				return;
+			}
+			auto saved_root = saved_layout.Root();
+			const auto panel_count = PanelCount(saved_root);
+			if (PruneUnknownPanels(saved_root) || panel_count == 0)
+			{
+				DockLayout compatible;
+				if (compatible.Reset(std::move(saved_root)))
+				{
+					rail_layout = std::move(compatible);
+					rail_width = float(saved_width);
+					if (panel_count != KnownPanelCount(rail_layout.Root()))
+						status = "Unknown panels were removed from the saved workspace layout";
+					else
+						status = "Workspace layout restored";
+					wi::backlog::post("[BitForge Editor] " + status);
+					const auto active = FirstActivePanel(rail_layout.Root());
+					for (std::size_t index = 0; index < panel_ids.size(); ++index)
+						if (active == panel_ids[index])
+							rail_panel = static_cast<RailPanel>(index);
+				}
+				else
+				{
+					status = "Saved workspace layout is invalid · default layout restored";
+					wi::backlog::post("[BitForge Editor] " + status);
+				}
+			}
+			else
+			{
+				status = "Saved workspace layout has no supported panels · default layout restored";
+				wi::backlog::post("[BitForge Editor] " + status);
+			}
+		}
+
+		void SaveWorkspaceLayout()
+		{
+			if (workspace_settings_file.empty()) return;
+			try
+			{
+				char width_text[64]{};
+				const auto encoded = std::to_chars(width_text, width_text + sizeof(width_text), rail_width,
+					std::chars_format::general, std::numeric_limits<float>::max_digits10);
+				if (encoded.ec != std::errc{})
+				{
+					Status("Could not save workspace layout");
+					return;
+				}
+				std::string contents = "BITFORGE_GRAPH_WORKSPACE 1\n";
+				contents.append(width_text, encoded.ptr);
+				contents.push_back('\n');
+				contents += rail_layout.Serialize();
+				if (contents.size() > workspace_settings_limit || !WriteWorkspaceSettings(workspace_settings_file, contents))
+					Status("Could not save workspace layout");
+			}
+			catch (...)
+			{
+				Status("Could not save workspace layout");
+			}
+		}
+
+		void ResetWorkspaceLayout()
+		{
+			SetDefaultDockLayout();
+			if (built) SyncRailVisibility();
+			SaveWorkspaceLayout();
+			Status("Workspace layout reset to default");
+		}
+
+		void OpenRailPanel(std::size_t index)
+		{
+			if (index >= panel_ids.size()) return;
+			const auto panel = panel_ids[index];
+			bool changed = false;
+			if (rail_layout.Activate(panel))
+				changed = true;
+			else
+			{
+				const auto target = FirstPanel(rail_layout.Root());
+				changed = rail_layout.Open(std::string(panel), target);
+			}
+			if (!changed) return;
+			rail_panel = static_cast<RailPanel>(index);
+			SyncRailVisibility();
+			layout_width = -1;
+			SaveWorkspaceLayout();
+			Status(std::string(panel_ids[index]) + " panel opened");
+		}
+
+		void CloseActiveRailPanel()
+		{
+			const auto panel = panel_ids[static_cast<std::size_t>(rail_panel)];
+			if (!rail_layout.Close(panel))
+			{
+				Status("No active panel to close");
+				return;
+			}
+			SyncRailVisibility();
+			const auto next = FirstPanel(rail_layout.Root());
+			for (std::size_t index = 0; index < panel_ids.size(); ++index)
+				if (next == panel_ids[index]) rail_panel = static_cast<RailPanel>(index);
+			layout_width = -1;
+			SaveWorkspaceLayout();
+			Status(std::string(panel) + " panel closed");
 		}
 
 		void SelectRailPanel(RailPanel panel)
@@ -408,14 +903,9 @@ namespace bitforge::editor
 			if (!rail_layout.Activate(panel_ids[static_cast<std::size_t>(panel)]))
 				return;
 			rail_panel = panel;
-			for (std::size_t group = 0; group < rail_contents.size(); ++group)
-				for (const auto widget : rail_contents[group])
-					(void)ui.set_visible(widget, group == static_cast<std::size_t>(panel));
-			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
-				(void)ui.set_text(rail_tabs[index], index == static_cast<std::size_t>(panel) ?
-					std::array<std::string_view, 5>{"Scene ·", "Project ·", "Graph ·", "Details ·", "Play ·"}[index] :
-					std::array<std::string_view, 5>{"Scene", "Project", "Graph", "Details", "Play"}[index]);
+			SyncRailVisibility();
 			layout_width = -1;
+			SaveWorkspaceLayout();
 			if (built)
 				Status(std::string(std::array<std::string_view, 5>{"Scene", "Project", "Graph", "Details", "Play"}[
 					static_cast<std::size_t>(panel)]) + " panel selected");
@@ -423,34 +913,12 @@ namespace bitforge::editor
 
 		void Build()
 		{
-			DockLayout::Node initial_rail;
-			initial_rail.tabs = {"scene", "project", "graph", "details", "play"};
-			initial_rail.active = "project";
-			Require(rail_layout.Reset(std::move(initial_rail)));
+			SetDefaultDockLayout();
+			LoadWorkspaceLayout();
 			auto r = ui.create_root(960,600);
 			Require(bool(r));
 			root = r.value();
 			controls = ui.create_canvas(root).value();
-			veyra::Theme theme;
-			theme.panel_background = {21,27,37,255};
-			theme.button = {39,51,70,245};
-			theme.control_background = {18,23,32,255};
-			theme.control_accent = {95,161,255,255};
-			Require(bool(ui.set_theme(theme)));
-			ui.set_text_measure_callback([](std::string_view text,float size) {
-				wi::font::Params font;
-				font.size = int(size);
-				return wi::font::TextWidth(text.data(),text.size(),font);
-			});
-			ui.set_clipboard_callbacks([] {
-				std::string text;
-				wi::helper::StringConvert(wi::helper::GetClipboardText(),text);
-				return text;
-			},[](std::string_view utf8) {
-				std::wstring text;
-				wi::helper::StringConvert(std::string(utf8),text);
-				wi::helper::SetClipboardText(text);
-			});
 			const std::array<std::string_view, 5> panel_names{"Scene", "Project", "Graph", "Details", "Play"};
 			for (std::size_t index = 0; index < rail_tabs.size(); ++index)
 			{
@@ -460,10 +928,21 @@ namespace bitforge::editor
 				Require(bool(tab));
 				rail_tabs[index] = tab.value();
 			}
-			auto hierarchy = ui.create_scroll_box(controls,veyra::ScrollDirection::Vertical);
+			rail_contents[static_cast<std::size_t>(RailPanel::Scene)].push_back(
+				Place(ui.create_text_box(controls,"Search"),10,10,46,30,true));
+			hierarchy_search = Place(ui.create_editable_text(controls,"","Filter scene entities by name"),
+				58,10,rail-68,30,true);
+			auto hierarchy = ui.create_tree_list(controls, [this](const wi::gui::EventArgs& args) {
+				if (args.userdata != 0)
+				{
+					selected_hierarchy_entity = wi::ecs::Entity(args.userdata);
+					action = Action::SelectSceneEntity;
+				}
+			});
 			Require(bool(hierarchy));
 			hierarchy_list = hierarchy.value();
-			Place(hierarchy_list,10,10,rail-20,600,true);
+			Place(hierarchy_list,10,48,rail-20,560,true);
+			rail_contents[static_cast<std::size_t>(RailPanel::Scene)].push_back(hierarchy_search);
 			rail_contents[static_cast<std::size_t>(RailPanel::Scene)].push_back(hierarchy_list);
 			path_field = Place(ui.create_editable_text(controls,unbuilt_path),12,9,292,32);
 			Button("Open",Action::Open,312,9,63);
@@ -473,7 +952,23 @@ namespace bitforge::editor
 			Button("Play",Action::Play,633,9,55);
 			Button("Stop",Action::Stop,694,9,55);
 			Button("Close",Action::Close,755,9,65);
-			Button("Scene / Graph",Action::Preview,832,9,100);
+			window_menu = Place(ui.create_dropdown(controls,
+				{"Window", "Scene / Graph", "Reset layout", "Close active", "Show Scene", "Show Project",
+					"Show Graph", "Show Details", "Show Play"}, 0, [this] {
+					auto selected = ui.selected_index(window_menu);
+					if (!selected) return;
+					switch (selected.value())
+					{
+					case 1: action = Action::Preview; break;
+					case 2: action = Action::ResetLayout; break;
+					case 3: action = Action::ClosePanel; break;
+					case 4: case 5: case 6: case 7: case 8:
+						window_menu_panel = selected.value() - 4;
+						action = Action::OpenPanel;
+						break;
+					default: break;
+					}
+				}),832,9,100,32);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 			debug_mode_list = Place(ui.create_dropdown(controls,
 				{"Debug: Hybrid", "Debug: Interpreted only", "Debug: Native only"}, 0,
@@ -612,7 +1107,7 @@ namespace bitforge::editor
 				Button("Apply variable / base type",Action::ApplyVariable,10,611,rail-20,true));
 			status_label = Place(ui.create_text_box(controls,status),12,2,765,32,false,true);
 			built = true;
-			SelectRailPanel(rail_panel);
+			SyncRailVisibility();
 			RefreshAssets();
 			RefreshGraphs();
 			RefreshMembers();
@@ -621,10 +1116,15 @@ namespace bitforge::editor
 		void RefreshHierarchy(wi::scene::Scene& scene, void* editor,
 			IsEntitySelected is_entity_selected, float dt)
 		{
-			if (!built || rail_panel != RailPanel::Scene)
+			const auto* scene_stack = RailStack(panel_ids[static_cast<std::size_t>(RailPanel::Scene)]);
+			if (!built || !scene_stack || scene_stack->active != "scene")
 				return;
+			const auto current_filter = wi::helper::toUpper(ui.text(hierarchy_search).value());
+			const bool filter_changed = current_filter != hierarchy_filter;
+			const bool scene_changed = hierarchy_scene != &scene;
 			hierarchy_refresh_time -= std::max(0.0f, dt);
-			if (hierarchy_scene != &scene || hierarchy_refresh_time <= 0)
+			bool hierarchy_changed = scene_changed;
+			if (scene_changed || hierarchy_refresh_time <= 0)
 			{
 				hierarchy_scene = &scene;
 				hierarchy_refresh_time = 0.25f;
@@ -679,42 +1179,75 @@ namespace bitforge::editor
 
 				std::vector<wi::ecs::Entity> next_entities;
 				std::vector<std::string> next_names;
+				std::vector<int> next_depths;
 				next_entities.reserve(ordered.size());
 				next_names.reserve(ordered.size());
+				next_depths.reserve(ordered.size());
 				for (const auto& [entity, depth] : ordered)
 				{
 					next_entities.push_back(entity);
 					const auto name = name_of(entity);
-					next_names.push_back(std::string(std::min<std::size_t>(depth, 20) * 2, ' ') +
-						(name.empty() ? "Entity " + std::to_string(entity) : std::string(name)));
+					next_names.push_back(name.empty() ? "Entity " + std::to_string(entity) : std::string(name));
+					next_depths.push_back(int(std::min<std::size_t>(depth, 20)));
 				}
-				if (next_entities != hierarchy_entities || next_names != hierarchy_names)
+				if (next_entities != hierarchy_entities || next_names != hierarchy_names || next_depths != hierarchy_depths)
 				{
-					for (const auto row : hierarchy_rows)
-						(void)ui.destroy(row);
-					hierarchy_rows.clear();
 					hierarchy_entities = std::move(next_entities);
 					hierarchy_names = std::move(next_names);
+					hierarchy_depths = std::move(next_depths);
 					hierarchy_selection.assign(hierarchy_entities.size(), false);
-					for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
-					{
-						const auto entity = hierarchy_entities[index];
-						auto row = ui.create_button(hierarchy_list, hierarchy_names[index], [this, entity] {
-							selected_hierarchy_entity = entity;
-							action = Action::SelectSceneEntity;
-						});
-						Require(bool(row));
-						hierarchy_rows.push_back(row.value());
-					}
+					hierarchy_changed = true;
 				}
 			}
-			for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
+			if (hierarchy_changed || filter_changed)
 			{
+				hierarchy_filter = current_filter;
+				std::vector<bool> visible(hierarchy_entities.size(), hierarchy_filter.empty());
+				std::vector<std::size_t> ancestors;
+				if (!hierarchy_filter.empty())
+				{
+					for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
+					{
+						const int depth = hierarchy_depths[index];
+						while (!ancestors.empty() && hierarchy_depths[ancestors.back()] >= depth)
+							ancestors.pop_back();
+						if (wi::helper::toUpper(hierarchy_names[index]).find(hierarchy_filter) != std::string::npos)
+						{
+							visible[index] = true;
+							for (const auto ancestor : ancestors)
+								visible[ancestor] = true;
+						}
+						ancestors.push_back(index);
+					}
+				}
+				std::vector<wi::gui::TreeList::Item> items;
+				items.reserve(hierarchy_entities.size());
+				hierarchy_visible_indices.clear();
+				hierarchy_visible_indices.reserve(hierarchy_entities.size());
+				for (std::size_t index = 0; index < hierarchy_entities.size(); ++index)
+				{
+					if (!visible[index])
+						continue;
+					wi::gui::TreeList::Item item;
+					item.name = hierarchy_names[index];
+					item.level = hierarchy_depths[index];
+					item.userdata = hierarchy_entities[index];
+					item.open = true;
+					item.selected = is_entity_selected && is_entity_selected(editor, hierarchy_entities[index]);
+					hierarchy_selection[index] = item.selected;
+					hierarchy_visible_indices.push_back(index);
+					items.push_back(std::move(item));
+				}
+				Require(bool(ui.set_tree_items(hierarchy_list, items)));
+			}
+			for (std::size_t visible_index = 0; visible_index < hierarchy_visible_indices.size(); ++visible_index)
+			{
+				const std::size_t index = hierarchy_visible_indices[visible_index];
 				const bool selected = is_entity_selected && is_entity_selected(editor, hierarchy_entities[index]);
 				if (selected != hierarchy_selection[index])
 				{
 					hierarchy_selection[index] = selected;
-					(void)ui.set_text(hierarchy_rows[index], selected ? "▶ " + hierarchy_names[index] : hierarchy_names[index]);
+					(void)ui.set_tree_item_selected(hierarchy_list, int(visible_index), selected);
 				}
 			}
 		}
@@ -3938,6 +4471,9 @@ namespace bitforge::editor
 					Status("Scene entity no longer exists");
 				break;
 			case Action::Play: Play(authored); break;
+			case Action::ResetLayout: ResetWorkspaceLayout(); break;
+			case Action::ClosePanel: CloseActiveRailPanel(); break;
+			case Action::OpenPanel: OpenRailPanel(window_menu_panel); break;
 			case Action::Preview:
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
 				if (debug && debug->Paused())
@@ -3958,6 +4494,14 @@ namespace bitforge::editor
 					Status("Save your graph or undo your edits before closing.");
 				break;
 			}
+			if (cmd != Action::None)
+			{
+				const auto selected = ui.selected_index(window_menu);
+				if (selected && selected.value() != 0)
+					(void)ui.set_options(window_menu,
+						{"Window", "Scene / Graph", "Reset layout", "Close active", "Show Scene", "Show Project",
+							"Show Graph", "Show Details", "Show Play"}, 0);
+			}
 		}
 
 		bool Pointer(const wi::Canvas& view)
@@ -3968,62 +4512,146 @@ namespace bitforge::editor
 			const float width = view.GetLogicalWidth(), height = view.GetLogicalHeight();
 			const float panel = std::min(rail_width, width * 0.45f);
 			const bool left = Down(MOUSE_BUTTON_LEFT);
-			const float tab_x = width - panel + 10, tab_y = height - footer - 30;
-			const float tab_width = std::max(0.0f, (panel - 20) / float(rail_tabs.size()));
-			const auto& order = rail_layout.Root().tabs;
-			if (left && !was_left && tab_width > 0 && pointer.y >= tab_y && pointer.y < tab_y + 26 &&
-				pointer.x >= tab_x && pointer.x < tab_x + tab_width * order.size())
+			if (left && !was_left)
 			{
-				const auto position = std::size_t((pointer.x - tab_x) / tab_width);
-				const auto id = std::find(panel_ids.begin(), panel_ids.end(), order[position]);
-				if (id != panel_ids.end())
+				for (const auto& measured : rail_geometry.stacks)
 				{
+					const auto* group = RailStack(measured.anchor);
+					if (!group || group->tabs.empty()) continue;
+					const auto& rect = measured.bounds;
+					const float tab_x = rect.x + 10, tab_y = rect.y + rect.height - 30;
+					const float tab_width = std::max(0.0f, (rect.width - 20) / float(group->tabs.size()));
+					if (tab_width <= 0 || pointer.y < tab_y || pointer.y >= tab_y + 26 ||
+						pointer.x < tab_x || pointer.x >= tab_x + tab_width * group->tabs.size()) continue;
+					const auto position = std::size_t((pointer.x - tab_x) / tab_width);
+					const auto id = std::find(panel_ids.begin(), panel_ids.end(), group->tabs[position]);
+					if (id == panel_ids.end()) continue;
 					dragging_tab = std::size_t(id - panel_ids.begin());
 					tab_drag_start = pointer;
 					tab_moved = tab_cancelled = false;
-					tab_drop_index.reset();
+					tab_proposal.reset();
 					(void)ui.focus(rail_tabs[*dragging_tab]);
+					break;
 				}
 			}
 			if (dragging_tab)
 			{
-				const bool cancelled = Press(KEYBOARD_BUTTON_ESCAPE);
-				if (cancelled)
+				if (Press(KEYBOARD_BUTTON_ESCAPE))
 				{
 					tab_cancelled = true;
-					tab_drop_index.reset();
+					tab_proposal.reset();
 					Status("Tab move cancelled");
 				}
 				if (!tab_cancelled && left)
 				{
 					tab_moved |= std::hypot(pointer.x - tab_drag_start.x, pointer.y - tab_drag_start.y) > 6;
-					tab_drop_index.reset();
-					if (tab_moved && pointer.x >= tab_x && pointer.x <= tab_x + panel - 20 &&
-						pointer.y >= tab_y - 12 && pointer.y <= tab_y + 38 && tab_width > 0)
-						tab_drop_index = std::min(order.size(), std::size_t((pointer.x - tab_x) / tab_width + 0.5f));
+					tab_proposal.reset();
+					if (tab_moved)
+					{
+						for (const auto& measured : rail_geometry.stacks)
+						{
+							const auto& rect = measured.bounds;
+							if (pointer.x < rect.x || pointer.x >= rect.x + rect.width ||
+								pointer.y < rect.y || pointer.y >= rect.y + rect.height) continue;
+							const auto* group = RailStack(measured.anchor);
+							if (!group || group->tabs.empty()) break;
+							const auto source_id = panel_ids[*dragging_tab];
+							auto anchor = std::find_if(group->tabs.begin(), group->tabs.end(),
+								[&](const auto& id) { return id != source_id; });
+							if (anchor == group->tabs.end()) break;
+							DockLayout::Drop kind = DockLayout::Drop::Center;
+							std::size_t destination = SIZE_MAX;
+							const float tab_x = rect.x + 10, tab_y = rect.y + rect.height - 30;
+							const float tab_width = std::max(0.0f,(rect.width-20)/float(group->tabs.size()));
+							DockLayout::Rect marker = rect;
+							if (pointer.y >= tab_y-12 && pointer.x >= tab_x && pointer.x <= rect.x+rect.width-10 && tab_width > 0)
+							{
+								const auto slot = std::min(group->tabs.size(), std::size_t((pointer.x-tab_x)/tab_width+0.5f));
+								const auto source = std::find(group->tabs.begin(), group->tabs.end(), source_id);
+								const auto source_pos = std::size_t(source-group->tabs.begin());
+								destination = slot - (source != group->tabs.end() && slot > source_pos ? 1 : 0);
+								if (source != group->tabs.end() && destination == source_pos) break;
+								marker = {tab_x+tab_width*slot-1, tab_y, 2, 26};
+							}
+							else if (pointer.y < rect.y+rect.height*.25f)
+							{ kind = DockLayout::Drop::Top; marker.height *= .5f; }
+							else if (pointer.y > rect.y+rect.height*.75f)
+							{ kind = DockLayout::Drop::Bottom; marker.y += rect.height*.5f; marker.height *= .5f; }
+							else if (pointer.x < rect.x+rect.width*.25f)
+							{ kind = DockLayout::Drop::Left; marker.width *= .5f; }
+							else if (pointer.x > rect.x+rect.width*.75f)
+							{ kind = DockLayout::Drop::Right; marker.x += rect.width*.5f; marker.width *= .5f; }
+							DockLayout candidate = rail_layout;
+							DockLayout::Geometry check;
+							const DockLayout::Rect available{width-panel,top_height,panel,std::max(0.0f,height-top_height-footer)};
+							if (candidate.Move(source_id, *anchor, kind, destination) &&
+								candidate.Measure(available,4,RailMinimum,check))
+							{
+								tab_proposal = std::move(candidate);
+								tab_drop_preview = marker;
+							}
+							break;
+						}
+					}
 				}
 				if (!left)
 				{
 					const auto index = *dragging_tab;
 					if (!tab_cancelled && !tab_moved)
 						SelectRailPanel(static_cast<RailPanel>(index));
-					else if (!tab_cancelled && tab_drop_index)
+					else if (!tab_cancelled && tab_proposal)
 					{
-						const auto source = std::find(order.begin(), order.end(), panel_ids[index]);
-						const std::size_t source_position = std::size_t(source - order.begin());
-						const std::size_t destination = *tab_drop_index - (*tab_drop_index > source_position ? 1 : 0);
-						if (destination != source_position)
-						{
-							const auto anchor = order[source_position == 0 ? 1 : 0];
-							if (rail_layout.Move(panel_ids[index], anchor, DockLayout::Drop::Center, destination))
-							{
-								SelectRailPanel(static_cast<RailPanel>(index));
-								Status("Tab moved");
-							}
-						}
+						rail_layout = std::move(*tab_proposal);
+						SelectRailPanel(static_cast<RailPanel>(index));
+						Status("Tab moved");
 					}
 					dragging_tab.reset();
-					tab_drop_index.reset();
+					tab_proposal.reset();
+				}
+				was_left = left;
+				was_pan = false;
+				last = pointer;
+				return true;
+			}
+			if (left && !was_left)
+				for (const auto& split : rail_geometry.splits)
+				{
+					const auto& r = split.bounds;
+					if (pointer.x >= r.x-3 && pointer.x <= r.x+r.width+3 &&
+						pointer.y >= r.y-3 && pointer.y <= r.y+r.height+3)
+					{
+						resizing_split = split;
+						layout_before_split_resize = rail_layout;
+						break;
+					}
+				}
+			if (resizing_split)
+			{
+				if (Press(KEYBOARD_BUTTON_ESCAPE))
+				{
+					rail_layout = layout_before_split_resize;
+					resizing_split.reset();
+					layout_width = -1;
+					Status("Dock resize cancelled");
+				}
+				else if (left)
+				{
+					const auto& split = *resizing_split;
+					const bool horizontal = split.kind == DockLayout::Kind::Horizontal;
+					const float available = horizontal ? split.container.width-split.bounds.width :
+						split.container.height-split.bounds.height;
+					if (available > 0)
+					{
+						const float offset = horizontal ? pointer.x-split.container.x : pointer.y-split.container.y;
+						const float fraction = std::clamp(offset/available,split.minimum_fraction,split.maximum_fraction);
+						if (rail_layout.ResizeAt(split.path, std::clamp(fraction,0.001f,0.999f))) layout_width = -1;
+					}
+				}
+				else
+				{
+					resizing_split.reset();
+					Status("Dock divider resized");
+					SaveWorkspaceLayout();
 				}
 				was_left = left;
 				was_pan = false;
@@ -4057,26 +4685,18 @@ namespace bitforge::editor
 				{
 					resizing_rail = false;
 					Status("Panel resized");
+					SaveWorkspaceLayout();
 				}
 				was_left = left;
 				was_pan = false;
 				last = pointer;
 				return true;
 			}
-			veyra::InputEvent event;
-			event.kind = veyra::InputKind::PointerMove;
-			event.x = mouse.x * view.GetDPIScaling();
-			event.y = mouse.y * view.GetDPIScaling();
-			// Repeated stationary pointer events clear a dropdown's keyboard selection.
-			if (pointer.x != last.x || pointer.y != last.y)
-				(void)ui.dispatch(event);
 			if (left != was_left)
 			{
-				event.kind = left ? veyra::InputKind::PointerDown : veyra::InputKind::PointerUp;
-				const auto handled = ui.dispatch(event);
 				if (left)
 				{
-					canvas_click = !preview && canvas.Contains(pointer) && (!handled || !handled.value());
+					canvas_click = !preview && canvas.Contains(pointer) && !ui.HasFocus();
 					if (canvas_click)
 					{
 						const auto hit = canvas.Pick(pointer);
@@ -4122,7 +4742,6 @@ namespace bitforge::editor
 		void Keys()
 		{
 			using namespace wi::input;
-			using Key = veyra::Key;
 			if (Press(KEYBOARD_BUTTON_F2))
 				ShowRename(true);
 #ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
@@ -4146,13 +4765,8 @@ namespace bitforge::editor
 					resume_action = DebugResume::StepNode;
 			}
 #endif
-			const std::pair<BUTTON,Key> keys[]{
-				{KEYBOARD_BUTTON_ENTER,Key::Enter},{KEYBOARD_BUTTON_ESCAPE,Key::Escape},
-				{KEYBOARD_BUTTON_TAB,Key::Tab},{KEYBOARD_BUTTON_BACKSPACE,Key::Backspace},
-				{KEYBOARD_BUTTON_DELETE,Key::Delete},{KEYBOARD_BUTTON_LEFT,Key::Left},
-				{KEYBOARD_BUTTON_RIGHT,Key::Right},{KEYBOARD_BUTTON_HOME,Key::Home},{KEYBOARD_BUTTON_END,Key::End},
-				{KEYBOARD_BUTTON_UP,Key::Up},{KEYBOARD_BUTTON_DOWN,Key::Down},
-			};
+			if (ui.IsTyping())
+				return;
 			if (Down(KEYBOARD_BUTTON_ALT))
 			{
 				for (std::size_t index = 0; index < rail_tabs.size(); ++index)
@@ -4162,17 +4776,50 @@ namespace bitforge::editor
 						return;
 					}
 			}
+			if (Press(KEYBOARD_BUTTON_ENTER))
+			{
+				if (rename_open && ui.is_focused(rename_field).value())
+					action = Action::ApplyRenames;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				else if (watches_open && ui.is_focused(watch_field).value())
+					action = Action::AddWatch;
+				else if (editing_breakpoint && ui.is_focused(condition_field).value())
+					action = Action::ApplyCondition;
+#endif
+				else if (search_open && ui.is_focused(search_field).value())
+					action = Action::SearchText;
+			}
+			if (Press(KEYBOARD_BUTTON_ESCAPE))
+			{
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				if (editing_breakpoint)
+				{
+					CloseCondition();
+					return;
+				}
+#endif
+				if (ui.HasFocus())
+					return;
+#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
+				if (watches_open)
+				{
+					ShowWatches(false);
+					return;
+				}
+#endif
+				if (search_open) ShowSearch(false);
+				else if (diff_open) ShowDiff(false);
+				else if (merge_open) ShowMerge(false);
+				else if (rename_open) ShowRename(false);
+				else if (default_batch_open) ShowDefaultBatch(false);
+				else if (functions_open) ShowFunctions(false);
+				else action = Action::Close;
+				return;
+			}
+			if (ui.HasFocus())
+				return;
 			if (Down(KEYBOARD_BUTTON_LCONTROL) || Down(KEYBOARD_BUTTON_RCONTROL))
 			{
-				const std::pair<char,Key> shortcuts[]{{'A',Key::SelectAll},{'C',Key::Copy},{'X',Key::Cut},{'V',Key::Paste}};
-				for (const auto& [letter,key] : shortcuts)
-					if (Press(static_cast<BUTTON>(letter)))
-					{
-						veyra::InputEvent input;
-						input.kind = veyra::InputKind::KeyDown;
-						input.key = key;
-						(void)ui.dispatch(input);
-					}
 				if (Press(static_cast<BUTTON>('F'))) ShowSearch(true);
 				if ((Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT)) && Press(static_cast<BUTTON>('D')))
 					ShowDiff(!diff_open);
@@ -4185,87 +4832,24 @@ namespace bitforge::editor
 				if (Press(static_cast<BUTTON>('Y'))) action = Action::Redo;
 				return;
 			}
-			for (const auto& [button,key] : keys)
-				if (Press(button))
+			if (Press(KEYBOARD_BUTTON_DELETE))
+				action = Action::DeleteNode;
+			if (Press(KEYBOARD_BUTTON_UP) || Press(KEYBOARD_BUTTON_DOWN))
+			{
+				const bool down = Press(KEYBOARD_BUTTON_DOWN);
+				const auto* source = GraphSource();
+				if (source && !source->nodes.empty())
 				{
-					veyra::InputEvent event;
-					event.kind = veyra::InputKind::KeyDown;
-					event.key = key;
-					event.shift = Down(KEYBOARD_BUTTON_LSHIFT) || Down(KEYBOARD_BUTTON_RSHIFT);
-					if (rename_open && key == Key::Enter)
-					{
-						const auto active_field = ui.is_focused(rename_field);
-						if (active_field && active_field.value())
-						{
-							action = Action::ApplyRenames;
-							continue;
-						}
-					}
-#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-					if (editing_breakpoint && key == Key::Escape)
-					{
-						CloseCondition();
-						continue;
-					}
-					if ((editing_breakpoint || watches_open) && key == Key::Enter)
-					{
-						const auto focused = ui.is_focused(watches_open ? watch_field : condition_field);
-						if (focused && focused.value())
-						{
-							action = watches_open ? Action::AddWatch : Action::ApplyCondition;
-							continue;
-						}
-					}
-#endif
-					const auto focused = ui.is_focused(search_field);
-					if (search_open && key == Key::Enter && focused && focused.value())
-					{
-						action = Action::SearchText;
-						continue;
-					}
-					const auto handled = ui.dispatch(event);
-					if ((!handled || !handled.value()) && key == Key::Escape)
-					{
-#ifdef BITFORGE_EDITOR_SCRIPT_DEBUG
-						if (watches_open)
-						{
-							ShowWatches(false);
-							continue;
-						}
-#endif
-						if (search_open)
-							ShowSearch(false);
-						else if (diff_open)
-							ShowDiff(false);
-						else if (merge_open)
-							ShowMerge(false);
-						else if (rename_open)
-							ShowRename(false);
-						else if (default_batch_open)
-							ShowDefaultBatch(false);
-						else if (functions_open)
-							ShowFunctions(false);
-						else
-							action = Action::Close;
-					}
-					if ((!handled || !handled.value()) && key == Key::Delete)
-						action = Action::DeleteNode;
-					if ((!handled || !handled.value()) && (key == Key::Up || key == Key::Down))
-					{
-						const auto* source = GraphSource();
-						if (source && !source->nodes.empty())
-						{
-							auto next = source->nodes.lower_bound(selected.node);
-							if (key == Key::Down && next != source->nodes.end() && next->first == selected.node)
-								++next;
-							if (key == Key::Up && next != source->nodes.begin())
-								--next;
-							if (next == source->nodes.end())
-								next = source->nodes.begin();
-							SetSelection({next->first,0});
-							canvas.Center(next->first);
-						}
-					}
+					auto next = source->nodes.lower_bound(selected.node);
+					if (down && next != source->nodes.end() && next->first == selected.node)
+						++next;
+					if (!down && next != source->nodes.begin())
+						--next;
+					if (next == source->nodes.end())
+						next = source->nodes.begin();
+					SetSelection({next->first,0});
+					canvas.Center(next->first);
+				}
 				}
 		}
 
@@ -4287,34 +4871,49 @@ namespace bitforge::editor
 #endif
 			top_height = primary_height + (merge_open ? 2*search_height :
 				(show_extra_row ? search_height : 0) + (macro_pin_type_open ? search_height : 0));
-			Require(rail_layout.Measure({width-panel,top_height,panel,std::max(0.0f,height-top_height-footer)},
-				4, [](std::string_view) { return DockLayout::Size{}; }, rail_geometry));
-			// The current rail has one stack; future dock areas will place each stack
-			// from its own measured rectangle and supply real panel minimum sizes.
-			Require(rail_geometry.stacks.size() == 1);
-			const auto& stack = rail_geometry.stacks.front().bounds;
-			const float sidebar_scale = stack.width / rail;
-			const float sidebar_height_scale = std::clamp(
-				(stack.height-38)/sidebar_content_height,0.0f,1.0f);
+			const DockLayout::Rect rail_bounds{width-panel,top_height,panel,std::max(0.0f,height-top_height-footer)};
+			if (!rail_layout.Measure(rail_bounds,4,RailMinimum,rail_geometry))
+				Require(rail_layout.Measure(rail_bounds,0,[](std::string_view) { return DockLayout::Size{}; },rail_geometry));
 			(void)ui.set_scale_factor(dpi);
 			(void)ui.resize(root,float(view.GetPhysicalWidth()),float(view.GetPhysicalHeight()));
-			const float tab_width = std::max(0.0f,(stack.width-20)/float(rail_tabs.size()));
-			for (std::size_t position = 0; position < rail_layout.Root().tabs.size(); ++position)
+			std::array<DockLayout::Rect,5> panel_bounds{};
+			for (const auto& measured : rail_geometry.stacks)
 			{
-				const auto id = std::find(panel_ids.begin(), panel_ids.end(), rail_layout.Root().tabs[position]);
-				if (id != panel_ids.end())
-					(void)ui.set_slot(rail_tabs[std::size_t(id - panel_ids.begin())],Position(
-						stack.x+10+tab_width*position,stack.y+stack.height-30,std::max(0.0f,tab_width-2),26));
+				const auto* group = RailStack(measured.anchor);
+				if (!group || group->tabs.empty()) continue;
+				const auto& stack = measured.bounds;
+				const float tab_width = std::max(0.0f,(stack.width-20)/float(group->tabs.size()));
+				for (std::size_t position = 0; position < group->tabs.size(); ++position)
+				{
+					const auto id = std::find(panel_ids.begin(), panel_ids.end(), group->tabs[position]);
+					if (id == panel_ids.end()) continue;
+					const auto index = std::size_t(id-panel_ids.begin());
+					panel_bounds[index] = stack;
+					(void)ui.set_slot(rail_tabs[index],Position(stack.x+10+tab_width*position,
+						stack.y+stack.height-30,std::max(0.0f,tab_width-2),26));
+				}
 			}
 			for (const auto& item : layout)
 			{
 				float x = item.x, y = item.y, w = item.w, h = item.h;
 				if (item.side)
 				{
+					std::size_t group = 0;
+					while (group < rail_contents.size() &&
+						std::find(rail_contents[group].begin(), rail_contents[group].end(), item.widget) == rail_contents[group].end()) ++group;
+					if (group == rail_contents.size()) continue;
+					const auto& stack = panel_bounds[group];
+					const float sidebar_scale = stack.width / rail;
+					const bool split = rail_geometry.stacks.size() > 1;
+					const std::array<float,5> offsets{10,12,99,255,431};
+					const std::array<float,5> extents{600,67,155,388,105};
+					const float sidebar_height_scale = std::clamp((stack.height-38)/
+						(split ? extents[group] : sidebar_content_height),0.0f,1.0f);
 					x = stack.x+item.x*sidebar_scale;
-					y = stack.y + y * sidebar_height_scale;
+					y = stack.y + (split ? 6 + (y-offsets[group])*sidebar_height_scale : y*sidebar_height_scale);
 					w *= sidebar_scale;
-					h *= sidebar_height_scale;
+					h = split && group == static_cast<std::size_t>(RailPanel::Scene) ?
+						std::max(0.0f,stack.height-50) : h*sidebar_height_scale;
 				}
 				else if (item.bottom)
 				{
@@ -4379,7 +4978,7 @@ namespace bitforge::editor
 			if (!built)
 				Build();
 			RefreshGeometry(view);
-			(void)ui.flush();
+			ui.Update(view, dt);
 			if (!Pointer(view))
 				Keys();
 			RefreshHierarchy(authored,editor,is_entity_selected,dt);
@@ -4468,13 +5067,12 @@ namespace bitforge::editor
 			fill(0,height-footer,width,footer,wi::Color(24,32,45,255));
 			if (!preview)
 				canvas.Draw(view,cmd);
-			DrawChrome(ui,view,cmd);
-			if (dragging_tab && tab_drop_index)
-			{
-				const float tab_width = std::max(0.0f,(panel-20)/float(rail_tabs.size()));
-				fill(width-panel+10+tab_width*(*tab_drop_index)-1,height-footer-30,2,26,
-					wi::Color(95,161,255,255));
-			}
+			for (const auto& divider : rail_geometry.splits)
+				fill(divider.bounds.x,divider.bounds.y,divider.bounds.width,divider.bounds.height,wi::Color(54,70,91,255));
+			ui.Render(view,cmd);
+			if (dragging_tab && tab_proposal)
+				fill(tab_drop_preview.x,tab_drop_preview.y,tab_drop_preview.width,tab_drop_preview.height,
+					wi::Color(95,161,255,120));
 		}
 	};
 
@@ -4530,17 +5128,21 @@ namespace bitforge::editor
 		{
 			if (state->built)
 			{
-				veyra::InputEvent input;
-				input.kind = veyra::InputKind::TextInput;
-				input.text = utf8;
-				(void)state->ui.dispatch(input);
+				if (state->ui.IsTyping())
+				{
+					std::wstring text;
+					wi::helper::StringConvert(std::string(utf8), text);
+					for (const wchar_t character : text)
+						wi::gui::TextInputField::AddInput(character);
+					return true;
+				}
 			}
 		}
 		catch (const std::exception& e)
 		{
 			wi::backlog::post(e.what());
 		}
-		return true;
+		return false;
 	}
 
 	bool GraphWorkspace::CanExit() noexcept

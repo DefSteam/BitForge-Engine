@@ -2923,6 +2923,8 @@ namespace wi::gui
 				if (state == IDLE)
 				{
 					combostate = COMBOSTATE_INACTIVE;
+					keyboard_navigation = false;
+					keyboard_hovered = -1;
 				}
 
 				hitBox.pos.x = translation.x;
@@ -3023,6 +3025,40 @@ namespace wi::gui
 					{
 						Deactivate();
 						combostate = COMBOSTATE_INACTIVE;
+						keyboard_navigation = false;
+						keyboard_hovered = -1;
+					}
+					else if (combostate == COMBOSTATE_HOVER &&
+						(wi::input::Press(wi::input::KEYBOARD_BUTTON_UP) || wi::input::Press(wi::input::KEYBOARD_BUTTON_DOWN)))
+					{
+						const int direction = wi::input::Press(wi::input::KEYBOARD_BUTTON_DOWN) ? 1 : -1;
+						const int item_count = int(items.size());
+						int index = keyboard_navigation ? keyboard_hovered : selected;
+						if (index < 0) index = direction > 0 ? -1 : 0;
+						keyboard_hovered = -1;
+						for (int step = 0; step < item_count; ++step)
+						{
+							index = (index + direction + item_count) % item_count;
+							if (!filterText.empty() && wi::helper::toUpper(items[index].name).find(filterText) == std::string::npos)
+								continue;
+							keyboard_hovered = index;
+							break;
+						}
+						if (keyboard_hovered >= 0)
+						{
+							keyboard_navigation = true;
+							hovered = keyboard_hovered;
+							if (keyboard_hovered < firstItemVisible)
+								firstItemVisible = keyboard_hovered;
+							else if (keyboard_hovered >= firstItemVisible + maxVisibleItemCount)
+								firstItemVisible = keyboard_hovered - maxVisibleItemCount + 1;
+						}
+					}
+					else if (combostate == COMBOSTATE_HOVER && keyboard_navigation &&
+						wi::input::Press(wi::input::KEYBOARD_BUTTON_ENTER) && keyboard_hovered >= 0)
+					{
+						SetSelected(keyboard_hovered);
+						combostate = COMBOSTATE_SELECTING;
 					}
 					else if (combostate == COMBOSTATE_HOVER && scroll_allowed)
 					{
@@ -3040,7 +3076,7 @@ namespace wi::gui
 							}
 						}
 
-						hovered = -1;
+						int pointer_hovered = -1;
 						int visible_items = 0;
 						for (int i = firstItemVisible; (i < (int)items.size()) && (visible_items < maxVisibleItemCount); ++i)
 						{
@@ -3054,10 +3090,13 @@ namespace wi::gui
 							itembox.siz.y = combo_height();
 							if (pointerHitbox.intersects(itembox))
 							{
-								hovered = i;
+								pointer_hovered = i;
+								keyboard_navigation = false;
+								keyboard_hovered = -1;
 								break;
 							}
 						}
+						hovered = pointer_hovered >= 0 ? pointer_hovered : (keyboard_navigation ? keyboard_hovered : -1);
 
 						if (clicked)
 						{
@@ -3068,9 +3107,9 @@ namespace wi::gui
 							else
 							{
 								combostate = COMBOSTATE_SELECTING;
-								if (hovered >= 0)
+								if (pointer_hovered >= 0)
 								{
-									SetSelected(hovered);
+									SetSelected(pointer_hovered);
 								}
 							}
 						}
@@ -3400,12 +3439,23 @@ namespace wi::gui
 		{
 			selected--;
 		}
+		if (keyboard_hovered == index)
+		{
+			keyboard_navigation = false;
+			keyboard_hovered = -1;
+		}
+		else if (keyboard_hovered > index)
+		{
+			keyboard_hovered--;
+		}
 	}
 	void ComboBox::ClearItems()
 	{
 		items.clear();
 
 		selected = -1;
+		keyboard_navigation = false;
+		keyboard_hovered = -1;
 		//firstItemVisible = 0;
 	}
 	void ComboBox::SetMaxVisibleItemCount(int value)
@@ -6359,6 +6409,11 @@ namespace wi::gui
 		EventArgs args = {};
 		args.iValue = -1;
 		onSelect(args);
+	}
+	void TreeList::SetItemSelected(int index, bool selected)
+	{
+		if (index >= 0 && index < int(items.size()))
+			items[index].selected = selected;
 	}
 	void TreeList::Select(int index, bool allow_deselect)
 	{

@@ -6,6 +6,8 @@
 #include "Translator.h"
 #include "DummyVisualizer.h"
 
+#include <set>
+
 // some application parameters can be overwritten in the executable by finding the 256 byte long pattern in the first member:
 ApplicationExeCustomization exe_customization = {
 	"BitForge Editor                                                                                                        ",
@@ -116,6 +118,83 @@ enum class EditorActions
 
 	COUNT
 };
+constexpr float editor_menu_height = 24.0f;
+constexpr float editor_toolbar_height = 30.0f;
+constexpr float editor_workspace_header_height = editor_menu_height + editor_toolbar_height;
+constexpr float editor_workspace_compact_header_height = editor_menu_height + editor_toolbar_height * 2;
+constexpr float editor_compact_layout_threshold = 1040.0f;
+constexpr float editor_bottom_panel_tabs_height = 28.0f;
+constexpr std::string_view main_dock_viewport_id = "scene.viewport";
+constexpr std::string_view main_dock_components_id = "scene.components";
+constexpr std::string_view main_dock_content_id = "content.browser";
+constexpr std::string_view main_dock_output_id = "output.log";
+constexpr std::string_view main_dock_config_prefix = "BFDOCKHEX1:";
+constexpr std::array<std::string_view, 4> main_dock_panel_ids = {
+	main_dock_viewport_id, main_dock_components_id, main_dock_content_id, main_dock_output_id
+};
+constexpr std::array<const char*, 4> main_dock_panel_labels = {
+	"Scene Viewport", "Outliner and Details", "Content Browser", "Output Log"
+};
+
+int MainDockPanelIndex(std::string_view panel)
+{
+	const auto it = std::find(main_dock_panel_ids.begin(), main_dock_panel_ids.end(), panel);
+	return it == main_dock_panel_ids.end() ? -1 : int(it - main_dock_panel_ids.begin());
+}
+
+std::string EncodeMainDockConfig(std::string_view serialized)
+{
+	constexpr char hex[] = "0123456789ABCDEF";
+	std::string encoded(main_dock_config_prefix);
+	encoded.reserve(main_dock_config_prefix.size() + serialized.size() * 2);
+	for (const unsigned char value : serialized)
+	{
+		encoded.push_back(hex[value >> 4]);
+		encoded.push_back(hex[value & 0x0F]);
+	}
+	return encoded;
+}
+
+bool DecodeMainDockConfig(std::string_view encoded, std::string& serialized)
+{
+	if (!encoded.starts_with(main_dock_config_prefix))
+	{
+		serialized.assign(encoded);
+		return true; // Accept legacy one-line values; malformed legacy data falls back below.
+	}
+	encoded.remove_prefix(main_dock_config_prefix.size());
+	if (encoded.size() > 2u * 1024u * 1024u || (encoded.size() & 1u) != 0)
+		return false;
+	const auto nibble = [](char value) -> int {
+		if (value >= '0' && value <= '9') return value - '0';
+		if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+		if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+		return -1;
+	};
+	serialized.clear();
+	serialized.reserve(encoded.size() / 2);
+	for (std::size_t index = 0; index < encoded.size(); index += 2)
+	{
+		const int high = nibble(encoded[index]);
+		const int low = nibble(encoded[index + 1]);
+		if (high < 0 || low < 0)
+		{
+			serialized.clear();
+			return false;
+		}
+		serialized.push_back(char((high << 4) | low));
+	}
+	return true;
+}
+
+float ContentBrowserDockHeight(float screen_height, float preferred_height = 0)
+{
+	const float maximum = std::max(0.0f, screen_height * 0.4f);
+	const float minimum = std::min(140.0f, maximum);
+	const float desired = std::isfinite(preferred_height) && preferred_height > 0 ?
+		preferred_height : screen_height * 0.28f;
+	return std::clamp(desired, minimum, maximum);
+}
 struct HotkeyInfo
 {
 	wi::input::BUTTON button;
@@ -184,6 +263,8 @@ bool CheckInput(EditorActions action)
 	{
 		ret &= wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) || wi::input::Down(wi::input::KEYBOARD_BUTTON_RSHIFT);
 	}
+	if (wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT))
+		ret = false;
 	return ret;
 }
 std::string GetInputString(EditorActions action)
@@ -534,17 +615,13 @@ void EditorComponent::ResizeLayout()
 	float screenW = GetLogicalWidth();
 	float screenH = GetLogicalHeight();
 
-	topmenuWnd.SetSize(XMFLOAT2(screenW, 30));
+	const bool compact_layout = screenW < editor_compact_layout_threshold;
+	topmenuWnd.SetSize(XMFLOAT2(screenW, compact_layout ? editor_workspace_compact_header_height : editor_workspace_header_height));
 	topmenuWnd.SetPos(XMFLOAT2(0, 0));
-
-	componentsWnd.SetSize(XMFLOAT2(componentsWnd.GetSize().x, screenH - topmenuWnd.GetSize().y));
-	componentsWnd.SetPos(XMFLOAT2(screenW - componentsWnd.scale_local.x, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
+	UpdateMainDockLayout();
 
 	aboutWindow.SetSize(XMFLOAT2(screenW / 2.0f, screenH / 1.5f));
 	aboutWindow.SetPos(XMFLOAT2(screenW / 2.0f - aboutWindow.scale.x / 2.0f, screenH / 2.0f - aboutWindow.scale.y / 2.0f));
-
-	contentBrowserWnd.SetSize(XMFLOAT2(screenW / 1.6f, screenH / 1.2f));
-	contentBrowserWnd.SetPos(XMFLOAT2(screenW / 2.0f - contentBrowserWnd.scale.x / 2.0f, screenH / 2.0f - contentBrowserWnd.scale.y / 2.0f));
 
 	projectCreatorWnd.SetSize(XMFLOAT2(projectCreatorWnd.backgroundColorPicker.GetSize().x * 2 + 4 * 3, std::min(780.0f, screenH * 0.8f)));
 	projectCreatorWnd.SetPos(XMFLOAT2(screenW / 2.0f - projectCreatorWnd.scale.x / 2.0f, screenH / 2.0f - projectCreatorWnd.scale.y / 2.0f));
@@ -553,11 +630,995 @@ void EditorComponent::ResizeLayout()
 	themeEditorWnd.SetPos(XMFLOAT2(screenW / 2.0f - themeEditorWnd.scale.x / 2.0f, screenH / 2.0f - themeEditorWnd.scale.y / 2.0f));
 
 }
+
+void EditorComponent::SetComponentsVisible(bool visible)
+{
+	if (!main_dock_layout_initialized)
+	{
+		main_dock_components_open = visible;
+		componentsWnd.SetVisible(visible);
+	}
+	else if (visible)
+	{
+		if (FindMainDockTabStack(main_dock_components_id) == nullptr)
+			main_dock_layout.Open(std::string(main_dock_components_id), main_dock_viewport_id, bitforge::editor::DockLayout::Drop::Right);
+		main_dock_components_open = true;
+		main_dock_layout_customized = true;
+		main->config.GetSection("layout").Set("main_dock_customized", true);
+		main_dock_last_screen_width = -1;
+		ActivateMainDockPanel(main_dock_components_id);
+	}
+	else
+	{
+		if (FindMainDockTabStack(main_dock_components_id) != nullptr)
+			main_dock_layout.Close(main_dock_components_id);
+		main_dock_components_open = false;
+		main_dock_layout_customized = true;
+		main->config.GetSection("layout").Set("main_dock_customized", true);
+		main_dock_last_screen_width = -1;
+		SyncMainDockPanelVisibility();
+	}
+	main->config.GetSection("layout").Set("components.visible", visible);
+	windowMenu.SetItemText(1, visible ? "[x] Outliner and Details" : "[ ] Outliner and Details");
+	if (main_dock_layout_initialized)
+		UpdateMainDockLayout();
+}
+
+void EditorComponent::SetContentBrowserVisible(bool visible)
+{
+	if (!main_dock_layout_initialized)
+	{
+		contentBrowserWnd.SetVisible(visible);
+	}
+	else if (visible)
+	{
+		const bool output_first = main->config.GetSection("layout").GetText("main_dock_bottom_order") == "output.log,content.browser";
+		const bool opening_bottom = !main_dock_content_open && !main_dock_output_open;
+		main_dock_content_open = true;
+		if (opening_bottom)
+			main_dock_output_open = true;
+		if (FindMainDockTabStack(main_dock_content_id) == nullptr)
+		{
+			if (FindMainDockTabStack(main_dock_output_id) == nullptr)
+				main_dock_layout.Open(std::string(main_dock_content_id), main_dock_viewport_id, bitforge::editor::DockLayout::Drop::Bottom);
+			else
+				main_dock_layout.Open(std::string(main_dock_content_id), main_dock_output_id,
+					bitforge::editor::DockLayout::Drop::Center, output_first ? SIZE_MAX : 0);
+		}
+		if (main_dock_output_open && FindMainDockTabStack(main_dock_output_id) == nullptr)
+			main_dock_layout.Open(std::string(main_dock_output_id), main_dock_content_id,
+				bitforge::editor::DockLayout::Drop::Center, output_first ? 0 : SIZE_MAX);
+		main_dock_bottom_open = main_dock_content_open || main_dock_output_open;
+		main->config.GetSection("layout").Set("main_dock_content_open", main_dock_content_open);
+		main->config.GetSection("layout").Set("main_dock_output_open", main_dock_output_open);
+		main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_bottom_open);
+		ActivateMainDockPanel(main_dock_content_id);
+	}
+	else
+	{
+		if (FindMainDockTabStack(main_dock_content_id) != nullptr)
+			main_dock_layout.Close(main_dock_content_id);
+		main_dock_content_open = false;
+		main_dock_bottom_open = main_dock_content_open || main_dock_output_open;
+		main->config.GetSection("layout").Set("main_dock_content_open", main_dock_content_open);
+		main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_bottom_open);
+		main_dock_last_screen_width = -1;
+		SyncMainDockPanelVisibility();
+	}
+	main->config.GetSection("layout").Set("content_browser.visible", visible);
+	windowMenu.SetItemText(2, visible ? "[x] Content Browser" : "[ ] Content Browser");
+	if (visible)
+		contentBrowserWnd.RefreshContent();
+	UpdateMainPanelTabs();
+}
+
+void EditorComponent::SetOutputLogVisible(bool visible)
+{
+	if (!main_dock_layout_initialized)
+	{
+		outputLogWnd.SetVisible(visible);
+	}
+	else if (visible)
+	{
+		const bool output_first = main->config.GetSection("layout").GetText("main_dock_bottom_order") == "output.log,content.browser";
+		const bool opening_bottom = !main_dock_content_open && !main_dock_output_open;
+		main_dock_output_open = true;
+		if (opening_bottom)
+			main_dock_content_open = true;
+		if (main_dock_content_open && FindMainDockTabStack(main_dock_content_id) == nullptr)
+		{
+			if (FindMainDockTabStack(main_dock_output_id) == nullptr)
+				main_dock_layout.Open(std::string(main_dock_content_id), main_dock_viewport_id, bitforge::editor::DockLayout::Drop::Bottom);
+			else
+				main_dock_layout.Open(std::string(main_dock_content_id), main_dock_output_id,
+					bitforge::editor::DockLayout::Drop::Center, output_first ? SIZE_MAX : 0);
+		}
+		if (FindMainDockTabStack(main_dock_output_id) == nullptr)
+		{
+			if (FindMainDockTabStack(main_dock_content_id) == nullptr)
+				main_dock_layout.Open(std::string(main_dock_output_id), main_dock_viewport_id, bitforge::editor::DockLayout::Drop::Bottom);
+			else
+				main_dock_layout.Open(std::string(main_dock_output_id), main_dock_content_id,
+					bitforge::editor::DockLayout::Drop::Center, output_first ? 0 : SIZE_MAX);
+		}
+		main_dock_bottom_open = main_dock_content_open || main_dock_output_open;
+		main->config.GetSection("layout").Set("main_dock_content_open", main_dock_content_open);
+		main->config.GetSection("layout").Set("main_dock_output_open", main_dock_output_open);
+		main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_bottom_open);
+		ActivateMainDockPanel(main_dock_output_id);
+	}
+	else
+	{
+		if (FindMainDockTabStack(main_dock_output_id) != nullptr)
+			main_dock_layout.Close(main_dock_output_id);
+		main_dock_output_open = false;
+		main_dock_bottom_open = main_dock_content_open || main_dock_output_open;
+		main->config.GetSection("layout").Set("main_dock_output_open", main_dock_output_open);
+		main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_bottom_open);
+		main_dock_last_screen_width = -1;
+		SyncMainDockPanelVisibility();
+	}
+	main->config.GetSection("layout").Set("output_log.visible", visible);
+	windowMenu.SetItemText(4, visible ? "[x] Output Log" : "[ ] Output Log");
+	if (visible)
+		outputLogWnd.RefreshLog();
+	UpdateMainPanelTabs();
+}
+
+void EditorComponent::UpdateMainPanelTabs()
+{
+	bottomPanelTabsWnd.SetVisible(false);
+	if (main_dock_layout_initialized)
+		UpdateMainDockLayout();
+}
+
+void EditorComponent::ActivateMainDockPanel(std::string_view panel)
+{
+	if (!main_dock_layout_initialized || !main_dock_layout.Activate(panel))
+		return;
+	main_dock_keyboard_active_panel = std::string(panel);
+	SyncMainDockPanelVisibility();
+	main_dock_last_screen_width = -1;
+	UpdateMainDockLayout();
+}
+
+void EditorComponent::SyncMainDockPanelVisibility()
+{
+	const auto is_active = [this](std::string_view panel) {
+		const auto* stack = FindMainDockTabStack(panel);
+		return stack != nullptr && stack->active == panel;
+	};
+	const bool components_active = is_active(main_dock_components_id);
+	const bool content_active = is_active(main_dock_content_id);
+	const bool output_active = is_active(main_dock_output_id);
+	if (componentsWnd.IsVisible() != components_active) componentsWnd.SetVisible(components_active);
+	if (contentBrowserWnd.IsVisible() != content_active) contentBrowserWnd.SetVisible(content_active);
+	if (outputLogWnd.IsVisible() != output_active) outputLogWnd.SetVisible(output_active);
+	main->config.GetSection("layout").Set("components.visible", main_dock_components_open);
+	main->config.GetSection("layout").Set("main_dock_content_open", main_dock_content_open);
+	main->config.GetSection("layout").Set("main_dock_output_open", main_dock_output_open);
+	main->config.GetSection("layout").Set("main_dock_bottom_open", main_dock_content_open || main_dock_output_open);
+	main->config.GetSection("layout").Set("content_browser.visible", content_active);
+	main->config.GetSection("layout").Set("output_log.visible", output_active);
+	windowMenu.SetItemText(1, main_dock_components_open ? "[x] Outliner and Details" : "[ ] Outliner and Details");
+	windowMenu.SetItemText(2, content_active ? "[x] Content Browser" : "[ ] Content Browser");
+	windowMenu.SetItemText(4, output_active ? "[x] Output Log" : "[ ] Output Log");
+}
+
+const bitforge::editor::DockLayout::Rect* EditorComponent::FindMainDockStack(std::string_view panel) const
+{
+	const auto* tabs = FindMainDockTabStack(panel);
+	if (tabs == nullptr || tabs->tabs.empty())
+		return nullptr;
+	const std::string& anchor = tabs->tabs.front();
+	for (const auto& stack : main_dock_geometry.stacks)
+	{
+		if (stack.anchor == anchor)
+			return &stack.bounds;
+	}
+	return nullptr;
+}
+
+const bitforge::editor::DockLayout::Node* EditorComponent::FindMainDockTabStack(std::string_view panel) const
+{
+	using Node = bitforge::editor::DockLayout::Node;
+	const auto find = [&](auto&& self, const Node& node) -> const Node* {
+		if (node.kind == bitforge::editor::DockLayout::Kind::Tabs)
+		{
+			if (std::find(node.tabs.begin(), node.tabs.end(), panel) != node.tabs.end())
+				return &node;
+			return nullptr;
+		}
+		for (const auto& child : node.children)
+		{
+			if (const Node* result = self(self, child))
+				return result;
+		}
+		return nullptr;
+	};
+	return find(find, main_dock_layout.Root());
+}
+
+void EditorComponent::UpdateMainDockTabInteraction()
+{
+	if (main_dock_tab_suppress_click)
+		main_dock_tab_suppress_click = false;
+	if (!main_dock_layout_initialized || !main->is_window_active)
+		return;
+
+	const bool control_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_LCONTROL) ||
+		wi::input::Down(wi::input::KEYBOARD_BUTTON_RCONTROL);
+	if (!control_down || !wi::input::Press(wi::input::KEYBOARD_BUTTON_TAB) ||
+		GetGUI().IsTyping() || wi::backlog::isActive())
+		return;
+
+	std::string active = main_dock_keyboard_active_panel;
+	if (!active.empty())
+	{
+		const auto* active_stack = FindMainDockTabStack(active);
+		if (active_stack == nullptr || active_stack->active != active)
+			active.clear();
+	}
+	if (active.empty())
+	{
+		if (contentBrowserWnd.IsVisible()) active = std::string(main_dock_content_id);
+		else if (outputLogWnd.IsVisible()) active = std::string(main_dock_output_id);
+		else
+		{
+			for (const auto panel : main_dock_panel_ids)
+			{
+				const auto* candidate = FindMainDockTabStack(panel);
+				if (candidate != nullptr && candidate->active == panel)
+				{
+					active = std::string(panel);
+					break;
+				}
+			}
+		}
+	}
+	if (active.empty())
+		return;
+	const auto* stack = FindMainDockTabStack(active);
+	if (stack == nullptr || stack->tabs.size() < 2)
+		return;
+	const auto active_it = std::find(stack->tabs.begin(), stack->tabs.end(), active);
+	if (active_it == stack->tabs.end())
+		return;
+	const std::size_t current = std::size_t(active_it - stack->tabs.begin());
+	const bool shift_down = wi::input::Down(wi::input::KEYBOARD_BUTTON_LSHIFT) ||
+		wi::input::Down(wi::input::KEYBOARD_BUTTON_RSHIFT);
+	const std::size_t next = shift_down ?
+		(current + stack->tabs.size() - 1) % stack->tabs.size() :
+		(current + 1) % stack->tabs.size();
+	ActivateMainDockPanel(stack->tabs[next]);
+}
+
+void EditorComponent::UpdateMainDockPanelInteraction()
+{
+	using Dock = bitforge::editor::DockLayout;
+	for (auto& splitter : mainDockSplittersWnd)
+	{
+		if (splitter.IsVisible())
+			splitter.SetColor(wi::Color(74, 91, 112, 210), wi::gui::WIDGET_ID_WINDOW_BASE);
+	}
+	const auto clear_drag = [this] {
+		mainDockDropPreviewWnd.SetVisible(false);
+		mainDockTabDropMarkerWnd.SetVisible(false);
+		main_dock_panel_dragging = false;
+		main_dock_panel_dragged = false;
+		main_dock_panel_cancelled = false;
+		main_dock_panel_drag_source_is_tab = false;
+		main_dock_panel_drag_source.clear();
+		main_dock_panel_previous_active.clear();
+		main_dock_panel_drop_target.clear();
+		main_dock_panel_drop_index = SIZE_MAX;
+	};
+	if (!main_dock_layout_initialized)
+	{
+		clear_drag();
+		return;
+	}
+	if (!main->is_window_active)
+	{
+		if (main_dock_split_dragging)
+		{
+			main_dock_layout = main_dock_split_layout_before_drag;
+			main_dock_layout_customized = true;
+			main_dock_split_dragging = false;
+			main_dock_split_drag_path.clear();
+			main_dock_last_screen_width = -1;
+			UpdateMainDockLayout();
+		}
+		if (main_dock_panel_dragging)
+			main_dock_tab_suppress_click = true;
+		clear_drag();
+		return;
+	}
+
+	const auto pointer3 = wi::input::GetPointer();
+	const XMFLOAT2 pointer(pointer3.x, pointer3.y);
+	const bool left_down = wi::input::Down(wi::input::MOUSE_BUTTON_LEFT);
+	if (main_dock_layout_customized && !main_dock_split_dragging &&
+		wi::input::Press(wi::input::MOUSE_BUTTON_LEFT))
+	{
+		for (const auto& split : main_dock_geometry.splits)
+		{
+			const float hit_x = split.kind == Dock::Kind::Horizontal ? split.bounds.x - 4.0f : split.bounds.x;
+			const float hit_y = split.kind == Dock::Kind::Vertical ? split.bounds.y - 4.0f : split.bounds.y;
+			const float hit_width = split.kind == Dock::Kind::Horizontal ? split.bounds.width + 8.0f : split.container.width;
+			const float hit_height = split.kind == Dock::Kind::Vertical ? split.bounds.height + 8.0f : split.container.height;
+			if (pointer.x < hit_x || pointer.x >= hit_x + hit_width ||
+				pointer.y < hit_y || pointer.y >= hit_y + hit_height)
+				continue;
+
+			const Dock::Node* node = &main_dock_layout.Root();
+			for (const std::size_t child : split.path)
+			{
+				if (node->kind == Dock::Kind::Tabs || child >= node->children.size())
+				{
+					node = nullptr;
+					break;
+				}
+				node = &node->children[child];
+			}
+			if (node == nullptr || node->kind == Dock::Kind::Tabs)
+				continue;
+			main_dock_split_dragging = true;
+			main_dock_split_drag_path = split.path;
+			main_dock_split_drag_start_fraction = node->fraction;
+			main_dock_split_layout_before_drag = main_dock_layout;
+			break;
+		}
+	}
+	if (main_dock_split_dragging)
+	{
+		if (wi::input::Press(wi::input::KEYBOARD_BUTTON_ESCAPE))
+		{
+			main_dock_layout = main_dock_split_layout_before_drag;
+			main_dock_layout_customized = true;
+			main_dock_split_dragging = false;
+			main_dock_split_drag_path.clear();
+			main_dock_last_screen_width = -1;
+			UpdateMainDockLayout();
+			return;
+		}
+		const auto split_it = std::find_if(main_dock_geometry.splits.begin(), main_dock_geometry.splits.end(),
+			[this](const Dock::SplitBounds& split) { return split.path == main_dock_split_drag_path; });
+		if (left_down && split_it != main_dock_geometry.splits.end())
+		{
+			const bool horizontal = split_it->kind == Dock::Kind::Horizontal;
+			const float available = std::max(1.0f, (horizontal ? split_it->container.width : split_it->container.height) - 2.0f);
+			const float coordinate = horizontal ? pointer.x - split_it->container.x : pointer.y - split_it->container.y;
+			const float fraction = std::clamp(coordinate / available,
+				split_it->minimum_fraction, split_it->maximum_fraction);
+			if (main_dock_layout.ResizeAt(main_dock_split_drag_path, fraction))
+			{
+				main_dock_last_screen_width = -1;
+				UpdateMainDockLayout();
+			}
+			return;
+		}
+		if (!left_down)
+		{
+			main->config.GetSection("layout").Set("main_dock_customized", true);
+			main->config.GetSection("layout").Set("main_dock", EncodeMainDockConfig(main_dock_layout.Serialize()));
+			main_dock_split_dragging = false;
+			main_dock_split_drag_path.clear();
+			main_dock_last_screen_width = -1;
+			UpdateMainDockLayout();
+		}
+		return;
+	}
+
+	const auto hit_button = [&](const wi::gui::Button& button) {
+		const XMFLOAT2 position = button.GetPos();
+		const XMFLOAT2 size = button.GetSize();
+		return button.IsVisible() && pointer.x >= position.x && pointer.x < position.x + size.x &&
+			pointer.y >= position.y && pointer.y < position.y + size.y;
+	};
+	if (!main_dock_panel_dragging && wi::input::Press(wi::input::MOUSE_BUTTON_LEFT))
+	{
+		for (std::size_t stack_index = 0; stack_index < main_dock_geometry.stacks.size() && stack_index < mainDockTabBarsWnd.size(); ++stack_index)
+		{
+			if (main_dock_panel_dragging)
+				break;
+			const auto& stack_bounds = main_dock_geometry.stacks[stack_index];
+			const Dock::Node* stack = FindMainDockTabStack(stack_bounds.anchor);
+			if (stack == nullptr)
+				continue;
+			for (const auto& panel : stack->tabs)
+			{
+				const int panel_index = MainDockPanelIndex(panel);
+				if (panel_index < 0 || !hit_button(mainDockTabButtons[stack_index][std::size_t(panel_index)]))
+					continue;
+				main_dock_panel_dragging = true;
+				main_dock_panel_drag_source = panel;
+				main_dock_panel_drag_source_is_tab = true;
+				main_dock_panel_drag_origin = pointer;
+				main_dock_panel_previous_active = stack->active;
+				break;
+			}
+			if (main_dock_panel_dragging)
+				break;
+		}
+		if (!main_dock_panel_dragging)
+		{
+			for (const auto& measured_stack : main_dock_geometry.stacks)
+			{
+				const auto& rect = measured_stack.bounds;
+				if (pointer.x < rect.x || pointer.x >= rect.x + rect.width ||
+					pointer.y < rect.y || pointer.y >= rect.y + editor_bottom_panel_tabs_height)
+					continue;
+				const Dock::Node* stack = FindMainDockTabStack(measured_stack.anchor);
+				if (stack == nullptr || stack->active.empty())
+					continue;
+				main_dock_panel_dragging = true;
+				main_dock_panel_drag_source = stack->active;
+				main_dock_panel_drag_source_is_tab = false;
+				main_dock_panel_drag_origin = pointer;
+				main_dock_panel_previous_active = stack->active;
+				break;
+			}
+		}
+	}
+	if (!main_dock_panel_dragging)
+		return;
+
+	if (wi::input::Press(wi::input::KEYBOARD_BUTTON_ESCAPE))
+	{
+		main_dock_panel_cancelled = true;
+		mainDockDropPreviewWnd.SetVisible(false);
+		mainDockTabDropMarkerWnd.SetVisible(false);
+	}
+	if (!main_dock_panel_cancelled && left_down)
+	{
+		const float dx = pointer.x - main_dock_panel_drag_origin.x;
+		const float dy = pointer.y - main_dock_panel_drag_origin.y;
+		if (dx * dx + dy * dy >= 36.0f)
+			main_dock_panel_dragged = true;
+		main_dock_panel_drop_target.clear();
+		main_dock_panel_drop_index = SIZE_MAX;
+		mainDockDropPreviewWnd.SetVisible(false);
+		mainDockTabDropMarkerWnd.SetVisible(false);
+		if (main_dock_panel_dragged)
+		{
+			for (std::size_t stack_index = 0; stack_index < main_dock_geometry.stacks.size(); ++stack_index)
+			{
+				const auto& stack_bounds = main_dock_geometry.stacks[stack_index];
+				const auto& rect = stack_bounds.bounds;
+				if (stack_bounds.anchor.empty() || pointer.x < rect.x || pointer.x >= rect.x + rect.width ||
+					pointer.y < rect.y || pointer.y >= rect.y + rect.height || rect.width <= 0 || rect.height <= 0)
+					continue;
+				const Dock::Node* target_stack = FindMainDockTabStack(stack_bounds.anchor);
+				if (target_stack == nullptr)
+					continue;
+				const auto source_it = std::find(target_stack->tabs.begin(), target_stack->tabs.end(), main_dock_panel_drag_source);
+				if (source_it != target_stack->tabs.end())
+				{
+					if (pointer.y >= rect.y && pointer.y < rect.y + editor_bottom_panel_tabs_height &&
+						target_stack->tabs.size() > 1)
+					{
+						const std::size_t source_index = std::size_t(source_it - target_stack->tabs.begin());
+						std::vector<std::string> remaining = target_stack->tabs;
+						remaining.erase(remaining.begin() + source_index);
+						std::size_t slot = remaining.size();
+						float tab_x = rect.x + 4.0f;
+						for (std::size_t i = 0; i < target_stack->tabs.size(); ++i)
+						{
+							if (i == source_index) continue;
+							const int item_index = MainDockPanelIndex(target_stack->tabs[i]);
+						const float width = item_index == 2 ? 156.0f : item_index == 3 ? 132.0f : 156.0f;
+						if (pointer.x < tab_x + width * 0.5f)
+						{
+							slot = std::size_t(std::find(remaining.begin(), remaining.end(), target_stack->tabs[i]) - remaining.begin());
+							break;
+						}
+						tab_x += width + 2.0f;
+					}
+					const std::size_t insertion = std::min(slot, remaining.size());
+					if (insertion != source_index)
+					{
+						float marker_x = rect.x + 3.0f;
+						for (std::size_t i = 0; i < insertion; ++i)
+						{
+							const int item_index = MainDockPanelIndex(remaining[i]);
+							marker_x += (item_index == 2 ? 156.0f : item_index == 3 ? 132.0f : 156.0f) + 2.0f;
+						}
+						mainDockTabDropMarkerWnd.SetPos(XMFLOAT2(marker_x, rect.y + 1.0f));
+						mainDockTabDropMarkerWnd.SetSize(XMFLOAT2(2.0f, editor_bottom_panel_tabs_height - 2.0f));
+						mainDockTabDropMarkerWnd.SetVisible(true);
+						main_dock_panel_drop_target = remaining.front();
+						main_dock_panel_drop = Dock::Drop::Center;
+						main_dock_panel_drop_index = insertion;
+					}
+					break;
+				}
+				}
+
+				const float u = (pointer.x - rect.x) / rect.width;
+				const float v = (pointer.y - rect.y) / rect.height;
+				Dock::Drop drop = Dock::Drop::Center;
+				Dock::Rect preview = rect;
+				if (u < 0.22f)
+				{
+					drop = Dock::Drop::Left;
+					preview.width *= 0.5f;
+				}
+				else if (u > 0.78f)
+				{
+					drop = Dock::Drop::Right;
+					preview.x += preview.width * 0.5f;
+					preview.width *= 0.5f;
+				}
+				else if (v < 0.22f)
+				{
+					drop = Dock::Drop::Top;
+					preview.height *= 0.5f;
+				}
+				else if (v > 0.78f)
+				{
+					drop = Dock::Drop::Bottom;
+					preview.y += preview.height * 0.5f;
+					preview.height *= 0.5f;
+				}
+				else
+				{
+					preview.x += 4.0f;
+					preview.y += 4.0f;
+					preview.width = std::max(0.0f, preview.width - 8.0f);
+					preview.height = std::max(0.0f, preview.height - 8.0f);
+				}
+				Dock candidate = main_dock_layout;
+				Dock::Geometry candidate_geometry;
+				const float screen_width = std::max(0.0f, GetLogicalWidth());
+				const float screen_height = std::max(0.0f, GetLogicalHeight());
+				const bool compact_layout = screen_width < editor_compact_layout_threshold;
+				const float header_height = compact_layout ? editor_workspace_compact_header_height : editor_workspace_header_height;
+				const bool candidate_valid = candidate.Move(main_dock_panel_drag_source, stack_bounds.anchor, drop) &&
+					candidate.Measure({0, header_height, screen_width, std::max(0.0f, screen_height - header_height)}, 2.0f,
+						[this](std::string_view panel) -> Dock::Size {
+							if (panel == main_dock_viewport_id) return {320, 180 + editor_bottom_panel_tabs_height};
+						if (panel == main_dock_components_id) return {260, 180 + editor_bottom_panel_tabs_height};
+						if (panel == main_dock_content_id)
+							return {320, contentBrowserWnd.IsCollapsed() ? contentBrowserWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
+						if (panel == main_dock_output_id)
+							return {320, outputLogWnd.IsCollapsed() ? outputLogWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
+						return {};
+						}, candidate_geometry);
+				if (!candidate_valid)
+					continue;
+
+				main_dock_panel_drop_target = stack_bounds.anchor;
+				main_dock_panel_drop = drop;
+				main_dock_panel_drop_index = SIZE_MAX;
+				mainDockDropPreviewWnd.SetPos(XMFLOAT2(preview.x, preview.y));
+				mainDockDropPreviewWnd.SetSize(XMFLOAT2(preview.width, preview.height));
+				mainDockDropPreviewWnd.SetColor(wi::Color(68, 133, 199, 105), wi::gui::WIDGET_ID_WINDOW_BASE);
+				if (!mainDockDropPreviewWnd.IsVisible())
+					mainDockDropPreviewWnd.priority_change = true;
+				mainDockDropPreviewWnd.SetVisible(true);
+				break;
+		}
+		}
+		return;
+	}
+
+	if (main_dock_panel_cancelled)
+	{
+		if (!left_down)
+		{
+			main_dock_tab_suppress_click = true;
+			clear_drag();
+		}
+		return;
+	}
+	if (!left_down && !main_dock_panel_dragged && main_dock_panel_drag_source_is_tab)
+	{
+		const std::string clicked_panel = main_dock_panel_drag_source;
+		main_dock_tab_suppress_click = true;
+		clear_drag();
+		ActivateMainDockPanel(clicked_panel);
+		return;
+	}
+
+	if (main_dock_panel_dragged && !main_dock_panel_drop_target.empty() &&
+		main_dock_layout.Move(main_dock_panel_drag_source, main_dock_panel_drop_target,
+			main_dock_panel_drop, main_dock_panel_drop_index))
+	{
+		main_dock_keyboard_active_panel = main_dock_panel_drag_source;
+		main_dock_layout_customized = true;
+		main->config.GetSection("layout").Set("main_dock_customized", true);
+		SyncMainDockPanelVisibility();
+		main_dock_last_screen_width = -1;
+		main_dock_tab_suppress_click = true;
+	}
+	clear_drag();
+	if (main_dock_layout_customized)
+		UpdateMainDockLayout();
+}
+
+void EditorComponent::UpdateMainDockLayout(bool reset)
+{
+	if (componentsWnd.editor == nullptr || contentBrowserWnd.editor == nullptr || outputLogWnd.editor == nullptr)
+		return;
+
+	using Dock = bitforge::editor::DockLayout;
+	using Node = Dock::Node;
+	using Kind = Dock::Kind;
+	constexpr float divider = 2.0f;
+	const float screen_width = std::max(0.0f, GetLogicalWidth());
+	const float screen_height = std::max(0.0f, GetLogicalHeight());
+	const bool compact_layout = screen_width < editor_compact_layout_threshold;
+	const float header_height = compact_layout ? editor_workspace_compact_header_height : editor_workspace_header_height;
+	const float workspace_height = std::max(0.0f, screen_height - header_height);
+	auto& layout_config = main->config.GetSection("layout");
+
+	if (!main_dock_layout_initialized)
+	{
+		main_dock_components_open = layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true;
+		const bool legacy_bottom_open = contentBrowserWnd.IsVisible() || outputLogWnd.IsVisible();
+		main_dock_content_open = layout_config.Has("main_dock_content_open") ?
+			layout_config.GetBool("main_dock_content_open") : legacy_bottom_open;
+		main_dock_output_open = layout_config.Has("main_dock_output_open") ?
+			layout_config.GetBool("main_dock_output_open") : legacy_bottom_open;
+		main_dock_bottom_open = main_dock_content_open || main_dock_output_open;
+		layout_config.Set("main_dock_bottom_open", main_dock_bottom_open);
+	}
+	const bool components_open = main_dock_components_open;
+	const bool bottom_open = main_dock_bottom_open;
+	const bool rebuild = reset || !main_dock_layout_initialized;
+	if (rebuild)
+	{
+		Dock candidate;
+		bool loaded = false;
+		bool loaded_customized = false;
+		if (!reset && layout_config.Has("main_dock"))
+		{
+			Dock saved;
+			std::string serialized;
+			if (DecodeMainDockConfig(layout_config.GetText("main_dock"), serialized) &&
+				Dock::Deserialize(serialized, saved))
+			{
+				serialized_main_dock_layout = serialized;
+				std::set<std::string> saved_panels;
+				auto collect = [&](auto&& self, const Node& node) -> void {
+					if (node.kind == Kind::Tabs)
+					{
+						saved_panels.insert(node.tabs.begin(), node.tabs.end());
+						return;
+					}
+					for (const auto& child : node.children)
+						self(self, child);
+				};
+				collect(collect, saved.Root());
+				std::set<std::string> expected{std::string(main_dock_viewport_id)};
+				if (components_open) expected.insert(std::string(main_dock_components_id));
+				if (main_dock_content_open) expected.insert(std::string(main_dock_content_id));
+				if (main_dock_output_open) expected.insert(std::string(main_dock_output_id));
+				if (saved_panels == expected)
+				{
+					candidate = std::move(saved);
+					loaded = true;
+					loaded_customized = layout_config.GetBool("main_dock_customized");
+				}
+			}
+		}
+
+		if (!loaded)
+		{
+			Node viewport;
+			viewport.tabs = {std::string(main_dock_viewport_id)};
+			viewport.active = std::string(main_dock_viewport_id);
+			Node left = std::move(viewport);
+			if (bottom_open)
+			{
+				Node bottom;
+				if (main_dock_content_open) bottom.tabs.push_back(std::string(main_dock_content_id));
+				if (main_dock_output_open) bottom.tabs.push_back(std::string(main_dock_output_id));
+				if (layout_config.GetText("main_dock_bottom_order") == "output.log,content.browser")
+					std::reverse(bottom.tabs.begin(), bottom.tabs.end());
+				bottom.active = contentBrowserWnd.IsVisible() ? std::string(main_dock_content_id) :
+					outputLogWnd.IsVisible() ? std::string(main_dock_output_id) : bottom.tabs.front();
+				const float panel_height = contentBrowserWnd.IsVisible() ?
+					(contentBrowserWnd.IsCollapsed() ? contentBrowserWnd.GetControlSize() : ContentBrowserDockHeight(screen_height, content_browser_dock_height)) :
+					(outputLogWnd.IsCollapsed() ? outputLogWnd.GetControlSize() : ContentBrowserDockHeight(screen_height, output_log_dock_height));
+				const float split_space = std::max(1.0f, workspace_height - divider);
+				Node vertical;
+				vertical.kind = Kind::Vertical;
+				vertical.fraction = std::clamp((workspace_height - divider - panel_height - editor_bottom_panel_tabs_height) / split_space,
+					0.05f, 0.95f);
+				vertical.children = {std::move(left), std::move(bottom)};
+				left = std::move(vertical);
+			}
+			Node root = std::move(left);
+			if (components_open)
+			{
+				Node components;
+				components.tabs = {std::string(main_dock_components_id)};
+				components.active = std::string(main_dock_components_id);
+				const float split_space = std::max(1.0f, screen_width - divider);
+				const float requested_width = std::max(260.0f, componentsWnd.GetSize().x);
+				const float component_width = std::min(requested_width, std::max(260.0f, screen_width - 322.0f));
+				Node horizontal;
+				horizontal.kind = Kind::Horizontal;
+				horizontal.fraction = std::clamp((screen_width - divider - component_width) / split_space, 0.05f, 0.95f);
+				horizontal.children = {std::move(root), std::move(components)};
+				root = std::move(horizontal);
+			}
+			if (!candidate.Reset(std::move(root)))
+				return;
+		}
+
+		main_dock_layout = std::move(candidate);
+		main_dock_layout_initialized = true;
+		main_dock_layout_customized = loaded_customized;
+		if (reset || !loaded)
+		{
+			layout_config.Set("main_dock_customized", false);
+			main_dock_layout_customized = false;
+		}
+		main_dock_last_screen_width = -1;
+		main_dock_last_screen_height = -1;
+		main_dock_last_header_height = -1;
+		main_dock_last_components_width = -1;
+		main_dock_last_bottom_height = -1;
+		main_dock_last_active_bottom.clear();
+		SyncMainDockPanelVisibility();
+	}
+
+	componentsWnd.controls = main_dock_layout_customized ?
+		wi::gui::Window::WindowControls::DISABLE_TITLE_BAR :
+		wi::gui::Window::WindowControls::RESIZE_LEFT | wi::gui::Window::WindowControls::DISABLE_TITLE_BAR;
+	const auto bottom_controls = wi::gui::Window::WindowControls::CLOSE |
+		wi::gui::Window::WindowControls::COLLAPSE |
+		(main_dock_layout_customized ? wi::gui::Window::WindowControls::NONE :
+			wi::gui::Window::WindowControls::RESIZE_TOP);
+	contentBrowserWnd.controls = bottom_controls;
+	outputLogWnd.controls = bottom_controls;
+
+	const float component_width = components_open ? std::max(0.0f, componentsWnd.GetSize().x) : 0.0f;
+	float bottom_panel_height = ContentBrowserDockHeight(screen_height,
+		contentBrowserWnd.IsVisible() ? content_browser_dock_height : output_log_dock_height);
+	if (contentBrowserWnd.IsVisible() && contentBrowserWnd.IsCollapsed())
+		bottom_panel_height = contentBrowserWnd.GetControlSize();
+	else if (outputLogWnd.IsVisible() && outputLogWnd.IsCollapsed())
+		bottom_panel_height = outputLogWnd.GetControlSize();
+	const bool dimensions_changed = std::abs(main_dock_last_screen_width - screen_width) > 0.5f ||
+		std::abs(main_dock_last_screen_height - screen_height) > 0.5f ||
+		std::abs(main_dock_last_header_height - header_height) > 0.5f ||
+		std::abs(main_dock_last_components_width - component_width) > 0.5f ||
+		std::abs(main_dock_last_bottom_height - bottom_panel_height) > 0.5f;
+	if (!reset && !dimensions_changed)
+		return;
+
+	if (!main_dock_layout_customized && components_open && main_dock_layout.Root().kind == Kind::Horizontal)
+	{
+		const float split_space = std::max(1.0f, screen_width - divider);
+		const float desired = std::clamp((screen_width - divider - component_width) / split_space, 0.05f, 0.95f);
+		main_dock_layout.ResizeAt({}, desired);
+	}
+	if (!main_dock_layout_customized && bottom_open)
+	{
+		const Node& root = main_dock_layout.Root();
+		const Node* vertical = &root;
+		std::vector<std::size_t> path;
+		if (components_open && root.kind == Kind::Horizontal)
+		{
+			vertical = &root.children[0];
+			path.push_back(0);
+		}
+		if (vertical->kind == Kind::Vertical)
+		{
+			const float split_space = std::max(1.0f, workspace_height - divider);
+			const float desired = std::clamp((workspace_height - divider - bottom_panel_height - editor_bottom_panel_tabs_height) / split_space,
+				0.05f, 0.95f);
+			main_dock_layout.ResizeAt(path, desired);
+		}
+	}
+
+	Dock::Geometry measured;
+	auto minimum_size = [this](std::string_view panel) -> Dock::Size {
+		if (panel == main_dock_viewport_id) return {320, 180 + editor_bottom_panel_tabs_height};
+		if (panel == main_dock_components_id) return {260, 180 + editor_bottom_panel_tabs_height};
+		if (panel == main_dock_content_id)
+			return {320, contentBrowserWnd.IsCollapsed() ? contentBrowserWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
+		if (panel == main_dock_output_id)
+			return {320, outputLogWnd.IsCollapsed() ? outputLogWnd.GetControlSize() + editor_bottom_panel_tabs_height : 120};
+		return {};
+	};
+	bool measured_ok = main_dock_layout.Measure({0, header_height, screen_width, workspace_height}, divider, minimum_size, measured);
+	if (!measured_ok)
+	{
+		measured_ok = main_dock_layout.Measure({0, header_height, screen_width, workspace_height}, divider,
+			[](std::string_view) -> Dock::Size { return {64, 64}; }, measured);
+	}
+	if (!measured_ok)
+	{
+		main_dock_geometry = {};
+		main_viewport_rect = {};
+		for (auto& tab_bar : mainDockTabBarsWnd) tab_bar.SetVisible(false);
+		return;
+	}
+	main_dock_geometry = std::move(measured);
+
+	std::size_t splitter_index = 0;
+	if (main_dock_layout_customized)
+	{
+		for (const auto& split : main_dock_geometry.splits)
+		{
+			if (splitter_index >= mainDockSplittersWnd.size())
+				break;
+			auto& splitter = mainDockSplittersWnd[splitter_index++];
+			if (split.kind == Kind::Horizontal)
+			{
+				splitter.SetPos(XMFLOAT2(split.bounds.x - 1.0f, split.container.y));
+				splitter.SetSize(XMFLOAT2(4.0f, split.container.height));
+			}
+			else
+			{
+				splitter.SetPos(XMFLOAT2(split.container.x, split.bounds.y - 1.0f));
+				splitter.SetSize(XMFLOAT2(split.container.width, 4.0f));
+			}
+			if (!splitter.IsVisible()) splitter.priority_change = true;
+			splitter.SetVisible(true);
+		}
+	}
+	for (; splitter_index < mainDockSplittersWnd.size(); ++splitter_index)
+		mainDockSplittersWnd[splitter_index].SetVisible(false);
+
+	mainViewportDockHeaderWnd.SetVisible(false);
+	bottomPanelTabsWnd.SetVisible(false);
+	main_viewport_rect = {};
+	for (std::size_t stack_index = 0; stack_index < mainDockTabBarsWnd.size(); ++stack_index)
+	{
+		auto& tab_bar = mainDockTabBarsWnd[stack_index];
+		if (stack_index >= main_dock_geometry.stacks.size())
+		{
+			tab_bar.SetVisible(false);
+			for (auto& button : mainDockTabButtons[stack_index]) button.SetVisible(false);
+			continue;
+		}
+		const auto& measured_stack = main_dock_geometry.stacks[stack_index];
+		const Dock::Node* tabs = FindMainDockTabStack(measured_stack.anchor);
+		if (tabs == nullptr || tabs->tabs.empty())
+		{
+			tab_bar.SetVisible(false);
+			for (auto& button : mainDockTabButtons[stack_index]) button.SetVisible(false);
+			continue;
+		}
+
+		const Dock::Rect& bounds = measured_stack.bounds;
+		const float tab_height = std::min(editor_bottom_panel_tabs_height, bounds.height);
+		tab_bar.SetPos(XMFLOAT2(bounds.x, bounds.y));
+		tab_bar.SetSize(XMFLOAT2(bounds.width, tab_height));
+		if (!tab_bar.IsVisible()) tab_bar.priority_change = true;
+		tab_bar.SetVisible(true);
+		for (auto& button : mainDockTabButtons[stack_index])
+			button.SetVisible(false);
+		float tab_x = 4.0f;
+		for (const auto& panel : tabs->tabs)
+		{
+			const int panel_index = MainDockPanelIndex(panel);
+			if (panel_index < 0)
+				continue;
+			auto& button = mainDockTabButtons[stack_index][std::size_t(panel_index)];
+			button.SetVisible(true);
+			const float requested_width = panel_index == 2 ? 156.0f : panel_index == 3 ? 132.0f : 156.0f;
+			const float button_width = std::max(0.0f, std::min(requested_width, bounds.width - tab_x - 4.0f));
+			button.SetPos(XMFLOAT2(tab_x, 1.0f));
+			button.SetSize(XMFLOAT2(button_width, std::max(0.0f, tab_height - 2.0f)));
+			const bool active = tabs->active == panel;
+			button.SetColor(active ? wi::Color(48, 83, 125, 255) : wi::Color(31, 40, 54, 255), wi::gui::WIDGETSTATE::IDLE);
+			button.SetColor(active ? wi::Color(62, 105, 156, 255) : wi::Color(47, 61, 82, 255), wi::gui::WIDGETSTATE::FOCUS);
+			button.SetColor(active ? wi::Color(39, 69, 105, 255) : wi::Color(24, 32, 44, 255), wi::gui::WIDGETSTATE::ACTIVE);
+			tab_x += button_width + 2.0f;
+		}
+
+		const float body_height = std::max(0.0f, bounds.height - tab_height);
+		const XMFLOAT2 body_position(bounds.x, bounds.y + tab_height);
+		const std::string& active_panel = tabs->active;
+		if (active_panel == main_dock_viewport_id)
+		{
+			main_viewport_rect = {bounds.x, body_position.y, bounds.width, body_height};
+		}
+		else if (active_panel == main_dock_components_id && componentsWnd.IsVisible())
+		{
+			if (std::abs(componentsWnd.scale_local.x - bounds.width) > 0.5f ||
+				std::abs(componentsWnd.scale_local.y - body_height) > 0.5f)
+			{
+				componentsWnd.SetSize(XMFLOAT2(bounds.width, body_height));
+				componentsWnd.ResizeLayout();
+			}
+			const XMFLOAT2 current = componentsWnd.GetPos();
+			if (std::abs(current.x - body_position.x) > 0.5f || std::abs(current.y - body_position.y) > 0.5f)
+				componentsWnd.SetPos(body_position);
+		}
+		else if (active_panel == main_dock_content_id && contentBrowserWnd.IsVisible())
+		{
+			if (!contentBrowserWnd.IsCollapsed() &&
+				(std::abs(contentBrowserWnd.scale_local.x - bounds.width) > 0.5f ||
+				 std::abs(contentBrowserWnd.scale_local.y - body_height) > 0.5f))
+			{
+				contentBrowserWnd.SetSize(XMFLOAT2(bounds.width, body_height));
+				contentBrowserWnd.ResizeLayout();
+			}
+			const XMFLOAT2 current = contentBrowserWnd.GetPos();
+			if (std::abs(current.x - body_position.x) > 0.5f || std::abs(current.y - body_position.y) > 0.5f)
+				contentBrowserWnd.SetPos(body_position);
+		}
+		else if (active_panel == main_dock_output_id && outputLogWnd.IsVisible())
+		{
+			if (!outputLogWnd.IsCollapsed() &&
+				(std::abs(outputLogWnd.scale_local.x - bounds.width) > 0.5f ||
+				 std::abs(outputLogWnd.scale_local.y - body_height) > 0.5f))
+			{
+				outputLogWnd.SetSize(XMFLOAT2(bounds.width, body_height));
+				outputLogWnd.ResizeLayout();
+			}
+			const XMFLOAT2 current = outputLogWnd.GetPos();
+			if (std::abs(current.x - body_position.x) > 0.5f || std::abs(current.y - body_position.y) > 0.5f)
+				outputLogWnd.SetPos(body_position);
+		}
+	}
+
+	main_dock_last_screen_width = screen_width;
+	main_dock_last_screen_height = screen_height;
+	main_dock_last_header_height = header_height;
+	main_dock_last_components_width = components_open ? componentsWnd.GetSize().x : 0.0f;
+	main_dock_last_bottom_height = bottom_panel_height;
+	const std::string encoded = main_dock_layout.Serialize();
+	if (encoded != serialized_main_dock_layout)
+	{
+		layout_config.Set("main_dock", EncodeMainDockConfig(encoded));
+		serialized_main_dock_layout = encoded;
+	}
+	const auto* content_tabs = FindMainDockTabStack(main_dock_content_id);
+	const auto* output_tabs = FindMainDockTabStack(main_dock_output_id);
+	if (content_tabs != nullptr && content_tabs == output_tabs)
+	{
+		std::string bottom_order;
+		for (const auto& panel : content_tabs->tabs)
+		{
+			if (panel != main_dock_content_id && panel != main_dock_output_id)
+				continue;
+			if (!bottom_order.empty())
+				bottom_order.push_back(',');
+			bottom_order += panel;
+		}
+		if (bottom_order == "content.browser,output.log" || bottom_order == "output.log,content.browser")
+			layout_config.Set("main_dock_bottom_order", bottom_order);
+	}
+}
+
+void EditorComponent::ResetMainLayout()
+{
+	main->config.GetSection("layout").Set("main_dock_bottom_order", "content.browser,output.log");
+	main->config.GetSection("layout").Set("main_dock_customized", false);
+	main_dock_layout_customized = false;
+	content_browser_dock_height = ContentBrowserDockHeight(GetLogicalHeight());
+	output_log_dock_height = ContentBrowserDockHeight(GetLogicalHeight());
+	componentsWnd.entityTree.SetSize(XMFLOAT2(300, 300));
+	componentsWnd.SetSize(XMFLOAT2(338, componentsWnd.GetSize().y));
+	componentsWnd.ResizeLayout();
+	contentBrowserWnd.SetCollapsed(false);
+	outputLogWnd.SetCollapsed(false);
+	main->config.GetSection("layout").Set("content_browser.height", content_browser_dock_height);
+	main->config.GetSection("layout").Set("output_log.height", output_log_dock_height);
+	SetComponentsVisible(true);
+	SetContentBrowserVisible(false);
+	SetOutputLogVisible(false);
+	UpdateMainDockLayout(true);
+}
+
 void EditorComponent::Load()
 {
 	wi::Timer timer;
 
 	is_2D_mode = main->config.GetBool("2D_mode");
+	if (main->config.GetSection("layout").Has("content_browser.height"))
+		content_browser_dock_height = main->config.GetSection("layout").GetFloat("content_browser.height");
+	if (main->config.GetSection("layout").Has("output_log.height"))
+		output_log_dock_height = main->config.GetSection("layout").GetFloat("output_log.height");
 
 	//Load hotkeys here
 	HotkeyRemap(main);
@@ -586,9 +1647,148 @@ void EditorComponent::Load()
 
 	topmenuWnd.Create("", wi::gui::Window::WindowControls::NONE);
 	topmenuWnd.SetShadowRadius(2);
+	topmenuWnd.SetColor(wi::Color(25, 33, 47, 255), wi::gui::WIDGETSTATE::IDLE);
 	GetGUI().AddWidget(&topmenuWnd);
 	topmenuWnd.scrollbar_horizontal.Detach();
 	topmenuWnd.scrollbar_vertical.Detach();
+
+	auto createMenu = [this](wi::gui::ComboBox& menu, const std::string& title,
+		std::vector<std::string> labels, std::vector<std::function<void()>> commands)
+	{
+		menu.Create(title);
+		menu.AddItem(title, 0);
+		for (std::size_t index = 0; index < labels.size(); ++index)
+			menu.AddItem(labels[index], index + 1);
+		menu.SetDropArrowEnabled(false);
+		menu.SetFixedDropWidth(220);
+		menu.SetMaxVisibleItemCount(12);
+		menu.SetShadowRadius(0);
+		menu.SetColor(wi::Color(32, 42, 58, 255), wi::gui::WIDGETSTATE::IDLE);
+		menu.SetColor(wi::Color(50, 72, 101, 255), wi::gui::WIDGETSTATE::FOCUS);
+		menu.SetColor(wi::Color(74, 124, 193, 255), wi::gui::WIDGETSTATE::ACTIVE);
+		menu.SetTooltip(title + " menu");
+		menu.SetLocalizationEnabled(false);
+		auto* menu_ptr = &menu;
+		menu.OnSelect([this, menu_ptr, commands = std::move(commands)](wi::gui::EventArgs args) {
+			menu_ptr->SetSelectedWithoutCallback(0);
+			if (menu_ptr == &fileMenu && args.userdata >= 1000)
+			{
+				const auto recent_index = std::size_t(args.userdata - 1000);
+				if (recent_index < recentFilenames.size())
+					Open(recentFilenames[recentFilenames.size() - recent_index - 1]);
+				return;
+			}
+			if (args.userdata > 0 && args.userdata <= commands.size())
+				commands[std::size_t(args.userdata - 1)]();
+		});
+		topmenuWnd.AddWidget(&menu);
+	};
+	auto toggleProfiler = [this] {
+		const bool enable = !profilerWnd.IsVisible() || !wi::profiler::IsEnabled();
+		profilerWnd.SetVisible(enable);
+		wi::profiler::SetEnabled(enable);
+	};
+	createMenu(fileMenu, "File",
+		{"New Scene", "Open...", "Save (Ctrl+S)", "Save As... (Ctrl+Shift+S)", "Create Project", "Exit"},
+		{
+			[this] { NewScene(); },
+			[this] { OpenFileDialog(); },
+			[this] {
+				const auto& scene = GetCurrentEditorScene();
+				if (scene.path.empty()) SaveAs(); else Save(scene.path);
+			},
+			[this] { SaveAs(); },
+			[this] { projectCreatorWnd.SetVisible(true); },
+			[this] { main->Exit(); },
+		});
+	createMenu(editMenu, "Edit", {"Undo (Ctrl+Z)", "Redo (Ctrl+Y)"},
+		{
+			[this] {
+				if (GetCurrentEditorScene().historyPos >= 0)
+				{
+					ConsumeHistoryOperation(true);
+					componentsWnd.RefreshEntityTree();
+				}
+			},
+			[this] {
+				const auto& scene = GetCurrentEditorScene();
+				if (scene.historyPos < int(scene.history.size()) - 1)
+				{
+					ConsumeHistoryOperation(false);
+					componentsWnd.RefreshEntityTree();
+				}
+			},
+		});
+	createMenu(windowMenu, "Window",
+		{"Outliner and Details", "Content Browser", "Reset Main Layout", "[ ] Output Log", "Profiler", "General Settings",
+			"Graphics Settings", "Camera Settings", "Material Browser", "Paint Tool", "Project Creator", "Theme Editor"},
+		{
+			[this] { SetComponentsVisible(!componentsWnd.IsVisible()); },
+			[this] { SetContentBrowserVisible(!contentBrowserWnd.IsVisible()); },
+			[this] { ResetMainLayout(); },
+			[this] { SetOutputLogVisible(!outputLogWnd.IsVisible()); },
+			[toggleProfiler] { toggleProfiler(); },
+			[this] { generalWnd.SetVisible(!generalWnd.IsVisible()); },
+			[this] { graphicsWnd.SetVisible(!graphicsWnd.IsVisible()); },
+			[this] { cameraWnd.SetVisible(!cameraWnd.IsVisible()); },
+			[this] { materialPickerWnd.SetVisible(!materialPickerWnd.IsVisible()); },
+			[this] { paintToolWnd.SetVisible(!paintToolWnd.IsVisible()); },
+			[this] { projectCreatorWnd.SetVisible(!projectCreatorWnd.IsVisible()); },
+			[this] { themeEditorWnd.SetVisible(!themeEditorWnd.IsVisible()); },
+		});
+	windowMenu.SetMaxVisibleItemCount(14);
+	createMenu(toolsMenu, "Tools", {"2D Mode", "Theme Editor", "Full Screen"},
+		{
+			[this] { Set2DMode(!is_2D_mode); },
+			[this] { themeEditorWnd.SetVisible(!themeEditorWnd.IsVisible()); },
+			[this] {
+				const bool fullscreen = !main->config.GetBool("fullscreen");
+				main->config.Set("fullscreen", fullscreen);
+				wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fullscreen](uint64_t) {
+					main->SetFullScreen(fullscreen);
+				});
+			},
+		});
+	createMenu(helpMenu, "Help", {"About", "Report an Issue"},
+		{
+			[this] { aboutWindow.SetVisible(!aboutWindow.IsVisible()); },
+			[] { wi::helper::OpenUrl("https://github.com/DefSteam/BitForge-Engine/issues/new"); },
+		});
+	createMenu(toolbarOverflowMenu, "More",
+		{"Save As...", "Open...", "Content Browser", "Output Log", "Profiler", "Full Screen",
+			"Report an Issue", "About", "Exit", "Run Lua Script", "Stop Lua Scripts"},
+		{
+			[this] { SaveAs(); },
+			[this] { OpenFileDialog(); },
+			[this] { SetContentBrowserVisible(!contentBrowserWnd.IsVisible()); },
+			[this] { SetOutputLogVisible(!outputLogWnd.IsVisible()); },
+			toggleProfiler,
+			[this] {
+				const bool fullscreen = !main->config.GetBool("fullscreen");
+				main->config.Set("fullscreen", fullscreen);
+				wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this, fullscreen](uint64_t) {
+					main->SetFullScreen(fullscreen);
+				});
+			},
+			[] { wi::helper::OpenUrl("https://github.com/DefSteam/BitForge-Engine/issues/new"); },
+			[this] { aboutWindow.SetVisible(!aboutWindow.IsVisible()); },
+			[this] { main->Exit(); },
+			[this] {
+				if (last_script_path.empty() || !wi::helper::FileExists(last_script_path))
+				{
+					SetContentBrowserVisible(true);
+					contentBrowserWnd.SetEnabled(true);
+				}
+				else
+				{
+					wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [this](uint64_t) {
+						wi::lua::RunFile(last_script_path);
+					});
+				}
+			},
+			[] { wi::lua::KillProcesses(); },
+		});
+	toolbarOverflowMenu.SetVisible(false);
 
 	generalButton.Create(ICON_GENERALOPTIONS);
 	generalButton.OnClick([this](wi::gui::EventArgs args) {
@@ -1111,8 +2311,7 @@ void EditorComponent::Load()
 	playButton.OnClick([this](wi::gui::EventArgs args) {
 		if (last_script_path.empty() || !wi::helper::FileExists(last_script_path))
 		{
-			contentBrowserWnd.RefreshContent();
-			contentBrowserWnd.SetVisible(true);
+			SetContentBrowserVisible(true);
 			contentBrowserWnd.SetEnabled(true);
 		}
 		else
@@ -1178,58 +2377,7 @@ void EditorComponent::Load()
 #endif // PLATFORM_WINDOWS_DESKTOP
 	openButton.SetColor(wi::Color(50, 100, 255, 180), wi::gui::WIDGETSTATE::IDLE);
 	openButton.SetColor(wi::Color(120, 160, 255, 255), wi::gui::WIDGETSTATE::FOCUS);
-	openButton.OnClick([this](wi::gui::EventArgs args) {
-		const uint64_t target_scene_id = GetCurrentEditorScene().id;
-		wi::helper::FileDialogParams params;
-		params.type = wi::helper::FileDialogParams::OPEN;
-		params.description = ".wiscene, .obj, .gltf, .glb, .vrm, .fbx, .ply, .lua, .mp4, .png, ...";
-		params.extensions.push_back("wiscene");
-		params.extensions.push_back("bf");
-		params.extensions.push_back("bfproj");
-		params.extensions.push_back("obj");
-		params.extensions.push_back("gltf");
-		params.extensions.push_back("glb");
-		params.extensions.push_back("vrm");
-		params.extensions.push_back("vrma");
-		params.extensions.push_back("fbx");
-		params.extensions.push_back("ply");
-		params.extensions.push_back("lua");
-		params.extensions.push_back("txt");
-		const auto ext_video = wi::resourcemanager::GetSupportedVideoExtensions();
-		for (auto& x : ext_video)
-		{
-			params.extensions.push_back(x);
-		}
-		const auto ext_sound = wi::resourcemanager::GetSupportedSoundExtensions();
-		for (auto& x : ext_sound)
-		{
-			params.extensions.push_back(x);
-		}
-		const auto ext_image = wi::resourcemanager::GetSupportedImageExtensions();
-		for (auto& x : ext_image)
-		{
-			params.extensions.push_back(x);
-		}
-		wi::helper::FileDialog(params, [=](const std::string& fileName) {
-			wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT, [=](uint64_t userdata) {
-				// Switch to the target scene before opening the file
-				const EditorScene* target = FindEditorSceneByID(target_scene_id);
-				if (target != nullptr)
-				{
-					// Find index and switch to that scene
-					for (int i = 0; i < (int)scenes.size(); ++i)
-					{
-						if (scenes[i].get() == target)
-						{
-							SetCurrentScene(i);
-							break;
-						}
-					}
-				}
-				Open(fileName);
-				});
-			});
-		});
+	openButton.OnClick([this](wi::gui::EventArgs args) { OpenFileDialog(); });
 	topmenuWnd.AddWidget(&openButton);
 
 
@@ -1241,11 +2389,7 @@ void EditorComponent::Load()
 	contentBrowserButton.SetColor(wi::Color(50, 100, 255, 180), wi::gui::WIDGETSTATE::IDLE);
 	contentBrowserButton.SetColor(wi::Color(120, 160, 255, 255), wi::gui::WIDGETSTATE::FOCUS);
 	contentBrowserButton.OnClick([this](wi::gui::EventArgs args) {
-		contentBrowserWnd.SetVisible(!contentBrowserWnd.IsVisible());
-		if (contentBrowserWnd.IsVisible())
-		{
-			contentBrowserWnd.RefreshContent();
-		}
+		SetContentBrowserVisible(!contentBrowserWnd.IsVisible());
 	});
 	topmenuWnd.AddWidget(&contentBrowserButton);
 
@@ -1270,9 +2414,8 @@ void EditorComponent::Load()
 	profilerButton.SetTooltip("View the profiler frame timings");
 	profilerButton.SetColor(wi::Color(50, 160, 200, 180), wi::gui::WIDGETSTATE::IDLE);
 	profilerButton.SetColor(wi::Color(120, 200, 200, 255), wi::gui::WIDGETSTATE::FOCUS);
-	profilerButton.OnClick([this](wi::gui::EventArgs args) {
-		profilerWnd.SetVisible(!wi::profiler::IsEnabled());
-		wi::profiler::SetEnabled(!wi::profiler::IsEnabled());
+	profilerButton.OnClick([toggleProfiler](wi::gui::EventArgs args) {
+		toggleProfiler();
 	});
 	topmenuWnd.AddWidget(&profilerButton);
 
@@ -1531,6 +2674,64 @@ void EditorComponent::Load()
 
 	contentBrowserWnd.Create(this);
 	GetGUI().AddWidget(&contentBrowserWnd);
+	outputLogWnd.Create(this);
+	GetGUI().AddWidget(&outputLogWnd);
+	bottomPanelTabsWnd.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	bottomPanelTabsWnd.SetVisible(false);
+	GetGUI().AddWidget(&bottomPanelTabsWnd);
+	mainViewportDockHeaderWnd.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	mainViewportDockHeaderWnd.SetVisible(false);
+	GetGUI().AddWidget(&mainViewportDockHeaderWnd);
+	mainDockTabDropMarkerWnd.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	mainDockTabDropMarkerWnd.SetColor(wi::Color(102, 190, 255, 255));
+	mainDockTabDropMarkerWnd.SetShadowRadius(0);
+	mainDockTabDropMarkerWnd.SetVisible(false);
+	for (std::size_t stack_index = 0; stack_index < mainDockTabBarsWnd.size(); ++stack_index)
+	{
+		auto& tab_bar = mainDockTabBarsWnd[stack_index];
+		tab_bar.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+		tab_bar.SetColor(wi::Color(25, 33, 47, 255), wi::gui::WIDGETSTATE::IDLE);
+		tab_bar.SetShadowRadius(0);
+		tab_bar.SetVisible(false);
+		for (std::size_t panel_index = 0; panel_index < main_dock_panel_ids.size(); ++panel_index)
+		{
+			auto& button = mainDockTabButtons[stack_index][panel_index];
+			button.Create(main_dock_panel_labels[panel_index]);
+			button.SetLocalizationEnabled(false);
+			button.SetTooltip("Click to activate this panel. Drag the tab to reorder or dock it in another stack.");
+			button.SetShadowRadius(0);
+			button.OnClick([this, panel_index](wi::gui::EventArgs) {
+				if (main_dock_tab_suppress_click)
+					return;
+				ActivateMainDockPanel(main_dock_panel_ids[panel_index]);
+				if (main_dock_panel_ids[panel_index] == main_dock_content_id)
+					contentBrowserWnd.RefreshContent();
+				else if (main_dock_panel_ids[panel_index] == main_dock_output_id)
+					outputLogWnd.RefreshLog();
+			});
+			tab_bar.AddWidget(&button);
+		}
+		GetGUI().AddWidget(&tab_bar);
+	}
+	GetGUI().AddWidget(&mainDockTabDropMarkerWnd);
+	mainDockDropPreviewWnd.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+	mainDockDropPreviewWnd.SetColor(wi::Color(68, 133, 199, 105), wi::gui::WIDGET_ID_WINDOW_BASE);
+	mainDockDropPreviewWnd.SetShadowRadius(0);
+	mainDockDropPreviewWnd.SetVisible(false);
+	GetGUI().AddWidget(&mainDockDropPreviewWnd);
+	for (auto& splitter : mainDockSplittersWnd)
+	{
+		splitter.Create("", wi::gui::Window::WindowControls::DISABLE_TITLE_BAR);
+		splitter.SetColor(wi::Color(74, 91, 112, 210), wi::gui::WIDGET_ID_WINDOW_BASE);
+		splitter.SetShadowRadius(0);
+		splitter.SetVisible(false);
+		GetGUI().AddWidget(&splitter);
+	}
+	auto& layout_config = main->config.GetSection("layout");
+	SetComponentsVisible(layout_config.Has("components.visible") ? layout_config.GetBool("components.visible") : true);
+	SetContentBrowserVisible(layout_config.Has("content_browser.visible") ? layout_config.GetBool("content_browser.visible") : false);
+	SetOutputLogVisible(layout_config.Has("output_log.visible") ? layout_config.GetBool("output_log.visible") : false);
+	UpdateMainDockLayout();
 
 	projectCreatorWnd.Create(this);
 	GetGUI().AddWidget(&projectCreatorWnd);
@@ -1567,6 +2768,7 @@ void EditorComponent::Load()
 			current_recent++;
 		}
 	}
+	UpdateRecentFilesMenu();
 
 	GraphicsDevice* device = GetDevice();
 
@@ -1680,6 +2882,56 @@ void EditorComponent::Update(float dt)
 			renderPath->Update(dt);
 		wi::profiler::EndRange(profrange);
 		return;
+	}
+	{
+		std::array<wi::gui::ComboBox*, 5> menus = { &fileMenu, &editMenu, &windowMenu, &toolsMenu, &helpMenu };
+		auto active = std::find_if(menus.begin(), menus.end(), [](const auto* menu) {
+			return menu->GetState() == wi::gui::WIDGETSTATE::ACTIVE;
+		});
+		const bool overflow_active = toolbarOverflowMenu.GetState() == wi::gui::WIDGETSTATE::ACTIVE;
+		if (active != menus.end() || overflow_active || !GetGUI().IsTyping())
+		{
+			if (wi::input::Press(wi::input::KEYBOARD_BUTTON_F10))
+			{
+				if (active != menus.end())
+					(*active)->Deactivate();
+				else if (overflow_active)
+					toolbarOverflowMenu.Deactivate();
+				else
+					fileMenu.Activate();
+			}
+			else if (active != menus.end() &&
+				(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
+			{
+				const int direction = wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT) ? 1 : -1;
+				const auto index = std::size_t(active - menus.begin());
+				(*active)->Deactivate();
+				menus[(index + menus.size() + direction) % menus.size()]->Activate();
+			}
+			else if (overflow_active &&
+				(wi::input::Press(wi::input::KEYBOARD_BUTTON_LEFT) || wi::input::Press(wi::input::KEYBOARD_BUTTON_RIGHT)))
+			{
+				toolbarOverflowMenu.Deactivate();
+			}
+			else if (wi::input::Down(wi::input::KEYBOARD_BUTTON_ALT))
+			{
+				wi::gui::ComboBox* requested = nullptr;
+				if (wi::input::Press(wi::input::BUTTON('F'))) requested = &fileMenu;
+				else if (wi::input::Press(wi::input::BUTTON('E'))) requested = &editMenu;
+				else if (wi::input::Press(wi::input::BUTTON('W'))) requested = &windowMenu;
+				else if (wi::input::Press(wi::input::BUTTON('T'))) requested = &toolsMenu;
+				else if (wi::input::Press(wi::input::BUTTON('H'))) requested = &helpMenu;
+				else if (toolbarOverflowMenu.IsVisible() && wi::input::Press(wi::input::BUTTON('M'))) requested = &toolbarOverflowMenu;
+				if (requested != nullptr)
+				{
+					if (active != menus.end() && *active != requested)
+						(*active)->Deactivate();
+					if (overflow_active && requested != &toolbarOverflowMenu)
+						toolbarOverflowMenu.Deactivate();
+					requested->Activate();
+				}
+			}
+		}
 	}
 
 	wi::renderer::SetDebugDrawEnabled(true);
@@ -3430,6 +4682,8 @@ void EditorComponent::Update(float dt)
 
 	wi::profiler::EndRange(profrange);
 
+	UpdateMainDockTabInteraction();
+	UpdateMainDockPanelInteraction();
 	RenderPath2D::Update(dt);
 
 	UpdateDynamicWidgets();
@@ -5019,38 +6273,40 @@ void EditorComponent::Compose(CommandList cmd) const
 
 void EditorComponent::ResizeViewport3D()
 {
-	int width = GetPhysicalWidth();
-	int height = GetPhysicalHeight();
-	if (GetGUI().IsVisible())
+	UpdateMainDockLayout();
+	const bool gui_visible = GetGUI().IsVisible();
+	float logical_x = 0;
+	float logical_y = 0;
+	float logical_width = GetLogicalWidth();
+	float logical_height = GetLogicalHeight();
+	if (gui_visible && main_dock_layout_initialized)
 	{
-		if (componentsWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(componentsWnd.scale_local.x);
-		}
-		if (generalWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(generalWnd.scale_local.x);
-		}
-		if (graphicsWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(graphicsWnd.scale_local.x);
-		}
-		if (cameraWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(cameraWnd.scale_local.x);
-		}
-		if (materialPickerWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(materialPickerWnd.scale_local.x);
-		}
-		if (paintToolWnd.IsVisible())
-		{
-			width -= LogicalToPhysical(paintToolWnd.scale_local.x);
-		}
-		height -= LogicalToPhysical(topmenuWnd.scale_local.y);
+		logical_x = main_viewport_rect.x;
+		logical_y = main_viewport_rect.y;
+		logical_width = main_viewport_rect.width;
+		logical_height = main_viewport_rect.height;
 	}
-	width = std::max(64, width);
-	height = std::max(64, height);
+	else if (gui_visible)
+	{
+		logical_y = topmenuWnd.scale_local.y;
+		logical_height -= logical_y;
+	}
+	if (gui_visible)
+	{
+		const wi::gui::Window* overlays[] = { &generalWnd, &graphicsWnd, &cameraWnd, &materialPickerWnd, &paintToolWnd };
+		for (const wi::gui::Window* window : overlays)
+		{
+			if (window->IsVisible())
+			{
+				logical_x += window->scale_local.x;
+				logical_width -= window->scale_local.x;
+			}
+		}
+	}
+	logical_width = std::max(64.0f, logical_width);
+	logical_height = std::max(64.0f, logical_height);
+	const int width = std::max(64, (int)LogicalToPhysical(logical_width));
+	const int height = std::max(64, (int)LogicalToPhysical(logical_height));
 	if (renderPath->width != width || renderPath->height != height || rt_selectionOutline_MSAA.desc.sample_count != renderPath->getMSAASampleCount())
 	{
 		renderPath->width = width;
@@ -5058,35 +6314,6 @@ void EditorComponent::ResizeViewport3D()
 		renderPath->dpi = dpi;
 		renderPath->scaling = scaling;
 		renderPath->ResizeBuffers();
-
-		viewport3D.top_left_x = 0;
-		viewport3D.top_left_y = 0;
-		if (GetGUI().IsVisible())
-		{
-			if (generalWnd.IsVisible())
-			{
-				viewport3D.top_left_x = (float)LogicalToPhysical(generalWnd.scale_local.x);
-			}
-			if (graphicsWnd.IsVisible())
-			{
-				viewport3D.top_left_x = (float)LogicalToPhysical(graphicsWnd.scale_local.x);
-			}
-			if (cameraWnd.IsVisible())
-			{
-				viewport3D.top_left_x = (float)LogicalToPhysical(cameraWnd.scale_local.x);
-			}
-			if (materialPickerWnd.IsVisible())
-			{
-				viewport3D.top_left_x = (float)LogicalToPhysical(materialPickerWnd.scale_local.x);
-			}
-			if (paintToolWnd.IsVisible())
-			{
-				viewport3D.top_left_x = (float)LogicalToPhysical(paintToolWnd.scale_local.x);
-			}
-			viewport3D.top_left_y = (float)LogicalToPhysical(topmenuWnd.scale_local.y);
-		}
-		viewport3D.width = (float)renderPath->width;
-		viewport3D.height = (float)renderPath->height;
 
 		GraphicsDevice* device = wi::graphics::GetDevice();
 
@@ -5180,6 +6407,10 @@ void EditorComponent::ResizeViewport3D()
 			}
 		}
 	}
+	viewport3D.top_left_x = gui_visible ? (float)LogicalToPhysical(logical_x) : 0.0f;
+	viewport3D.top_left_y = gui_visible ? (float)LogicalToPhysical(logical_y) : 0.0f;
+	viewport3D.width = (float)renderPath->width;
+	viewport3D.height = (float)renderPath->height;
 
 	if (GetGUI().IsVisible())
 	{
@@ -5629,8 +6860,21 @@ void EditorComponent::RegisterRecentlyUsed(std::string filename)
 			recent.Set(std::to_string(i).c_str(), recentFolders[i]);
 		}
 	}
+	UpdateRecentFilesMenu();
 	main->config.Commit();
 	contentBrowserWnd.RefreshContent();
+}
+
+void EditorComponent::UpdateRecentFilesMenu()
+{
+	static constexpr size_t static_item_count = 7; // File title plus five scene/project commands and Exit.
+	while (fileMenu.GetItemCount() > static_item_count)
+		fileMenu.RemoveItem(int(fileMenu.GetItemCount() - 1));
+	for (size_t index = 0; index < recentFilenames.size(); ++index)
+	{
+		const auto& filename = recentFilenames[recentFilenames.size() - index - 1];
+		fileMenu.AddItem("Recent: " + wi::helper::GetFileNameFromPath(filename), 1000 + index);
+	}
 }
 
 bool EditorComponent::PlaceScriptActor(const bitforge::editor::GraphWorkspace::Placement& placement) noexcept
@@ -5990,6 +7234,37 @@ void EditorComponent::Save(const std::string& filename)
 	RegisterRecentlyUsed(filename);
 
 	PostSaveText("Scene saved: ", GetCurrentEditorScene().path);
+}
+
+void EditorComponent::OpenFileDialog()
+{
+	const uint64_t target_scene_id = GetCurrentEditorScene().id;
+	wi::helper::FileDialogParams params;
+	params.type = wi::helper::FileDialogParams::OPEN;
+	params.description = ".wiscene, .obj, .gltf, .glb, .vrm, .fbx, .ply, .lua, .mp4, .png, ...";
+	params.extensions = {"wiscene", "bf", "bfproj", "obj", "gltf", "glb", "vrm", "vrma", "fbx", "ply", "lua", "txt"};
+	for (const auto& extension : wi::resourcemanager::GetSupportedVideoExtensions())
+		params.extensions.push_back(extension);
+	for (const auto& extension : wi::resourcemanager::GetSupportedSoundExtensions())
+		params.extensions.push_back(extension);
+	for (const auto& extension : wi::resourcemanager::GetSupportedImageExtensions())
+		params.extensions.push_back(extension);
+	wi::helper::FileDialog(params, [this, target_scene_id](const std::string& filename) {
+		wi::eventhandler::Subscribe_Once(wi::eventhandler::EVENT_THREAD_SAFE_POINT,
+			[this, target_scene_id, filename](uint64_t) {
+				const EditorScene* target = FindEditorSceneByID(target_scene_id);
+				if (target != nullptr)
+				{
+					for (int index = 0; index < int(scenes.size()); ++index)
+						if (scenes[index].get() == target)
+						{
+							SetCurrentScene(index);
+							break;
+						}
+				}
+				Open(filename);
+			});
+	});
 }
 
 void EditorComponent::SaveAs()
@@ -6412,6 +7687,14 @@ void EditorComponent::UpdateDynamicWidgets()
 {
 	float screenW = GetLogicalWidth();
 	float screenH = GetLogicalHeight();
+	const bool compact_layout = screenW < editor_compact_layout_threshold;
+	const float header_height = compact_layout ? editor_workspace_compact_header_height : editor_workspace_header_height;
+	topmenuWnd.SetSize(XMFLOAT2(screenW, header_height));
+	UpdateMainDockLayout();
+	const float bottom_reserved_height = std::max(0.0f,
+		screenH - (main_viewport_rect.y + main_viewport_rect.height));
+	const float side_panel_height = std::max(64.0f,
+		screenH - header_height - topmenuWnd.GetShadowRadius() - bottom_reserved_height);
 	float wid_idle = 40;
 	float wid_focus = wid_idle * 2.5f;
 	float padding = 4;
@@ -6537,8 +7820,31 @@ void EditorComponent::UpdateDynamicWidgets()
 		exitButton.SetText(exitButton.GetState() > wi::gui::WIDGETSTATE::IDLE ? ICON_EXIT " Exit" : ICON_EXIT);
 	}
 
-	float hei = topmenuWnd.GetSize().y - topmenuWnd.GetShadowRadius() - 2;
-	float y = topmenuWnd.GetShadowRadius() + 2;
+	float hei = editor_toolbar_height - 4;
+	float y = editor_menu_height + topmenuWnd.GetShadowRadius() + 2 + (compact_layout ? editor_toolbar_height : 0);
+	const float menu_y = topmenuWnd.GetShadowRadius() + 2;
+	const float scene_tab_y = editor_menu_height + topmenuWnd.GetShadowRadius() + 2;
+	float menu_x = 8;
+	const auto place_menu = [&](wi::gui::ComboBox& menu, float width)
+	{
+		menu.SetSize(XMFLOAT2(width, editor_menu_height - 4));
+		menu.SetPos(XMFLOAT2(menu_x, menu_y));
+		menu_x += width + 2;
+	};
+	place_menu(fileMenu, 48);
+	place_menu(editMenu, 48);
+	place_menu(windowMenu, 68);
+	place_menu(toolsMenu, 54);
+	place_menu(helpMenu, 52);
+	toolbarOverflowMenu.SetVisible(compact_layout);
+	toolbarOverflowMenu.SetSize(XMFLOAT2(82, hei));
+	toolbarOverflowMenu.SetPos(XMFLOAT2(8, y));
+	const std::array<wi::gui::Widget*, 12> toolbar_buttons{
+		&exitButton, &aboutButton, &fullscreenButton, &bugButton, &profilerButton, &logButton,
+		&contentBrowserButton, &openButton, &saveButton, &playButton, &stopButton, &projectCreatorButton
+	};
+	for (wi::gui::Widget* widget : toolbar_buttons)
+		widget->SetVisible(!compact_layout);
 
 	exitButton.SetSize(XMFLOAT2(wi::math::Lerp(exitButton.GetSize().x, exitButton.GetState() > wi::gui::WIDGETSTATE::IDLE ? wid_focus : wid_idle, lerp), hei));
 	aboutButton.SetSize(XMFLOAT2(wi::math::Lerp(aboutButton.GetSize().x, aboutButton.GetState() > wi::gui::WIDGETSTATE::IDLE ? wid_focus : wid_idle, lerp), hei));
@@ -6580,12 +7886,12 @@ void EditorComponent::UpdateDynamicWidgets()
 		editorscene->tabCloseButton.SetShadowRadius(topmenuWnd.GetShadowRadius());
 		editorscene->tabSelectButton.SetSize(XMFLOAT2(wid_idle, hei));
 		editorscene->tabCloseButton.SetSize(XMFLOAT2(hei, hei));
-		editorscene->tabSelectButton.SetPos(XMFLOAT2(ofs, y));
+		editorscene->tabSelectButton.SetPos(XMFLOAT2(ofs, compact_layout ? scene_tab_y : y));
 		ofs += editorscene->tabSelectButton.GetSize().x + editorscene->tabSelectButton.GetShadowRadius();
-		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs, y));
+		editorscene->tabCloseButton.SetPos(XMFLOAT2(ofs, compact_layout ? scene_tab_y : y));
 		ofs += editorscene->tabCloseButton.GetSize().x + editorscene->tabCloseButton.GetShadowRadius();
 		ofs += padding;
-		mid = editorscene->tabSelectButton.GetPos().y + editorscene->tabSelectButton.GetSize().y * 0.5f;
+		mid = (compact_layout ? scene_tab_y : y) + editorscene->tabSelectButton.GetSize().y * 0.5f;
 	}
 	hei = 22;
 	newSceneButton.SetShadowRadius(0);
@@ -6732,7 +8038,7 @@ void EditorComponent::UpdateDynamicWidgets()
 	if (generalWnd.IsVisible())
 	{
 		generalWnd.SetPos(XMFLOAT2(0, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
-		generalWnd.SetSize(XMFLOAT2(generalWnd.scale_local.x, screenH - topmenuWnd.scale_local.y - topmenuWnd.GetShadowRadius()));
+		generalWnd.SetSize(XMFLOAT2(generalWnd.scale_local.x, side_panel_height));
 		ofs += generalWnd.scale_local.x + generalWnd.GetShadowRadius();
 		generalButton.sprites[wi::gui::IDLE].params.color = color_on;
 	}
@@ -6743,7 +8049,7 @@ void EditorComponent::UpdateDynamicWidgets()
 	if (graphicsWnd.IsVisible())
 	{
 		graphicsWnd.SetPos(XMFLOAT2(0, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
-		graphicsWnd.SetSize(XMFLOAT2(graphicsWnd.scale_local.x, screenH - topmenuWnd.scale_local.y - topmenuWnd.GetShadowRadius()));
+		graphicsWnd.SetSize(XMFLOAT2(graphicsWnd.scale_local.x, side_panel_height));
 		ofs += graphicsWnd.scale_local.x + graphicsWnd.GetShadowRadius();
 		graphicsButton.sprites[wi::gui::IDLE].params.color = color_on;
 	}
@@ -6754,7 +8060,7 @@ void EditorComponent::UpdateDynamicWidgets()
 	if (cameraWnd.IsVisible())
 	{
 		cameraWnd.SetPos(XMFLOAT2(0, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
-		cameraWnd.SetSize(XMFLOAT2(cameraWnd.scale_local.x, screenH - topmenuWnd.scale_local.y - topmenuWnd.GetShadowRadius()));
+		cameraWnd.SetSize(XMFLOAT2(cameraWnd.scale_local.x, side_panel_height));
 		ofs += cameraWnd.scale_local.x + cameraWnd.GetShadowRadius();
 		cameraButton.sprites[wi::gui::IDLE].params.color = color_on;
 	}
@@ -6765,7 +8071,7 @@ void EditorComponent::UpdateDynamicWidgets()
 	if (materialPickerWnd.IsVisible())
 	{
 		materialPickerWnd.SetPos(XMFLOAT2(0, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
-		materialPickerWnd.SetSize(XMFLOAT2(materialPickerWnd.scale_local.x, screenH - topmenuWnd.scale_local.y - topmenuWnd.GetShadowRadius()));
+		materialPickerWnd.SetSize(XMFLOAT2(materialPickerWnd.scale_local.x, side_panel_height));
 		ofs += materialPickerWnd.scale_local.x + materialPickerWnd.GetShadowRadius();
 		materialsButton.sprites[wi::gui::IDLE].params.color = color_on;
 	}
@@ -6776,7 +8082,7 @@ void EditorComponent::UpdateDynamicWidgets()
 	if (paintToolWnd.IsVisible())
 	{
 		paintToolWnd.SetPos(XMFLOAT2(0, topmenuWnd.scale_local.y + topmenuWnd.GetShadowRadius()));
-		paintToolWnd.SetSize(XMFLOAT2(paintToolWnd.scale_local.x, screenH - topmenuWnd.scale_local.y - topmenuWnd.GetShadowRadius()));
+		paintToolWnd.SetSize(XMFLOAT2(paintToolWnd.scale_local.x, side_panel_height));
 		ofs += paintToolWnd.scale_local.x + paintToolWnd.GetShadowRadius();
 		paintToolButton.sprites[wi::gui::IDLE].params.color = color_on;
 	}

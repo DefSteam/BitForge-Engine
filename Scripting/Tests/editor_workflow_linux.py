@@ -1,4 +1,4 @@
-"""Exercise the real SDL3/Vulkan graph editor on an isolated X11 display."""
+"""Exercise the real SDL3/Vulkan BitForge Editor on an isolated X11 display."""
 
 import argparse
 import ctypes as c
@@ -15,16 +15,37 @@ parser = argparse.ArgumentParser()
 parser.add_argument("editor", type=Path)
 parser.add_argument("repo", type=Path)
 parser.add_argument("cache", type=Path)
-parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
+parser.add_argument("mode", choices=("dev", "debug", "hybrid", "browser", "members", "modes", "search", "cache", "conditions", "watches", "diff", "merge", "merge-wires", "merge-dangling", "rename", "batch-defaults", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"))
 args = parser.parse_args()
-long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
+long_input_events = args.mode in ("batch-defaults", "diff", "unsigned", "double", "wide-integer", "layout-persistence", "main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log", "parameter-default", "function-authoring", "try-call-authoring", "native-authoring", "widening", "recover-conversion", "bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload", "nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization")
 args.editor = args.editor.resolve()
 args.repo = args.repo.resolve()
 args.cache = args.cache.resolve()
+
+def decode_main_dock_config(config_text):
+    match = re.search(r"(?m)^main_dock\s*=\s*(\S+)$", config_text)
+    if not match:
+        return ""
+    value = match.group(1)
+    prefix = "BFDOCKHEX1:"
+    if not value.startswith(prefix):
+        return value
+    try:
+        return bytes.fromhex(value[len(prefix):]).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+
+def has_center_docked_viewport_and_components(dock_data):
+    return re.search(
+        r"T 2\n(?:16:scene\.components|14:scene\.viewport)\n14:scene\.viewport\n16:scene\.components\n",
+        dock_data) is not None
+
 if not args.editor.is_file() or not args.cache.is_dir():
     parser.error("expected a built editor and its warm shader cache")
 if not shutil.which("import"):
     parser.error("ImageMagick import is required for screenshots")
+if args.mode == "main-shell-output-log" and not shutil.which("xclip"):
+    parser.error("xclip is required to verify the Output Log clipboard action")
 x = c.CDLL(ctypes.util.find_library("X11"))
 xt = c.CDLL(ctypes.util.find_library("Xtst"))
 D, W, U, I = c.c_void_p, c.c_ulong, c.c_uint, c.c_int
@@ -50,6 +71,16 @@ button = bind(xt,"XTestFakeButtonEvent",I,[D,U,I,W])
 key = bind(xt,"XTestFakeKeyEvent",I,[D,U,I,W])
 get_geometry = bind(x,"XGetGeometry",U,[D,W,c.POINTER(W),c.POINTER(I),c.POINTER(I),
                                          c.POINTER(U),c.POINTER(U),c.POINTER(U),c.POINTER(U)])
+
+class XWindowAttributes(c.Structure):
+    _fields_=[("x",I),("y",I),("width",I),("height",I),("border_width",I),("depth",I),
+              ("visual",D),("root",W),("c_class",I),("bit_gravity",I),("win_gravity",I),
+              ("backing_store",I),("backing_planes",c.c_ulong),("backing_pixel",c.c_ulong),
+              ("save_under",I),("colormap",W),("map_installed",I),("map_state",I),
+              ("all_event_masks",c.c_long),("your_event_mask",c.c_long),
+              ("do_not_propagate_mask",c.c_long),("override_redirect",I),("screen",D)]
+
+get_window_attributes = bind(x,"XGetWindowAttributes",I,[D,W,c.POINTER(XWindowAttributes)])
 
 class ClientData(c.Union):
     _fields_=[("b",c.c_char*20),("s",c.c_short*10),("l",c.c_long*5)]
@@ -101,6 +132,11 @@ def click(px,py):
     flush(display)
     time.sleep(.20 if long_input_events else .12)
 
+def move_pointer(px,py):
+    motion(display,-1,offset_x.value+round(px*scale_x),offset_y.value+round(py*scale_y),0)
+    flush(display)
+    time.sleep(.25)
+
 def drag(a,b):
     motion(display,-1,offset_x.value+round(a[0]*scale_x),offset_y.value+round(a[1]*scale_y),0)
     button(display, 1, 1, 0)
@@ -109,6 +145,23 @@ def drag(a,b):
     motion(display, -1, offset_x.value + round(b[0]*scale_x), offset_y.value + round(b[1]*scale_y), 0)
     flush(display)
     time.sleep(.13)
+    button(display, 1, 0, 0)
+    flush(display)
+    time.sleep(.18)
+
+def drag_cancel(a,b):
+    motion(display, -1, offset_x.value + round(a[0]*scale_x), offset_y.value + round(a[1]*scale_y), 0)
+    button(display, 1, 1, 0)
+    flush(display)
+    time.sleep(.13)
+    motion(display, -1, offset_x.value + round(b[0]*scale_x), offset_y.value + round(b[1]*scale_y), 0)
+    flush(display)
+    time.sleep(.13)
+    escape = key_code(display, key_symbol(b"Escape"))
+    key(display, escape, 1, 0)
+    flush(display)
+    time.sleep(.13)
+    key(display, escape, 0, 0)
     button(display, 1, 0, 0)
     flush(display)
     time.sleep(.18)
@@ -172,8 +225,29 @@ work=Path(tempfile.mkdtemp(prefix="bitforge-workspace-ui."))
 print(work,flush=True)
 (work/"Content").symlink_to(args.repo/"Content",target_is_directory=True)
 (work/"fonts").symlink_to(args.editor.parent/"fonts",target_is_directory=True)
-shutil.copytree(args.cache,work/"shaders",symlinks=True,copy_function=shutil.copy2)
-(work/"config.ini").write_text("width = 1280\nheight = 760\nwindow_maximized = false\n")
+(work/"shaders").symlink_to(args.cache, target_is_directory=True)
+print("shared shader cache:", args.cache, flush=True)
+full_resolution_modes = ("main-shell", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log")
+window_base_width = 960 if args.mode in ("main-shell-compact", "main-shell-browser-restore") else 1600 if args.mode in full_resolution_modes else 1280
+window_base_height = 900 if args.mode in full_resolution_modes else 760
+config_text = f"width = {window_base_width}\nheight = {window_base_height}\nwindow_maximized = false\n"
+if args.mode == "main-shell":
+    recent_scene = args.repo / "Content" / "models" / "suzanne.wiscene"
+    config_text += f"\n[recent]\n0 = {recent_scene}\n"
+if args.mode == "main-shell-browser-restore":
+    browser_height = float(os.environ.get("BITFORGE_SMOKE_BROWSER_HEIGHT", "294"))
+    config_text += f"\n[layout]\ncontent_browser.height = {browser_height}\n"
+if args.mode == "main-shell-panel-restore":
+    config_text += "\n[layout]\ncomponents.visible = false\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
+if args.mode == "main-shell-layout-reset":
+    config_text += "\n[layout]\ncomponents.visible = false\ncomponents.width = 460\nentities.height = 180\ncontent_browser.visible = true\ncontent_browser.height = 360\n"
+if args.mode == "main-shell-layout-recovery":
+    config_text += "\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 360\nmain_dock = BFDOCKHEX1:broken\n"
+if args.mode == "main-shell-docking":
+    config_text += "\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 280\n"
+if args.mode == "main-shell-center-docking":
+    config_text += "\n[layout]\ncomponents.visible = true\ncontent_browser.visible = true\ncontent_browser.height = 280\n"
+(work/"config.ini").write_text(config_text)
 samples = args.repo / "Samples" / "BitForgeScripting"
 graph = work / "Graph.bf"
 layout = work / "Graph.bflayout"
@@ -380,7 +454,8 @@ if args.mode == "batch-defaults":
 if args.mode in ("merge-wires", "merge-dangling"):
     graph.write_text(ours_wiring)
 env=dict(os.environ, SDL_VIDEODRIVER="x11",LD_LIBRARY_PATH=str(args.editor.parent))
-if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values", "enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "nested-field", "struct-pins", "macro-authoring", "macro-specialization"):
+env["XDG_CONFIG_HOME"] = str(work / "xdg")
+if args.mode in ("debug","hybrid","browser","members","modes","search","cache","conditions","watches","diff","merge","merge-wires", "merge-dangling","rename","batch-defaults","unsigned","double","wide-integer","layout-persistence","main-shell","main-shell-compact","main-shell-browser-restore","main-shell-panel-restore","main-shell-layout-reset","main-shell-layout-recovery","main-shell-docking","main-shell-center-docking","main-shell-output-log","parameter-default","function-authoring","try-call-authoring","native-authoring","widening","recover-conversion","bit-shift", "boolean", "remainder", "negate", "string", "string-ops", "string-field", "enum-values","enum-field", "struct-values", "struct-field", "struct-reload","nested-values", "struct-pins", "macro-authoring", "macro-specialization"):
     env["ASAN_OPTIONS"]="detect_leaks=0"
     env["UBSAN_OPTIONS"]="halt_on_error=1"
 if args.mode in ("struct-field", "struct-reload", "nested-field"):
@@ -406,7 +481,9 @@ if args.mode == "browser":
     env["PATH"] = str(dialogs) + os.pathsep + env.get("PATH", os.defpath)
     env["BITFORGE_REVEAL_CAPTURE"] = str(work / "revealed-path.txt")
 log=work/"editor.log"
-command=[str(args.editor),"vulkan","alwaysactive",str(entry)]
+command=[str(args.editor),"vulkan","alwaysactive"]
+if args.mode not in ("main-shell", "main-shell-compact", "main-shell-browser-restore", "main-shell-panel-restore", "main-shell-layout-reset", "main-shell-layout-recovery", "main-shell-docking", "main-shell-center-docking", "main-shell-output-log"):
+    command.append(str(entry))
 if os.environ.get("BITFORGE_EDITOR_GDB"):
     command=["gdb","--quiet","--batch","-ex","run","-ex","thread apply all bt","--args",*command]
 window=None
@@ -415,6 +492,12 @@ with log.open("w") as output:
     editor=subprocess.Popen(command,cwd=work,env=env,stdout=output,stderr=output)
     try:
         window=wait_for(find_window)
+        # SDL can publish its title before X11 maps the window. Wait until the
+        # real top-level window is viewable before requesting input focus.
+        def editor_window_is_viewable():
+            attributes = XWindowAttributes()
+            return bool(get_window_attributes(display,window,c.byref(attributes))) and attributes.map_state == 2
+        wait_for(editor_window_is_viewable)
         raise_window(display,window)
         focus(display,window,1,0)
         flush(display)
@@ -425,7 +508,7 @@ with log.open("w") as output:
         window_width,window_height,border_width,window_depth=U(),U(),U(),U()
         assert get_geometry(display,window,c.byref(geometry_root),c.byref(geometry_x),c.byref(geometry_y),
                             c.byref(window_width),c.byref(window_height),c.byref(border_width),c.byref(window_depth))
-        scale_x=window_width.value/1280
+        scale_x=window_width.value/window_base_width
         # SDL's HiDPI scale is uniform; the window can keep extra vertical
         # space when its logical aspect ratio differs from the UI layout.
         scale_y=scale_x
@@ -444,10 +527,636 @@ with log.open("w") as output:
             assert s in text(), "editor exited before " + s
         def capture(name):
             subprocess.run(["import","-window",hex(window),str(work/name)],check=True)
+        def pixel_rgb(path, x, y):
+            pixel=subprocess.run(
+                ["convert",str(path),"-format",f"%[pixel:p{{{x},{y}}}]","info:"],
+                check=True,text=True,capture_output=True).stdout
+            channels=[int(value) for value in re.findall(r"\d+",pixel)]
+            assert len(channels)>=3, "ImageMagick did not return an RGB pixel"
+            return tuple(channels[:3])
         see("BitForge Engine Initialized")
         time.sleep(1)
         capture("graph.png")
-        if args.mode=="native-authoring":
+        if args.mode=="main-shell":
+            click(140,10) # Window menu
+            click(140,92) # Content Browser
+            time.sleep(.5)
+            capture("main-content-browser.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph.png"),
+                 str(work / "main-content-browser.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "pointer activation of Window > Content Browser did not open the panel"
+            click(140,10)
+            click(140,92) # Close the Content Browser before keyboard navigation.
+            keyboard("h",alt=True) # Open Help without the pointer.
+            keyboard("Down")
+            keyboard("Return")
+            time.sleep(.3)
+            capture("main-about.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph.png"),
+                 str(work / "main-about.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "keyboard activation of Help > About did not open the About window"
+            keyboard("F10")
+            for _ in range(4):
+                keyboard("Right")
+            keyboard("Down")
+            keyboard("Return")
+            time.sleep(.3)
+            capture("main-about-closed.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-about.png"),
+                 str(work / "main-about-closed.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "F10, left/right menu switching, and Enter did not close the About window"
+            click(32,10) # File > most recent scene.
+            click(110,194)
+            see("[Editor] finished loading model: " + str(recent_scene))
+        elif args.mode=="main-shell-output-log":
+            keyboard("w",alt=True) # Open Window menu, then choose Output Log by its label.
+            capture("main-window-menu.png")
+            for _ in range(4): keyboard("Down")
+            capture("main-window-menu-output-selected.png")
+            keyboard("Return")
+            time.sleep(.5)
+            move_pointer(800,500) # Keep hover state stable across panel comparisons.
+            capture("main-output-log.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x280+0+620", str(work / "graph.png"),
+                 str(work / "main-output-log.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "Window > Output Log did not open the native bottom panel"
+            click(80,634) # Switch to the native Content Browser tab.
+            time.sleep(.3)
+            capture("main-content-browser-tab.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-output-log.png"),
+                 str(work / "main-content-browser-tab.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "the Content Browser dock tab did not switch the visible panel"
+            click(228,634) # Return to Output Log through the native tab strip.
+            time.sleep(.3)
+            move_pointer(800,500)
+            capture("main-output-log-tab-restored.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x252+0+648",
+                 str(work / "main-output-log.png"),
+                 str(work / "main-output-log-tab-restored.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "the Output Log dock tab did not restore the visible panel"
+
+            move_pointer(800,500) # Keep keyboard focus in the scene workspace, outside native widgets.
+            keyboard("Tab", control=True)
+            time.sleep(.3)
+            capture("main-content-browser-keyboard-tab.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x252+0+648",
+                 str(work / "main-output-log-tab-restored.png"),
+                 str(work / "main-content-browser-keyboard-tab.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "Ctrl+Tab did not activate the next native bottom panel"
+
+            keyboard("Tab", control=True, shift=True)
+            time.sleep(.3)
+            capture("main-output-log-keyboard-tab.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x252+0+648",
+                 str(work / "main-content-browser-keyboard-tab.png"),
+                 str(work / "main-output-log-keyboard-tab.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "Ctrl+Shift+Tab did not activate the previous native bottom panel"
+
+            drag((228,634), (40,634)) # Move Output Log before Content Browser in the tab stack.
+            time.sleep(.3)
+            move_pointer(800,500)
+            capture("main-output-log-tabs-reordered.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "300x28+0+620",
+                 str(work / "main-output-log-tab-restored.png"),
+                 str(work / "main-output-log-tabs-reordered.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "dragging Output Log did not reorder the native bottom tabs"
+
+            drag_cancel((60,634), (240,634)) # Escape cancels a pending reorder.
+            time.sleep(.2)
+            move_pointer(800,500)
+            capture("main-output-log-tabs-reorder-cancelled.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "300x28+0+620",
+                 str(work / "main-output-log-tabs-reordered.png"),
+                 str(work / "main-output-log-tabs-reorder-cancelled.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "Escape did not cancel the pending bottom-tab reorder"
+
+            drag((60,634), (240,634)) # Move Output Log after Content Browser.
+            time.sleep(.3)
+            move_pointer(800,500)
+            capture("main-output-log-tabs-restored-order.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "300x28+0+620",
+                 str(work / "main-output-log-tabs-reordered.png"),
+                 str(work / "main-output-log-tabs-restored-order.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "dragging Output Log to the other slot did not reorder the native tabs"
+
+            drag((228,634), (40,634)) # Move Output Log before Content Browser again.
+            time.sleep(.3)
+            move_pointer(800,500)
+            capture("main-output-log-tabs-reordered-again.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "300x28+0+620",
+                 str(work / "main-output-log-tabs-reordered.png"),
+                 str(work / "main-output-log-tabs-reordered-again.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "dragging Output Log back to the first slot did not restore tab order"
+
+            click(1165,692) # Copy before resizing, within the scene workspace's dock width.
+            clipboard_result = subprocess.run(["xclip", "-selection", "clipboard", "-o"],
+                                              capture_output=True, timeout=5)
+            assert clipboard_result.returncode == 0, \
+                "Output Log Copy did not publish clipboard text: " + clipboard_result.stderr.decode(errors="replace")
+            assert b"Created GraphicsDevice_Vulkan" in clipboard_result.stdout, \
+                "Output Log Copy did not place the visible backlog text on the clipboard"
+
+            drag((800, 619), (800, 581)) # Resize the bottom dock split above its tab strip.
+            time.sleep(.3)
+            capture("main-output-log-resized.png")
+
+            click(600,654) # Search within visible backlog messages.
+            type_text("Created GraphicsDevice")
+            time.sleep(.3)
+            capture("main-output-log-search.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-output-log-resized.png"),
+                 str(work / "main-output-log-search.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "Output Log message search did not filter the visible entries"
+
+            keyboard("a",control=True)
+            keyboard("BackSpace")
+            time.sleep(.3)
+            capture("main-output-log-search-cleared.png")
+            click(281,654) # Hide the informational entries with the Errors filter.
+            time.sleep(.3)
+            capture("main-output-log-errors-only.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-output-log-search-cleared.png"),
+                 str(work / "main-output-log-errors-only.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "Output Log severity filter did not update the visible entries"
+            click(281,654) # Restore the Errors filter before clearing the backlog.
+
+            click(1220,654) # Clear button after the panel was resized upward.
+            time.sleep(.3)
+            capture("main-output-log-cleared.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "main-output-log-resized.png"),
+                 str(work / "main-output-log-cleared.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 100, \
+                "Output Log Clear did not refresh the visible entry list"
+
+            click(140,10) # Window menu.
+            click(220,135) # Close Output Log through the native menu item.
+            time.sleep(.3)
+            saved_layout = (work / "config.ini").read_text()
+            assert re.search(r"(?m)^output_log\.visible\s*=\s*false$", saved_layout), \
+                "closing Output Log did not persist its visibility"
+            capture("main-output-log-closed.png")
+
+            keyboard("w",alt=True) # Reopen Output Log; its tab order must survive closing its stack.
+            for _ in range(4): keyboard("Down")
+            keyboard("Return")
+            time.sleep(.3)
+            move_pointer(800,500)
+            capture("main-output-log-tabs-restored-after-close.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "300x28+0+582",
+                 str(work / "main-output-log-resized.png"),
+                 str(work / "main-output-log-tabs-restored-after-close.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "reordered bottom tabs did not survive closing and reopening the stack"
+            click(140,10) # Window menu.
+            click(220,135) # Close Output Log for the final visibility assertion.
+            time.sleep(.3)
+        elif args.mode in ("main-shell-compact", "main-shell-browser-restore"):
+            click(48,68) # Open the More overflow on the responsive third header row.
+            time.sleep(.3)
+            capture("main-overflow-open.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph.png"),
+                 str(work / "main-overflow-open.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "compact header did not open its native toolbar overflow menu"
+            click(100,174) # More > Content Browser.
+            time.sleep(.5)
+            capture("main-overflow-browser.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph.png"),
+                 str(work / "main-overflow-browser.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "compact toolbar overflow did not open Content Browser"
+            if args.mode == "main-shell-compact":
+                drag((480,541),(480,460)) # Resize the Content Browser from its native top edge.
+                time.sleep(.3)
+                capture("main-browser-resized.png")
+                comparison = subprocess.run(
+                    ["compare", "-metric", "AE", str(work / "main-overflow-browser.png"),
+                     str(work / "main-browser-resized.png"), "null:"],
+                    text=True, capture_output=True)
+                assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                    "Content Browser top edge did not resize its dock area"
+                click(140,10) # Window menu.
+                click(140,68) # Hide Outliner and Details.
+                time.sleep(.3)
+                capture("main-components-hidden.png")
+                comparison = subprocess.run(
+                    ["compare", "-metric", "AE", str(work / "main-browser-resized.png"),
+                     str(work / "main-components-hidden.png"), "null:"],
+                    text=True, capture_output=True)
+                assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                    "Window > Outliner and Details did not hide the panel"
+            else:
+                pixel = subprocess.run(
+                    ["convert", str(work / "main-overflow-browser.png"), "-format",
+                     "%[pixel:p{10,500}]", "info:"], check=True, text=True, capture_output=True).stdout
+                rgb = [int(value) for value in re.findall(r"\d+", pixel)]
+                assert len(rgb) >= 3 and sum(rgb[:3]) < 100, \
+                    "saved Content Browser height was not restored at startup"
+        elif args.mode == "main-shell-panel-restore":
+            pixel = subprocess.run(
+                ["convert", str(work / "graph.png"), "-format",
+                 f"%[pixel:p{{10,{window_base_height - 364}}}]", "info:"], check=True, text=True, capture_output=True).stdout
+            rgb = [int(value) for value in re.findall(r"\d+", pixel)]
+            assert len(rgb) >= 3 and sum(rgb[:3]) > 150, \
+                "Content Browser configured as visible did not open during startup restore"
+            click(140,10) # Inspect restored visibility labels in the native Window menu.
+            time.sleep(.2)
+            capture("main-window-layout-restore-menu.png")
+            keyboard("Escape")
+        elif args.mode == "main-shell-layout-reset":
+            click(140,10) # Window menu.
+            click(140,116) # Reset Main Layout.
+            time.sleep(.3)
+            capture("main-layout-reset.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", str(work / "graph.png"),
+                 str(work / "main-layout-reset.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "Window > Reset Main Layout did not restore a visible default workspace"
+            click(140,10)
+            time.sleep(.2)
+            capture("main-layout-reset-menu.png")
+            keyboard("Escape")
+        elif args.mode == "main-shell-layout-recovery":
+            pixel = subprocess.run(
+                ["convert", str(work / "graph.png"), "-format",
+                 f"%[pixel:p{{10,{window_base_height - 364}}}]", "info:"], check=True, text=True, capture_output=True).stdout
+            rgb = [int(value) for value in re.findall(r"\d+", pixel)]
+            assert len(rgb) >= 3 and sum(rgb[:3]) > 150, \
+                "Content Browser did not open after rejecting a malformed main dock layout"
+            click(140,10) # The recovered default keeps the native Window menu available.
+            time.sleep(.2)
+            capture("main-layout-recovery-menu.png")
+            keyboard("Escape")
+        elif args.mode == "main-shell-docking":
+            source = (400,60)
+            target = (1100,760)
+            move_pointer(1400,500)
+            capture("main-dock-stable-baseline.png")
+            preview_samples=((700,700),(700,750),(900,750),(1100,700),(1100,750))
+            baseline_colors=[pixel_rgb(work/"main-dock-stable-baseline.png",*point) for point in preview_samples]
+            baseline_blue_bias=sum(blue-red for red,green,blue in baseline_colors)/len(baseline_colors)
+            motion(display,-1,offset_x.value+round(source[0]*scale_x),offset_y.value+round(source[1]*scale_y),0)
+            button(display,1,1,0)
+            flush(display)
+            time.sleep(.15)
+            motion(display,-1,offset_x.value+round(target[0]*scale_x),offset_y.value+round(target[1]*scale_y),0)
+            flush(display)
+            time.sleep(.25)
+            capture("main-dock-edge-preview.png")
+            preview_colors=[pixel_rgb(work/"main-dock-edge-preview.png",*point) for point in preview_samples]
+            preview_blue_bias=sum(blue-red for red,green,blue in preview_colors)/len(preview_colors)
+            assert preview_blue_bias-baseline_blue_bias > 20, \
+                "dragging the scene viewport did not preview a valid edge dock"
+            keyboard("Escape")
+            button(display,1,0,0)
+            flush(display)
+            time.sleep(.2)
+            move_pointer(1400,500)
+            capture("main-dock-edge-cancelled.png")
+            cancelled_colors=[pixel_rgb(work/"main-dock-edge-cancelled.png",*point) for point in preview_samples]
+            cancelled_blue_bias=sum(blue-red for red,green,blue in cancelled_colors)/len(cancelled_colors)
+            assert preview_blue_bias-cancelled_blue_bias > 20, \
+                "Escape did not clear the edge preview and restore the panel"
+
+            motion(display,-1,offset_x.value+round(source[0]*scale_x),offset_y.value+round(source[1]*scale_y),0)
+            button(display,1,1,0)
+            flush(display)
+            time.sleep(.15)
+            motion(display,-1,offset_x.value+round(target[0]*scale_x),offset_y.value+round(target[1]*scale_y),0)
+            flush(display)
+            time.sleep(.25)
+            focus(display,root,1,0)
+            flush(display)
+            time.sleep(.25)
+            focus(display,window,1,0)
+            raise_window(display,window)
+            flush(display)
+            time.sleep(.2)
+            button(display,1,0,0)
+            flush(display)
+            time.sleep(.2)
+            move_pointer(1400,500)
+            capture("main-dock-focus-cancelled.png")
+            focus_cancelled_colors=[pixel_rgb(work/"main-dock-focus-cancelled.png",*point) for point in preview_samples]
+            focus_cancelled_blue_bias=sum(blue-red for red,green,blue in focus_cancelled_colors)/len(focus_cancelled_colors)
+            assert preview_blue_bias-focus_cancelled_blue_bias > 20, \
+                "losing Editor focus did not cancel the pending viewport dock"
+
+            drag(source,target)
+            time.sleep(.3)
+            move_pointer(1400,500)
+            capture("main-dock-edge-committed.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x850+0+50",
+                 str(work / "graph.png"), str(work / "main-dock-edge-committed.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "dropping the scene viewport on the Content Browser edge did not split the workspace"
+
+            drag_cancel((630,700),(700,700)) # Escape must restore the saved split fraction.
+            move_pointer(1400,500)
+            capture("main-dock-splitter-cancelled.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "700x300+560+590",
+                 str(work / "main-dock-edge-committed.png"),
+                 str(work / "main-dock-splitter-cancelled.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "Escape changed the inspector while cancelling a dock splitter drag"
+
+            motion(display,-1,offset_x.value+round(630*scale_x),offset_y.value+round(700*scale_y),0)
+            button(display,1,1,0)
+            flush(display)
+            time.sleep(.15)
+            motion(display,-1,offset_x.value+round(700*scale_x),offset_y.value+round(700*scale_y),0)
+            flush(display)
+            time.sleep(.15)
+            focus(display,root,1,0)
+            flush(display)
+            time.sleep(.25)
+            focus(display,window,1,0)
+            raise_window(display,window)
+            flush(display)
+            time.sleep(.2)
+            button(display,1,0,0)
+            flush(display)
+            time.sleep(.2)
+            move_pointer(1400,500)
+            capture("main-dock-splitter-focus-cancelled.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "700x300+560+590",
+                 str(work / "main-dock-edge-committed.png"),
+                 str(work / "main-dock-splitter-focus-cancelled.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 1000, \
+                "losing Editor focus did not restore the dock splitter"
+
+            drag((630,700),(760,700))
+            move_pointer(1400,500)
+            capture("main-dock-splitter-resized.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1260x850+0+50",
+                 str(work / "main-dock-edge-committed.png"),
+                 str(work / "main-dock-splitter-resized.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                "dragging the main dock splitter did not resize the adjacent panels"
+
+            close_window(window)
+            editor.wait(15)
+            assert editor.returncode == 0, "first docking editor process did not shut down cleanly"
+            graceful_shutdown=True
+            window=None
+            saved_layout=(work/"config.ini").read_text()
+            assert re.search(r"(?m)^main_dock_customized\s*=\s*true$",saved_layout), \
+                "custom main dock state was not saved before restart"
+            editor=subprocess.Popen(command,cwd=work,env=env,stdout=output,stderr=output)
+            graceful_shutdown=False
+            window=wait_for(find_window)
+            raise_window(display,window)
+            focus(display,window,1,0)
+            flush(display)
+            translate(display,window,root,0,0,c.byref(offset_x),c.byref(offset_y),c.byref(child))
+            assert get_geometry(display,window,c.byref(geometry_root),c.byref(geometry_x),c.byref(geometry_y),
+                                c.byref(window_width),c.byref(window_height),c.byref(border_width),c.byref(window_depth))
+            scale_x=window_width.value/window_base_width
+            scale_y=scale_x
+            logical_height=window_height.value/scale_x
+            wait_for(lambda: text().count("[wi::initializer] BitForge Engine Initialized") >= 2 or editor.poll() is not None)
+            assert text().count("[wi::initializer] BitForge Engine Initialized") >= 2, \
+                "restarted editor did not finish engine initialization"
+            time.sleep(1.2)
+            move_pointer(1400,500)
+            capture("main-dock-restored.png")
+            restored_divider=pixel_rgb(work/"main-dock-restored.png",760,400)
+            assert 55 <= restored_divider[0] <= 90 and 70 <= restored_divider[1] <= 105, \
+                "custom dock splitter position was not restored after restart"
+            close_window(window)
+            editor.wait(15)
+            assert editor.returncode == 0, "restored docking editor process did not shut down cleanly"
+            graceful_shutdown=True
+        elif args.mode == "main-shell-center-docking":
+            source = (1340,65) # Components tab in the right-side stack.
+            target = (620,320) # Center of the viewport stack.
+            preview_samples=((360,150),(620,150),(880,150),(360,320),(880,320),(360,500),(620,500),(880,500))
+            move_pointer(1500,500)
+            capture("main-center-dock-baseline.png")
+            baseline_colors=[pixel_rgb(work/"main-center-dock-baseline.png",*point) for point in preview_samples]
+            baseline_blue_bias=sum(blue-red for red,green,blue in baseline_colors)/len(baseline_colors)
+
+            motion(display,-1,offset_x.value+round(source[0]*scale_x),offset_y.value+round(source[1]*scale_y),0)
+            button(display,1,1,0)
+            flush(display)
+            time.sleep(.15)
+            motion(display,-1,offset_x.value+round(target[0]*scale_x),offset_y.value+round(target[1]*scale_y),0)
+            flush(display)
+            time.sleep(.25)
+            capture("main-center-dock-preview.png")
+            preview_colors=[pixel_rgb(work/"main-center-dock-preview.png",*point) for point in preview_samples]
+            preview_blue_bias=sum(blue-red for red,green,blue in preview_colors)/len(preview_colors)
+            assert preview_blue_bias-baseline_blue_bias > 20, \
+                "dragging Components to the viewport center did not show a center-dock preview"
+            keyboard("Escape")
+            button(display,1,0,0)
+            flush(display)
+            time.sleep(.2)
+            move_pointer(1500,500)
+            capture("main-center-dock-cancelled.png")
+            cancelled_colors=[pixel_rgb(work/"main-center-dock-cancelled.png",*point) for point in preview_samples]
+            cancelled_blue_bias=sum(blue-red for red,green,blue in cancelled_colors)/len(cancelled_colors)
+            assert preview_blue_bias-cancelled_blue_bias > 20, \
+                "Escape did not clear the center-dock preview"
+
+            drag(source,target)
+            time.sleep(.3)
+            move_pointer(1500,500)
+            capture("main-center-dock-components.png")
+            click(80,65) # Activate Scene Viewport from the merged stack.
+            time.sleep(.2)
+            capture("main-center-dock-viewport.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1200x500+0+80",
+                 str(work/"main-center-dock-components.png"), str(work/"main-center-dock-viewport.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 4000, \
+                "the Scene Viewport tab did not activate after center docking Components"
+            click(230,65) # Return to Components and verify the second tab remains interactive.
+            time.sleep(.2)
+            capture("main-center-dock-components-reactivated.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1200x500+0+80",
+                 str(work/"main-center-dock-components-reactivated.png"), str(work/"main-center-dock-viewport.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 4000, \
+                "the Components tab did not reactivate after switching to Scene Viewport"
+            keyboard("Tab",control=True)
+            time.sleep(.2)
+            capture("main-center-dock-keyboard-viewport.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1200x500+0+80",
+                 str(work/"main-center-dock-components-reactivated.png"), str(work/"main-center-dock-keyboard-viewport.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 4000, \
+                "Ctrl+Tab did not switch the active viewport/Components stack"
+            keyboard("Tab",control=True,shift=True)
+            time.sleep(.2)
+            capture("main-center-dock-keyboard-components.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1200x500+0+80",
+                 str(work/"main-center-dock-components-reactivated.png"), str(work/"main-center-dock-keyboard-components.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) < 4000, \
+                "Ctrl+Shift+Tab did not return to Components in the active stack"
+
+            close_window(window)
+            editor.wait(15)
+            assert editor.returncode == 0, "center-docking editor process did not shut down cleanly"
+            graceful_shutdown=True
+            window=None
+            saved_layout=(work/"config.ini").read_text()
+            assert re.search(r"(?m)^main_dock_customized\s*=\s*true$",saved_layout), \
+                "center dock state was not saved before restart"
+            dock_data=decode_main_dock_config(saved_layout)
+            assert has_center_docked_viewport_and_components(dock_data), \
+                "Components and Scene Viewport were not persisted in the same tab stack"
+
+            editor=subprocess.Popen(command,cwd=work,env=env,stdout=output,stderr=output)
+            graceful_shutdown=False
+            window=wait_for(find_window)
+            raise_window(display,window)
+            focus(display,window,1,0)
+            flush(display)
+            translate(display,window,root,0,0,c.byref(offset_x),c.byref(offset_y),c.byref(child))
+            assert get_geometry(display,window,c.byref(geometry_root),c.byref(geometry_x),c.byref(geometry_y),
+                                c.byref(window_width),c.byref(window_height),c.byref(border_width),c.byref(window_depth))
+            scale_x=window_width.value/window_base_width
+            scale_y=scale_x
+            logical_height=window_height.value/scale_x
+            wait_for(lambda: text().count("[wi::initializer] BitForge Engine Initialized") >= 2 or editor.poll() is not None)
+            assert text().count("[wi::initializer] BitForge Engine Initialized") >= 2, \
+                "restarted editor did not finish engine initialization"
+            time.sleep(1.2)
+            move_pointer(1500,500)
+            capture("main-center-dock-restored.png")
+            click(80,65)
+            time.sleep(.2)
+            capture("main-center-dock-restored-viewport.png")
+            comparison = subprocess.run(
+                ["compare", "-metric", "AE", "-crop", "1200x500+0+80",
+                 str(work/"main-center-dock-restored.png"), str(work/"main-center-dock-restored-viewport.png"), "null:"],
+                text=True, capture_output=True)
+            assert float(comparison.stderr.strip().split()[0]) > 4000, \
+                "the restored center-docked tab stack did not activate Scene Viewport"
+            close_window(window)
+            editor.wait(15)
+            assert editor.returncode == 0, "restored center-docking editor did not shut down cleanly"
+            graceful_shutdown=True
+        elif args.mode=="layout-persistence":
+            tab_y=round(logical_height-66)
+            drag((1055,tab_y),(1150,80))
+            see("Tab moved")
+            settings=work/"xdg"/"Bitmark Systems"/"BitForge Editor"/"workspaces"/"graph.bfdock"
+            wait_for(lambda: settings.is_file())
+            saved=settings.read_text()
+            assert "BITFORGE_GRAPH_WORKSPACE 1" in saved and "BFDOCK 1" in saved and "\nV " in saved, \
+                "nested dock layout and split ratio were not saved"
+            capture("layout-split.png")
+
+            click(880,25)
+            for _ in range(3): keyboard("Down")
+            keyboard("Return")
+            see("scene panel closed")
+            click(880,25)
+            for _ in range(4): keyboard("Down")
+            keyboard("Return")
+            see("scene panel opened")
+            drag((1247,tab_y),(1150,80)) # Redock Scene above the other tabs before restarting.
+            wait_for(lambda: settings.read_text().count("\nV ") >= 1)
+            saved=settings.read_text()
+            assert "\nV " in saved, "reopened panel could not be redocked"
+
+            close_window(window)
+            editor.wait(15)
+            assert editor.returncode == 0, "first editor process did not shut down cleanly"
+            graceful_shutdown=True
+            window=None
+            editor=subprocess.Popen(command,cwd=work,env=env,stdout=output,stderr=output)
+            graceful_shutdown=False
+            window=wait_for(find_window)
+            raise_window(display,window)
+            focus(display,window,1,0)
+            flush(display)
+            translate(display,window,root,0,0,c.byref(offset_x),c.byref(offset_y),c.byref(child))
+            assert get_geometry(display,window,c.byref(geometry_root),c.byref(geometry_x),c.byref(geometry_y),
+                                c.byref(window_width),c.byref(window_height),c.byref(border_width),c.byref(window_depth))
+            scale_x=window_width.value/window_base_width
+            scale_y=scale_x
+            logical_height=window_height.value/scale_x
+            sidebar_height_scale=max(0.0,min(1.0,(logical_height-36-50-38)/648))
+            see("Workspace layout restored")
+            assert settings.read_text() == saved, "restored editor changed the persisted dock layout"
+            capture("layout-restored.png")
+
+            click(880,25)
+            for _ in range(2): keyboard("Down")
+            keyboard("Return")
+            see("Workspace layout reset to default")
+            default_settings=settings.read_text()
+            assert "T 5" in default_settings and "\nV " not in default_settings and "\nH " not in default_settings, \
+                "Reset layout did not persist the default workspace"
+        elif args.mode=="native-authoring":
             see("Opened Graph.bf")
             click(1100,320) # Choose the i32 AddCampaignPoints overload.
             keyboard("Down")
@@ -1164,6 +1873,24 @@ with log.open("w") as output:
                 click(1055,tab_y)
                 wait_for(lambda: text().count("Scene panel selected") >= 3)
                 assert text().count("Tab moved") == 2
+                drag((1055,tab_y),(1150,80)) # Split Scene above the other tabs.
+                wait_for(lambda: text().count("Tab moved") >= 3)
+                available = logical_height - 36 - 50 - 4
+                upper_tab_y = 50 + min(available / 2, available - 426) - 17
+                selected_before = text().count("Scene panel selected")
+                click(1100,upper_tab_y)
+                wait_for(lambda: text().count("Scene panel selected") > selected_before)
+                divider_y = upper_tab_y + 19
+                drag((1150,divider_y),(1150,divider_y-35))
+                see("Dock divider resized")
+                drag((1150,divider_y-35),(1150,divider_y))
+                wait_for(lambda: text().count("Dock divider resized") >= 2)
+                keyboard("3", alt=True) # The Graph stack remains independently active.
+                drag((1100,upper_tab_y),(1037,tab_y)) # Merge back into the lower stack.
+                wait_for(lambda: text().count("Tab moved") >= 4)
+                selected_before = text().count("Scene panel selected")
+                click(1055,tab_y)
+                wait_for(lambda: text().count("Scene panel selected") > selected_before)
                 keyboard("3", alt=True)
                 drag((1026,450),(910,450))
                 see("Panel resized")
@@ -1252,7 +1979,26 @@ with log.open("w") as output:
                 see("Event assigned to scene actor")
                 keyboard("1", alt=True) # Select the scene hierarchy.
                 see("Scene panel selected")
-                click_rail(1100,75)
+                capture("scene-hierarchy.png")
+                click_rail(1100,65) # Filter with a query that has no scene matches.
+                keyboard("a",True)
+                type_text("No matching entity")
+                time.sleep(.35)
+                capture("scene-hierarchy-empty.png")
+                comparison = subprocess.run(
+                    ["compare", "-metric", "AE", str(work / "scene-hierarchy.png"),
+                     str(work / "scene-hierarchy-empty.png"), "null:"],
+                    text=True, capture_output=True)
+                assert float(comparison.stderr.strip().split()[0]) > 1000, \
+                    "scene hierarchy search did not hide non-matching entities"
+                click_rail(1100,135) # Empty result list must not select a hidden entity.
+                assert "Scene entity selected" not in text()
+                click_rail(1100,65)
+                keyboard("a",True)
+                type_text("Persistent item")
+                time.sleep(.35)
+                click_rail(1100,135) # Select the matching row in the native TreeList.
+                capture("scene-hierarchy-selected.png")
                 see("Scene entity selected")
                 keyboard("5", alt=True)
                 click(657,26)
@@ -1262,8 +2008,13 @@ with log.open("w") as output:
                 see("Play stopped")
                 click(785,26)
                 time.sleep(1)
-                click(908,17)
+                keyboard("f", alt=True) # Open the main editor's native File menu after closing the graph.
+                for _ in range(3):
+                    keyboard("Down")
+                keyboard("Return") # File > Save
                 wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
+                keyboard("s", control=True)
+                see("Scene saved: " + str(scene_path)) # Verify the editor's Ctrl+S quicksave after File > Save.
         elif args.mode == "struct-reload":
             keyboard("2", alt=True) # Select Project before opening the struct asset.
             see("Project panel selected")
@@ -1273,6 +2024,8 @@ with log.open("w") as output:
             keyboard("Return")
             click(1100,111)
             see("Opened Persistent item")
+            keyboard("5", alt=True) # Select Play before attaching the script actor.
+            see("Play panel selected")
             click(1100,538)
             see("Event assigned to scene actor")
             click(1110,500)
@@ -1296,8 +2049,13 @@ with log.open("w") as output:
             see("Play stopped")
             click(785,26)
             time.sleep(1)
-            click(908,17)
+            keyboard("f", alt=True) # Open the main editor's native File menu after closing the graph.
+            for _ in range(3):
+                keyboard("Down")
+            keyboard("Return") # File > Save
             wait_for(lambda: scene_path.is_file() and scene_path.stat().st_size > 0)
+            keyboard("s", control=True)
+            see("Scene saved: " + str(scene_path)) # Verify the editor's Ctrl+S quicksave after File > Save.
         elif args.mode=="members":
             keyboard("4", alt=True) # Select the Details panel.
             see("Details panel selected")
@@ -1451,6 +2209,8 @@ with log.open("w") as output:
             see("Profile summary · 0 graph/backend rows")
             see("Node profile · 0 node/backend rows")
         elif args.mode=="debug":
+            keyboard("5", alt=True) # Select Play before attaching the script actor.
+            see("Play panel selected")
             click(1100,538)
             see("Event assigned to scene actor")
             click(580,26)
@@ -1469,6 +2229,8 @@ with log.open("w") as output:
             capture("failure.png")
             click(785,26)
         elif args.mode=="hybrid":
+            keyboard("5", alt=True) # Select Play before attaching the script actor.
+            see("Play panel selected")
             click(1100,538) # place start
             see("Event assigned")
             click(1110,500) # lifecycle dropdown
@@ -1729,5 +2491,81 @@ with log.open("w") as output:
             raise RuntimeError("editor did not exit after a graceful window close, inspect " + str(log))
         if editor.returncode != 0:
             raise RuntimeError("editor exited with status " + str(editor.returncode) + ", inspect " + str(log))
+        if args.mode in ("main-shell-compact", "main-shell-browser-restore"):
+            saved_layout = (work / "config.ini").read_text()
+            match = re.search(r"(?m)^content_browser\.height\s*=\s*([0-9.]+)$", saved_layout)
+            assert match, "Content Browser height was not stored in the per-user editor layout"
+            if args.mode == "main-shell-compact":
+                assert 275 <= float(match.group(1)) <= 304, \
+                    "resized Content Browser height was not saved to the per-user editor layout"
+                assert re.search(r"(?m)^components\.visible\s*=\s*false$", saved_layout), \
+                    "closing Outliner and Details did not persist its visibility state"
+                assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
+                    "opening Content Browser did not persist its visibility state"
+        if args.mode == "main-shell-panel-restore":
+            saved_layout = (work / "config.ini").read_text()
+            assert re.search(r"(?m)^components\.visible\s*=\s*false$", saved_layout), \
+                "restored Outliner and Details visibility was not retained"
+            assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
+                "restored Content Browser visibility was not retained"
+        if args.mode == "main-shell-layout-reset":
+            saved_layout = (work / "config.ini").read_text()
+            assert re.search(r"(?m)^components\.visible\s*=\s*true$", saved_layout), \
+                "Reset Main Layout did not restore Outliner and Details"
+            assert re.search(r"(?m)^content_browser\.visible\s*=\s*false$", saved_layout), \
+                "Reset Main Layout did not hide Content Browser"
+            width = re.search(r"(?m)^components\.width\s*=\s*([0-9.]+)$", saved_layout)
+            entities = re.search(r"(?m)^entities\.height\s*=\s*([0-9.]+)$", saved_layout)
+            browser = re.search(r"(?m)^content_browser\.height\s*=\s*([0-9.]+)$", saved_layout)
+            assert width and 330 <= float(width.group(1)) <= 345, \
+                "Reset Main Layout did not restore the default inspector width"
+            assert entities and 290 <= float(entities.group(1)) <= 310, \
+                "Reset Main Layout did not restore the default Outliner height"
+            assert browser and 250 <= float(browser.group(1)) <= 255, \
+                "Reset Main Layout did not restore the responsive Content Browser default height"
+        if args.mode == "main-shell-layout-recovery":
+            saved_layout = (work / "config.ini").read_text()
+            dock_data = decode_main_dock_config(saved_layout)
+            assert dock_data.startswith("BFDOCK 1\n"), \
+                "malformed main dock data was not replaced by a valid serialized layout"
+            for panel_id in ("scene.viewport", "scene.components", "content.browser", "output.log"):
+                assert panel_id in dock_data, \
+                    "recovered main dock layout omitted " + panel_id
+            assert re.search(r"(?m)^components\.visible\s*=\s*true$", saved_layout), \
+                "main dock recovery did not retain Outliner and Details visibility"
+            assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
+                "main dock recovery did not retain Content Browser visibility"
+        if args.mode == "main-shell-docking":
+            saved_layout = (work / "config.ini").read_text()
+            assert re.search(r"(?m)^main_dock_customized\s*=\s*true$", saved_layout), \
+                "custom main dock state was not persisted"
+            dock_data = decode_main_dock_config(saved_layout)
+            assert dock_data.startswith("BFDOCK 1\n"), \
+                "custom main dock tree was not serialized"
+            split_fractions = [float(value) for value in re.findall(r"(?m)^H ([0-9.]+)$", dock_data)]
+            assert len(split_fractions) >= 2, \
+                "the custom dock tree did not preserve its nested edge split"
+            assert 0.56 <= split_fractions[1] <= 0.66, \
+                "the committed splitter resize was not persisted"
+        if args.mode == "main-shell-center-docking":
+            saved_layout = (work / "config.ini").read_text()
+            dock_data = decode_main_dock_config(saved_layout)
+            assert re.search(r"(?m)^main_dock_customized\s*=\s*true$", saved_layout), \
+                "center-docked main layout was not persisted"
+            assert has_center_docked_viewport_and_components(dock_data), \
+                "center-docked panels did not restore as tabs in one stack"
+        if args.mode == "main-shell-output-log":
+            saved_layout = (work / "config.ini").read_text()
+            assert re.search(r"(?m)^output_log\.visible\s*=\s*false$", saved_layout), \
+                "closing Output Log did not persist its visibility"
+            assert re.search(r"(?m)^content_browser\.visible\s*=\s*true$", saved_layout), \
+                "closing Output Log did not return the shared bottom stack to Content Browser"
+            dock_data = decode_main_dock_config(saved_layout)
+            vertical_fractions = [float(value) for value in re.findall(r"(?m)^V ([0-9.]+)$", dock_data)]
+            assert any(0.55 <= value <= 0.66 for value in vertical_fractions), \
+                "resizing the bottom dock split did not persist its new fraction"
+            order = re.search(r"(?m)^main_dock_bottom_order\s*=\s*(.+)$", saved_layout)
+            assert order and order.group(1) == "output.log,content.browser", \
+                "reordered bottom tabs were not saved in the per-user editor layout"
 
-print("graph workspace", args.mode, "smoke passed", flush=True)
+print("editor workflow", args.mode, "smoke passed", flush=True)

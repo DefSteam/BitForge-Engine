@@ -11,6 +11,7 @@
 Prepare this cloned Wicked Engine fork as a stable, rebranded BitForge Engine foundation for later BitForge Scripting integration. Complete the authorized implementation work rather than stopping at a plan. Preserve working engine functionality and avoid unnecessary rewrites.
 
 - Do not implement BitForge Scripting or integrate VeyraUI in this preparation work.
+- For the Editor UI redesign, use Wicked Engine's native `wi::gui` controls for the shell, panels, dialogs, and graph-workspace controls. Do not use or add VeyraUI to the Editor; keep the graph canvas on its existing engine-rendered path. Document this implementation choice in UI-facing documentation.
 - Keep existing Lua functionality and sample scripts until BitForge Scripting is functional in a later task.
 - Do not add empty placeholders or claim future scripting features work.
 - Use the smallest reliable implementation. Defer destructive, compatibility-breaking, or substantially scope-expanding architectural changes and document them.
@@ -62,6 +63,12 @@ Document future scripting build separation: Debug may contain bytecode interpret
 - Add focused automated tests for new handle/lifetime and registration functionality.
 - Perform a final Linux build and representative regression pass, including Debug and Release where practical. Compare with the baseline under the same settings and investigate material regressions.
 - Report failures, untested platforms, and environmental limitations explicitly. Never claim a test passed unless it was run successfully.
+
+### Linux Editor UI smoke workflow
+
+- Run full-width Editor shell, panel-restore, main-layout-reset, main-layout-recovery, output-log, center-docking and edge-docking workflows with both the Xvfb screen and Editor window configured to **1600x900**. Keep `main-shell-compact` and `main-shell-browser-restore` at their intentional 960x760 window size to cover the compact responsive layout; running Xvfb itself at 1600x900 is fine. The layout-recovery workflow seeds malformed dock data and verifies fallback; output-log checks native pointer and Ctrl+Tab/Ctrl+Shift+Tab switching, reorder preview/commit, Escape cancellation, order restore after closing/reopening the stack, bottom-split resizing and persistence, and clipboard output with `xclip`. `main-shell-center-docking` checks Components preview/cancel, center-tab docking into the viewport, tab activation and process-restart restore. `main-shell-docking` checks viewport edge preview and Escape/focus-loss cancellation, committed nested split, splitter Escape/focus-loss cancellation, resize, saved split fraction, and layout restore after process restart.
+- Pass a stable, warm shader folder to `Scripting/Tests/editor_workflow_linux.py` (for example `Build/Debug/Editor/shaders`). The driver symlinks its temporary workspace's `shaders` directory to that supplied folder. Reuse the same folder across smoke runs instead of copying shader files into each temporary workspace.
+- Avoid concurrent Editor smoke processes that write into the same shader cache. Do not use a cache nested inside a temporary smoke workspace as the shared cache.
 
 ## Git workflow
 
